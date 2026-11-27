@@ -61,3 +61,17 @@ test('worklog form: charged defaults to time spent, remaining optional, errors a
   assert.match(parseWorklogForm({ timeSpent: '2h', charged: 'abc', started: '2026-11-27' }).error, /Charged/);
   assert.match(parseWorklogForm({ timeSpent: '2h', started: '' }).error, /Date/);
 });
+
+test('totalsBy groups worked and charged, biggest charged first', async () => {
+  const { totalsBy } = await import('../src/lib/worklog.js');
+  const logs = [
+    { userName: 'Ana', timeSpentSeconds: 3600, chargedSeconds: 3600 },
+    { userName: 'Ivo', timeSpentSeconds: 7200, chargedSeconds: 0 },
+    { userName: 'Ana', timeSpentSeconds: 1800, chargedSeconds: 1800 },
+  ];
+  assert.deepEqual(totalsBy(logs, (w) => w.userName), [
+    { key: 'Ana', first: logs[0], count: 2, timeSpentSeconds: 5400, chargedSeconds: 5400 },
+    { key: 'Ivo', first: logs[1], count: 1, timeSpentSeconds: 7200, chargedSeconds: 0 },
+  ]);
+  assert.deepEqual(totalsBy([], (w) => w.x), []);
+});

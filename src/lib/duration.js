@@ -32,3 +32,11 @@ export function formatDuration(seconds, cfg = DEFAULT_CFG) {
   }
   return parts.join(' ') || '0m';
 }
+
+/** Hours and minutes only ("31h 17m"): for totals that mix fields with different hours per day. */
+export function formatHours(seconds) {
+  const minutes = Math.round((seconds || 0) / 60);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return [h && `${h}h`, m && `${m}m`].filter(Boolean).join(' ') || '0h';
+}

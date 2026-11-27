@@ -1,6 +1,6 @@
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
-import { kvs } from '@forge/kvs';
+import { kvs, WhereConditions } from '@forge/kvs';
 import { DEFAULT_CFG } from '../lib/duration.js';
 import { sumWorklogs, nextRemaining, buildFieldValue, canChangeWorklog } from '../lib/worklog.js';
 
@@ -55,6 +55,23 @@ async function issueWorklogs(issueId) {
     cursor = page.nextCursor;
   } while (cursor);
   return all;
+}
+
+async function fieldNames(fieldIds) {
+  if (!fieldIds.length) return {};
+  const fields = await jira(api.asApp(), route`/rest/api/3/field`);
+  return Object.fromEntries(fields.map((f) => [f.id, f.name]));
+}
+
+async function displayNames(accountIds) {
+  const names = {};
+  for (let i = 0; i < accountIds.length; i += 50) { // user/bulk accepts a limited number of ids per call
+    const params = new URLSearchParams(accountIds.slice(i, i + 50).map((a) => ['accountId', a]));
+    params.set('maxResults', '50');
+    const { values } = await jira(api.asApp(), route`/rest/api/3/user/bulk?${params}`);
+    for (const u of values) names[u.accountId] = u.displayName;
+  }
+  return names;
 }
 
 // shortcut: two saves at the same moment can both read the old remaining; add a kvs transaction if it bites.
@@ -117,13 +134,11 @@ define('getIssueTime', async ({ issueId }, context) => {
   const fieldIds = [...new Set(logs.map((w) => w.fieldId))];
   const accountIds = [...new Set(logs.map((w) => w.authorAccountId))];
 
-  const [allFields, users, configs] = await Promise.all([
-    fieldIds.length ? jira(api.asApp(), route`/rest/api/3/field`) : [],
-    accountIds.length ? jira(api.asApp(), route`/rest/api/3/user/bulk?${new URLSearchParams(accountIds.map((a) => ['accountId', a]))}`) : { values: [] },
+  const [names, userNames, configs] = await Promise.all([
+    fieldNames(fieldIds),
+    displayNames(accountIds),
     Promise.all(fieldIds.map((f) => fieldConfig(f, issueId))),
   ]);
-  const names = Object.fromEntries(allFields.map((f) => [f.id, f.name]));
-  const userNames = Object.fromEntries(users.values.map((u) => [u.accountId, u.displayName]));
 
   return {
     accountId: context.accountId,
@@ -192,6 +207,65 @@ define('setEstimate', async (p) => {
   const remaining = seconds(p.remainingEstimateSeconds, 'Remaining', { optional: true });
   await requirePermission(issueId, (x) => x.EDIT_ISSUES, 'You need the "Edit issues" permission to change the estimate.');
   return { value: await recalcField(issueId, fieldId, { original, remaining }) };
+});
+
+const uniq = (values) => [...new Set(values)];
+
+define('getReport', async (p) => {
+  const from = date(p.from);
+  const to = date(p.to);
+  if (from > to) throw new UserError('The start date must be on or before the end date.');
+  if ((Date.parse(to) - Date.parse(from)) / 86400000 > 366) throw new UserError('Pick a range of one year or less.');
+  const projectKeys = Array.isArray(p.projectKeys) ? p.projectKeys : [];
+  if (projectKeys.length > 50 || projectKeys.some((k) => typeof k !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(k))) {
+    throw new UserError('Invalid project selection.');
+  }
+
+  // shortcut: loads every worklog in the range into memory; fine for a team's month, add paging if reports get slow.
+  const logs = [];
+  let cursor;
+  do {
+    let query = worklogStore().query().index('by-started').where(WhereConditions.between(from, to)).limit(100);
+    if (cursor) query = query.cursor(cursor);
+    const page = await query.getMany();
+    logs.push(...page.results.map((r) => ({ id: r.key, ...r.value })));
+    cursor = page.nextCursor;
+  } while (cursor);
+
+  // Searching as the user returns only issues they may browse, so the report never leaks hidden worklogs.
+  const issueIds = uniq(logs.map((w) => w.issueId)).filter((x) => /^\d+$/.test(x));
+  const projectClause = projectKeys.length ? ` AND project in (${projectKeys.map((k) => `"${k}"`).join(',')})` : '';
+  const issues = {};
+  for (let i = 0; i < issueIds.length; i += 100) {
+    const { issues: found } = await jira(api.asUser(), route`/rest/api/3/search/jql`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        jql: `id in (${issueIds.slice(i, i + 100).join(',')})${projectClause}`,
+        fields: ['summary', 'project'],
+        maxResults: 100,
+      }),
+    });
+    for (const issue of found) {
+      issues[issue.id] = {
+        issueKey: issue.key, summary: issue.fields.summary, projectKey: issue.fields.project.key, projectName: issue.fields.project.name,
+      };
+    }
+  }
+
+  const visible = logs.filter((w) => issues[w.issueId]);
+  const [names, userNames] = await Promise.all([
+    fieldNames(uniq(visible.map((w) => w.fieldId))),
+    displayNames(uniq(visible.map((w) => w.authorAccountId))),
+  ]);
+  return {
+    worklogs: visible.map((w) => ({
+      ...w,
+      ...issues[w.issueId],
+      fieldName: names[w.fieldId] ?? w.fieldId,
+      userName: userNames[w.authorAccountId] ?? w.authorAccountId,
+    })),
+  };
 });
 
 export const handler = resolver.getDefinitions();

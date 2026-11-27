@@ -36,3 +36,11 @@ test('formats in full units', () => {
   assert.equal(formatDuration(50 * 3600), '1w 1d 2h');
   assert.equal(formatDuration(6 * 3600, cfg6), '1d');
 });
+
+test('formatHours never rolls up into days (mixed hours-per-day fields)', async () => {
+  const { formatHours } = await import('../src/lib/duration.js');
+  assert.equal(formatHours(0), '0h');
+  assert.equal(formatHours(1800), '30m');
+  assert.equal(formatHours(31 * 3600 + 17 * 60), '31h 17m');
+  assert.equal(formatHours(40 * 3600), '40h');
+});

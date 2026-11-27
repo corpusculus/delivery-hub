@@ -70,3 +70,17 @@ export function parseWorklogForm({ timeSpent, charged, started, comment, remaini
   if (!/^\d{4}-\d{2}-\d{2}$/.test(started ?? '')) return { error: 'Date: pick the day the work was done.' };
   return { payload: { timeSpentSeconds, chargedSeconds, started, comment: comment ?? '', remainingEstimateSeconds } };
 }
+
+/** Groups worklogs by keyOf(w) into { key, first, count, timeSpentSeconds, chargedSeconds }, biggest charged first. */
+export function totalsBy(worklogs, keyOf) {
+  const groups = new Map();
+  for (const w of worklogs) {
+    const key = keyOf(w);
+    const g = groups.get(key) ?? { key, first: w, count: 0, timeSpentSeconds: 0, chargedSeconds: 0 };
+    g.count += 1;
+    g.timeSpentSeconds += w.timeSpentSeconds;
+    g.chargedSeconds += w.chargedSeconds;
+    groups.set(key, g);
+  }
+  return [...groups.values()].sort((a, b) => b.chargedSeconds - a.chargedSeconds || b.timeSpentSeconds - a.timeSpentSeconds);
+}
