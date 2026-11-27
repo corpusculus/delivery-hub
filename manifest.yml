@@ -1,0 +1,54 @@
+modules:
+  jira:globalPage:
+    - key: census-inventory
+      title: Census
+      icon: resource:icons;census.svg
+      layout: blank
+      resource: inventory
+      resolver:
+        function: resolver
+  jira:adminPage:
+    - key: census-settings
+      title: Census settings
+      resource: settings
+      resolver:
+        function: resolver
+  jira:issueContext:
+    - key: census-issue
+      title: System inventory
+      label: System inventory
+      resource: issue
+      resolver:
+        function: resolver
+  webtrigger:
+    - key: census-import
+      function: import-hook
+      response:
+        type: dynamic
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: import-hook
+      handler: index.importHook
+resources:
+  - key: inventory
+    path: dist/inventory
+  - key: settings
+    path: dist/settings
+  - key: issue
+    path: dist/issue
+  - key: icons
+    path: static/icons
+permissions:
+  scopes:
+    - read:jira-work
+    - read:jira-user
+    - manage:jira-configuration
+    - storage:app
+  content:
+    styles:
+      - unsafe-inline
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/00000000-0000-4000-8000-000000000000

@@ -1,0 +1,38 @@
+// Small DOM helpers shared by the Census pages.
+import { csvLine } from '../../src/shared/csv.js';
+
+export const $ = id => document.getElementById(id);
+export const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const options = (items, selected) => items.map(([v, label]) => '<option value="' + esc(v) + '"' + (String(v) === String(selected ?? '') ? ' selected' : '') + '>' + esc(label) + '</option>').join('');
+
+export function modal(title, html) {
+  $('dialogTitle').textContent = title;
+  $('body').innerHTML = html;
+  if (!$('modal').open) $('modal').showModal();
+  $('modal').scrollTop = 0;
+}
+export const closeModal = () => $('modal').close();
+
+let toastTimer;
+export function toast(text) {
+  $('notice').textContent = text;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('notice').textContent = ''; }, 4000);
+}
+
+export function downloadCsv(rows, name) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob(['\uFEFF' + rows.map(csvLine).join('\r\n')], { type: 'text/csv' })), download: name });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+export const day = iso => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+export const ageDays = iso => (iso ? Math.floor((Date.now() - Date.parse(iso)) / 86400000) : Infinity);
+export const readFile = file => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('The file could not be read.')); r.readAsText(file); });
+
+/** A product cell: one version, a range when servers differ (a half-finished upgrade), or a dash. */
+export function versionCell(range) {
+  if (!range) return '<span class="none">—</span>';
+  const [lo, hi] = range;
+  return lo === hi ? '<code class="v">' + esc(lo) + '</code>' : '<code class="v mixed" title="Servers run different versions">' + esc(lo) + ' – ' + esc(hi) + '</code>';
+}

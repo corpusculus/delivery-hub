@@ -1,0 +1,86 @@
+// Forge entry point: wires the Census service to Forge storage, the Jira REST API and the web trigger.
+import Resolver from '@forge/resolver';
+import api, { route, assumeTrustedRoute, webTrigger } from '@forge/api';
+import { kvs } from '@forge/kvs';
+import { createService } from './service.js';
+import { UserError } from './shared/validate.js';
+
+const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
+
+async function request(as, path, init = {}) {
+  for (let attempt = 1; ; attempt++) {
+    const res = await as().requestJira(path, { headers: JSON_HEADERS, ...init });
+    if (res.status === 429 && attempt < 3) {
+      await new Promise(r => setTimeout(r, Math.min(Number(res.headers.get('Retry-After')) || 2, 10) * 1000));
+      continue;
+    }
+    if (res.status === 401 || res.status === 403) throw new UserError('Jira refused access (HTTP ' + res.status + ').');
+    if (!res.ok) throw new UserError('Jira request failed (HTTP ' + res.status + ').');
+    return res.status === 204 ? null : res.json();
+  }
+}
+const asUser = (path, init) => request(() => api.asUser(), path, init);
+
+const jira = {
+  names: async ids => {
+    const out = {};
+    for (let i = 0; i < ids.length; i += 90) {
+      const res = await asUser(assumeTrustedRoute('/rest/api/3/user/bulk?maxResults=100&' + new URLSearchParams(ids.slice(i, i + 90).map(id => ['accountId', id]))));
+      for (const u of res.values ?? []) out[u.accountId] = u.displayName;
+    }
+    return out;
+  },
+  // As the user: the panel shows only what the viewer may see of the ticket.
+  issueField: async (key, field) => (await asUser(route`/rest/api/3/issue/${key}?fields=${field}`)).fields?.[field],
+  fields: () => asUser(route`/rest/api/3/field`),
+  fieldOptions: async field => {
+    const out = [];
+    for (const ctx of (await asUser(route`/rest/api/3/field/${field}/context?maxResults=100`)).values ?? [])
+      for (let start = 0; ; start += 100) {
+        const page = await asUser(route`/rest/api/3/field/${field}/context/${ctx.id}/option?startAt=${start}&maxResults=100`);
+        out.push(...(page.values ?? []).filter(o => !o.disabled && !o.optionId).map(o => o.value));
+        if (page.isLast !== false) break;
+      }
+    return [...new Set(out)];
+  },
+  triggerUrl: () => webTrigger.getUrl('census-import')
+};
+
+const service = createService({ store: {
+  get: key => kvs.get(key),
+  set: (key, value) => kvs.set(key, value),
+  // Create-only write: false when another save already took this key. Short expiry so a failed save never blocks for long.
+  claim: key => kvs.set(key, 1, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 60, unit: 'SECONDS' } }).then(() => true, async e => { if ((await kvs.get(key)) === undefined) throw e; return false; })
+}, jira });
+
+// Admin flag and group names per account, for a few minutes per warm container, so every click does not ask Jira twice.
+const cache = new Map();
+const cached = (key, fn) => {
+  const hit = cache.get(key);
+  if (hit && hit.until > Date.now()) return hit.value;
+  const value = fn().catch(e => { cache.delete(key); throw e; });
+  cache.set(key, { value, until: Date.now() + 3 * 60 * 1000 });
+  return value;
+};
+
+const resolver = new Resolver();
+for (const name of ['boot', 'system', 'previewImport', 'importReport', 'saveAttributes', 'archive', 'issue', 'getSettings', 'saveSettings', 'newToken', 'testProfile', 'jiraFields', 'fieldCheck'])
+  resolver.define(name, ({ payload, context }) => service.handle(name, {
+    accountId: context.accountId,
+    isAdmin: () => cached('admin:' + context.accountId, async () => (await asUser(route`/rest/api/3/mypermissions?permissions=ADMINISTER`)).permissions?.ADMINISTER?.havePermission === true),
+    groups: () => cached('groups:' + context.accountId, async () => ((await asUser(route`/rest/api/3/myself?expand=groups`)).groups?.items ?? []).map(g => g.name)),
+    // The ticket comes from Forge's context, never from the browser.
+    issueKey: context.extension?.issue?.key
+  }, payload));
+
+export const handler = resolver.getDefinitions();
+
+/** Web trigger: the reporting tool posts its CSV here after each run. */
+export async function importHook(req) {
+  const first = v => (Array.isArray(v) ? v[0] : v) ?? '';
+  const auth = first(req.headers?.authorization ?? req.headers?.Authorization);
+  const r = req.method !== 'POST'
+    ? { status: 405, body: { ok: false, error: 'Send the report with POST.' } }
+    : await service.webImport({ token: auth.replace(/^Bearer\s+/i, ''), system: first(req.queryParameters?.system), profile: first(req.queryParameters?.profile), csv: req.body ?? '' });
+  return { statusCode: r.status, headers: { 'Content-Type': ['application/json'] }, body: JSON.stringify(r.body) };
+}

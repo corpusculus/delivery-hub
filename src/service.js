@@ -1,0 +1,283 @@
+// Census backend. Storage and Jira are injected so the same code runs in Forge, in tests and in the local preview.
+// Keys: 'settings', 'systems' (summary for the list), 'system:<id>', 'log:<id>' (changes per import), 'imports' (recent imports),
+// 'systems-rev:N' and 'system-rev:<id>:N' (short-lived save claims).
+import { readReport, diffServers } from './shared/import.js';
+import { versionRange } from './shared/version.js';
+import { UserError, defaultSettings, validateSettings, validateProfile, validateAttributes, systemName, slug } from './shared/validate.js';
+
+const LOG_MAX = 1000;
+const IMPORTS_MAX = 200;
+const SYSTEMS_PER_FILE = 200;
+// Forge storage holds about 240 KB per key; keep room for the save's own fields.
+const KEY_LIMIT = 230 * 1024;
+const RANK = { viewer: 1, editor: 2, admin: 3 };
+const DENIED = {
+  viewer: 'You are not in a group that may see the system inventory. Ask a Jira administrator.',
+  editor: 'Only inventory editors can do this. Ask a Jira administrator to add you to an editor group.',
+  admin: 'Only Jira administrators can change Census settings.'
+};
+
+const fail = (msg, code) => { throw new UserError(msg, code); };
+const sizeOf = v => new TextEncoder().encode(JSON.stringify(v)).length;
+const pause = ms => new Promise(r => setTimeout(r, ms));
+const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('');
+const sha256 = async text => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
+/** Compares two hashes in time that does not depend on where they differ. */
+const sameHash = (a, b) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
+const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+
+/** The list-page entry of a system: attributes, last import, and per product the lowest and highest version across servers. */
+export function summarize(sys) {
+  const names = [...new Set(sys.servers.flatMap(s => Object.keys(s.products)))];
+  return {
+    id: sys.id, name: sys.name, customer: sys.customer, environment: sys.environment, archived: sys.archived,
+    lastImport: sys.lastImport ?? null, servers: sys.servers.length,
+    products: Object.fromEntries(names.map(p => [p, versionRange(sys.servers.map(s => s.products[p]).filter(Boolean))]))
+  };
+}
+
+/** Text values of a Jira field: single or multi select, cascading select (parent), text, labels. */
+export const fieldValues = v => (Array.isArray(v) ? v : [v]).map(x => (typeof x === 'string' ? x : x?.value ?? x?.name ?? '')).map(s => String(s).trim()).filter(Boolean);
+
+/**
+ * @param store  { get, set, claim } — claim(key) is a create-only write: true for the first caller, false after.
+ * @param jira   { names(ids), issueField(key, field), fields(), fieldOptions(field), triggerUrl() } or null in the local preview.
+ */
+export function createService({ store, jira }) {
+  const settingsOf = async () => ({ ...defaultSettings(), ...(await store.get('settings')) });
+  const summaryOf = async () => (await store.get('systems')) ?? { rev: 0, systems: {} };
+  const findSystem = (summary, name) => Object.values(summary.systems).find(s => s.name.toLowerCase() === String(name).trim().toLowerCase());
+
+  /** The caller's role: Jira admins are admins; editor groups edit; viewer groups (or everyone, when none are set) view. */
+  async function roleOf(ctx, settings) {
+    if (await ctx.isAdmin()) return 'admin';
+    const mine = settings.editorGroups.length || settings.viewerGroups.length ? new Set(await ctx.groups()) : new Set();
+    if (settings.editorGroups.some(g => mine.has(g))) return 'editor';
+    return !settings.viewerGroups.length || settings.viewerGroups.some(g => mine.has(g)) ? 'viewer' : null;
+  }
+  async function need(ctx, level) {
+    const settings = await settingsOf(), role = await roleOf(ctx, settings);
+    if ((RANK[role] ?? 0) < RANK[level]) fail(DENIED[level], 'forbidden');
+    return { settings, role };
+  }
+
+  /** Display names for account ids; the web trigger has none. */
+  async function withNames(items) {
+    const ids = [...new Set(items.map(i => i.by).filter(Boolean))];
+    const names = ids.length && jira ? await jira.names(ids).catch(() => ({})) : {};
+    return items.map(i => ({ ...i, byName: i.by ? names[i.by] ?? (jira ? 'A Jira user' : 'You') : 'Web trigger' }));
+  }
+
+  // ---- saving ----
+  async function saveSystem(sys, baseRev) {
+    const next = { ...sys, rev: baseRev + 1 };
+    if (sizeOf(next) > KEY_LIMIT) fail(sys.name + ' is too large to store (' + plural(sys.servers.length, 'server') + '). Track fewer products.');
+    if (!(await store.claim('system-rev:' + sys.id + ':' + next.rev))) fail('Someone else changed ' + sys.name + ' at the same moment. Reload and try again.', 'stale');
+    await store.set('system:' + sys.id, next);
+    return next;
+  }
+  /** Applies a change to the summary. Two writers that read the same revision cannot both win: the loser re-reads and retries. */
+  async function updateSummary(change) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const summary = await summaryOf(), next = { rev: summary.rev + 1, systems: { ...summary.systems } };
+      change(next.systems);
+      if (sizeOf(next) > KEY_LIMIT) fail('The system list is full (' + Object.keys(next.systems).length + ' systems). Move Census to Forge SQL before adding more.');
+      if (await store.claim('systems-rev:' + next.rev)) { await store.set('systems', next); return next; }
+      await pause(150 * (attempt + 1));
+    }
+    fail('The inventory is busy with another change. Try again.', 'stale');
+  }
+  async function addLog(id, entry) {
+    const log = [entry, ...((await store.get('log:' + id)) ?? [])], kept = [];
+    let count = 0;
+    for (const e of log) { if (kept.length && count + e.changes.length > LOG_MAX) break; kept.push(e); count += e.changes.length; }
+    if (kept[0].changes.length > LOG_MAX) kept[0] = { ...kept[0], changes: kept[0].changes.slice(0, LOG_MAX), more: kept[0].changes.length - LOG_MAX };
+    await store.set('log:' + id, kept);
+  }
+  // shortcut: read-modify-write without a claim, so two imports finishing together can lose one troubleshooting entry; fine for a log.
+  async function recordImport(entry) {
+    await store.set('imports', [entry, ...((await store.get('imports')) ?? [])].slice(0, IMPORTS_MAX));
+  }
+
+  // ---- import ----
+  const profileOf = (settings, name) => (name ? settings.profiles.find(p => p.name === name) ?? fail('There is no import profile named "' + String(name).slice(0, 60) + '".') : settings.profiles[0] ?? fail('Add an import profile in Census settings first.'));
+
+  /** Reads a report and compares it with the stored systems. Nothing is saved. */
+  async function analyse(input, settings) {
+    const profile = profileOf(settings, input.profile);
+    const report = readReport(input.csv, profile, settings.products, input.system ? systemName(input.system) : '');
+    if (!report.systems.length) fail('The file has no servers. Check the profile\'s header row and columns.');
+    if (report.systems.length > SYSTEMS_PER_FILE) fail('The file names ' + report.systems.length + ' systems; at most ' + SYSTEMS_PER_FILE + ' are read at once.');
+    const summary = await summaryOf();
+    const systems = await Promise.all(report.systems.map(async s => {
+      const known = findSystem(summary, s.name), current = known ? await store.get('system:' + known.id) : null;
+      return { name: known?.name ?? s.name, id: known?.id ?? null, archived: !!known?.archived, rev: current?.rev ?? 0, servers: s.servers, changes: diffServers(current?.servers, s.servers) };
+    }));
+    return { profile: profile.name, report, systems };
+  }
+
+  /** Stores an analysed report: each system, its change log, the summary, and an imports entry. */
+  async function save(a, { by, source, file }) {
+    const at = new Date().toISOString(), importId = at + '-' + hex(crypto.getRandomValues(new Uint8Array(4)));
+    const ids = new Set(Object.keys((await summaryOf()).systems)), saved = [];
+    for (const s of a.systems) {
+      let sys = s.id ? await store.get('system:' + s.id) : null;
+      if (!sys) {
+        let id = slug(s.name);
+        for (let n = 2; ids.has(id); n++) id = slug(s.name) + '-' + n;
+        ids.add(id);
+        sys = { id, name: s.name, customer: '', environment: 'other', notes: '', archived: false, rev: 0 };
+      }
+      sys = await saveSystem({ ...sys, servers: s.servers, lastImport: { at, by, source, file, profile: a.profile, servers: s.servers.length, rows: a.report.rows, changes: s.changes.length } }, s.rev);
+      await addLog(sys.id, { id: importId, at, by, source, file, changes: s.changes });
+      saved.push(sys);
+    }
+    await updateSummary(map => { for (const sys of saved) map[sys.id] = summarize(sys); });
+    const servers = saved.reduce((n, s) => n + s.servers.length, 0), changes = a.systems.reduce((n, s) => n + s.changes.length, 0);
+    await recordImport({ at, by, source, file, profile: a.profile, systems: saved.map(s => s.name), ok: true, result: plural(servers, 'server') + ', ' + plural(changes, 'change') });
+    return { systems: saved.map(s => ({ id: s.id, name: s.name })), servers, changes };
+  }
+
+  const refused = (by, source, input, e) => recordImport({ at: new Date().toISOString(), by, source, file: input.file ?? '', profile: input.profile ?? '', systems: input.system ? [String(input.system).slice(0, 100)] : [], ok: false, error: e.message }).catch(() => {});
+
+  // ---- requests from the UI ----
+  const api = {
+    /** Everything the list page needs. */
+    async boot(ctx) {
+      const { settings, role } = await need(ctx, 'viewer');
+      const summary = await summaryOf();
+      return { role, products: settings.products.map(p => p.name), profiles: settings.profiles.map(p => p.name), staleDays: settings.staleDays, systems: Object.values(summary.systems) };
+    },
+    async system(ctx, { id }) {
+      const { settings, role } = await need(ctx, 'viewer');
+      const sys = (await store.get('system:' + String(id))) ?? fail('This system is not in the inventory.', 'missing');
+      const log = await withNames((await store.get('log:' + sys.id)) ?? []);
+      const [lastImport] = sys.lastImport ? await withNames([sys.lastImport]) : [null];
+      return { role, products: settings.products.map(p => p.name), profiles: settings.profiles.map(p => p.name), staleDays: settings.staleDays, system: { ...sys, lastImport }, log };
+    },
+    async previewImport(ctx, input) {
+      const { settings } = await need(ctx, 'editor');
+      const a = await analyse(input, settings);
+      const { rows, dropped, droppedCount, warnings } = a.report;
+      return {
+        profile: a.profile, rows, dropped, droppedCount, warnings,
+        systems: a.systems.map(s => ({ name: s.name, id: s.id, archived: s.archived, rev: s.rev, servers: s.servers.length, changeCount: s.changes.length, changes: s.changes.slice(0, 300) }))
+      };
+    },
+    /** Saves an import the editor previewed. Refuses when a system changed since the preview (`base`: name → revision). */
+    async importReport(ctx, input) {
+      const { settings } = await need(ctx, 'editor');
+      try {
+        const a = await analyse(input, settings), create = new Set((input.create ?? []).map(n => String(n).toLowerCase()));
+        for (const s of a.systems) {
+          if (!s.id && !create.has(s.name.toLowerCase())) fail(s.name + ' is not in the inventory. Preview again and choose to create it.');
+          if ((input.base?.[s.name] ?? 0) !== s.rev) fail('The inventory of ' + s.name + ' changed since the preview. Preview again.', 'stale');
+        }
+        return await save(a, { by: ctx.accountId, source: 'upload', file: String(input.file ?? '').slice(0, 200) });
+      } catch (e) {
+        if (e instanceof UserError) await refused(ctx.accountId, 'upload', input, e);
+        throw e;
+      }
+    },
+    async saveAttributes(ctx, { id, ...input }) {
+      await need(ctx, 'editor');
+      const sys = (await store.get('system:' + String(id))) ?? fail('This system is not in the inventory.', 'missing');
+      const next = await saveSystem({ ...sys, ...validateAttributes(input) }, sys.rev);
+      await updateSummary(map => { map[next.id] = summarize(next); });
+      return { ok: true };
+    },
+    /** Systems are archived, never deleted: their history stays. */
+    async archive(ctx, { id, archived }) {
+      await need(ctx, 'editor');
+      const sys = (await store.get('system:' + String(id))) ?? fail('This system is not in the inventory.', 'missing');
+      const next = await saveSystem({ ...sys, archived: !!archived }, sys.rev);
+      await updateSummary(map => { map[next.id] = summarize(next); });
+      return { ok: true };
+    },
+    /** The ticket panel: the systems named in the ticket's System field. The issue comes from Forge's context. */
+    async issue(ctx) {
+      const { settings } = await need(ctx, 'viewer');
+      if (!settings.systemField) return { state: 'no-field' };
+      if (!ctx.issueKey) fail('Open this panel on a Jira issue.');
+      const names = fieldValues(await jira.issueField(ctx.issueKey, settings.systemField));
+      if (!names.length) return { state: 'empty' };
+      const summary = await summaryOf();
+      return { state: 'ok', products: settings.products.map(p => p.name), staleDays: settings.staleDays, systems: names.slice(0, 10).map(name => ({ name, entry: findSystem(summary, name) ?? null })) };
+    },
+
+    // ---- admin ----
+    async getSettings(ctx) {
+      const { settings } = await need(ctx, 'admin');
+      const { tokenHash, ...rest } = settings;
+      return { settings: rest, hasToken: !!tokenHash, triggerUrl: jira ? await jira.triggerUrl().catch(() => '') : '', imports: await withNames((await store.get('imports')) ?? []) };
+    },
+    async saveSettings(ctx, { settings: input }) {
+      const { settings: prev } = await need(ctx, 'admin');
+      await store.set('settings', validateSettings(input, prev));
+      return { ok: true };
+    },
+    /** A new web trigger token. Shown once; only its hash is stored, so the old token stops working. */
+    async newToken(ctx) {
+      const { settings } = await need(ctx, 'admin');
+      const token = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+      await store.set('settings', { ...settings, tokenHash: await sha256(token) });
+      return { token };
+    },
+    /** How a file would be read with an unsaved profile. Nothing is stored. */
+    async testProfile(ctx, { csv, profile, system }) {
+      const { settings } = await need(ctx, 'admin');
+      const r = readReport(csv, validateProfile(profile), settings.products, system ? systemName(system) : 'Test system');
+      return { ...r, systems: r.systems.slice(0, 20).map(s => ({ name: s.name, serverCount: s.servers.length, servers: s.servers.slice(0, 15) })) };
+    },
+    async jiraFields(ctx) {
+      await need(ctx, 'admin');
+      return { fields: jira ? (await jira.fields()).filter(f => f.custom).map(f => ({ id: f.id, name: f.name })).sort((a, b) => a.name.localeCompare(b.name)) : [] };
+    },
+    /** Field options with no system, and systems with no field option: mismatches that leave ticket panels empty. */
+    async fieldCheck(ctx) {
+      const { settings } = await need(ctx, 'admin');
+      if (!settings.systemField) fail('Choose and save the System field first.');
+      const options = (await jira.fieldOptions(settings.systemField)).map(o => String(o).trim()), lower = new Set(options.map(o => o.toLowerCase()));
+      const summary = await summaryOf();
+      return {
+        optionsWithoutSystem: options.filter(o => !findSystem(summary, o)),
+        systemsWithoutOption: Object.values(summary.systems).filter(s => !s.archived && !lower.has(s.name.toLowerCase())).map(s => s.name)
+      };
+    }
+  };
+
+  async function handle(name, ctx, payload) {
+    if (!Object.hasOwn(api, name)) return { error: 'Unknown request.' };
+    try {
+      return await api[name](ctx, payload ?? {});
+    } catch (e) {
+      if (e instanceof UserError) return { error: e.message, code: e.code };
+      console.error(name, e);
+      return { error: 'Something went wrong. Try again, or ask an admin to check the app logs.' };
+    }
+  }
+
+  /**
+   * Automatic import: POST <url>?system=Alpha&profile=Inventory%20tool, Authorization: Bearer <token>, body = CSV.
+   * Systems are created by people, so an unknown system name is refused instead of creating a typo.
+   */
+  async function webImport({ token, system, profile, csv }) {
+    const settings = await settingsOf();
+    if (!settings.tokenHash || !token || !sameHash(await sha256(String(token)), settings.tokenHash)) return { status: 401, body: { ok: false, error: 'Missing or wrong token.' } };
+    const input = { csv, profile, system };
+    try {
+      const a = await analyse(input, settings), unknown = a.systems.filter(s => !s.id).map(s => s.name);
+      if (unknown.length) fail('Not in the inventory: ' + unknown.join(', ') + '. Upload a report for a new system once in Jira; later reports can come here.');
+      const r = await save(a, { by: null, source: 'webtrigger', file: '' });
+      return { status: 200, body: { ok: true, system: r.systems.map(s => s.name).join(', '), servers: r.servers, changes: r.changes } };
+    } catch (e) {
+      const known = e instanceof UserError;
+      if (!known) console.error('webImport', e);
+      const error = known ? e.message : 'The import failed. Ask an admin to check the app logs.';
+      await refused(null, 'webtrigger', input, { message: error });
+      return { status: known ? (e.code === 'stale' ? 409 : 400) : 500, body: { ok: false, error } };
+    }
+  }
+
+  return { handle, webImport };
+}

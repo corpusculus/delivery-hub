@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Census · Ticket panel</title>
+<link rel="stylesheet" href="../common/style.css">
+<style>
+body.panel{background:#fff;background-image:none}
+.panel main{padding:2px 2px 8px;max-width:none}
+.sys{border:1px solid var(--rule);border-radius:4px;margin:8px 0;background:var(--sheet)}
+.sys header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-bottom:1px solid var(--rule)}
+.sys h2{margin:0;font:700 16px var(--serif)}
+.sys dl{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;margin:0;padding:8px 10px;font-size:13px;align-items:center}
+.sys dt{color:var(--muted)}
+.sys dd{margin:0}
+.sys button{min-height:28px;font-size:12px;padding:0 10px}
+</style>
+</head>
+<body class="panel">
+<main id="view"><p class="sub">Loading the inventory…</p></main>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
+
