@@ -8,16 +8,18 @@ import { workTypeOf, assignWorkType, ignored } from '../../src/shared/jira-map.j
 import { LOAD_MONTHS } from '../../src/shared/capacity.js';
 import './settings.css';
 
-// The page draws its own frame: it is also opened inside the planner page (#settings) for team managers.
+// Inside the planner page (#settings, for team managers) the header and dialog are the planner's and stay put; on its own (Jira admin page) it draws the whole frame.
 const embedded = location.hash === '#settings';
-try { session.team = sessionStorage.getItem('relay.team') ?? undefined; } catch {}
-document.body.className = 'settings';
-document.body.innerHTML = '<header class="top"><div class="bar"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><span class="brand">Team Planner Relay</span><span class="divider"></span><span class="workspace">Settings</span><select id="teamPick" aria-label="Team" hidden></select><button id="plannerLink" type="button" hidden>← Planner</button></div></header>' +
-  '<main>' +
-  '<div class="savebar"><span class="grow" id="status" role="status"></span><button id="discard" disabled>Discard changes</button><button class="primary" id="save" disabled>Save settings</button></div>' +
-  '<div id="view"><p class="empty">Loading settings…</p></div>' +
-  '</main>' +
-  '<dialog id="modal" aria-labelledby="dialogTitle"><div class="modalhead"><h2 id="dialogTitle"></h2><button class="close" id="close" aria-label="Close dialog">×</button></div><div id="body" class="content"></div></dialog>';
+try { session.team ??= sessionStorage.getItem('relay.team') ?? undefined; } catch {} // ??=: the other side of this page (planner or settings) may have picked a team already
+const page = '<div class="savebar"><span class="grow" id="status" role="status"></span><button id="discard" disabled>Discard changes</button><button class="primary" id="save" disabled>Save settings</button></div>' +
+  '<div id="settingsView"><p class="empty">Loading settings…</p></div>';
+if (embedded) document.querySelector('main').insertAdjacentHTML('afterend', '<main id="settingsMain" class="settings">' + page + '</main>');
+else {
+  document.body.className = 'settings';
+  document.body.innerHTML = '<header class="top"><div class="bar"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><span class="brand">Team Planner Relay</span><span class="divider"></span><span class="workspace">Settings</span><select id="teamPick" aria-label="Team" hidden></select><button id="plannerLink" type="button" hidden>← Planner</button></div></header>' +
+    '<main>' + page + '</main>' +
+    '<dialog id="modal" aria-labelledby="dialogTitle"><div class="modalhead"><h2 id="dialogTitle"></h2><button class="close" id="close" aria-label="Close dialog">×</button></div><div id="body" class="content"></div></dialog>';
+}
 
 let teams = [], saved, s, meta, dirty = false, tab = 'start', openCards = new Set(), jiraProjects = [], jiraFields = [], jiraWork = { list: [], failed: [] }, projectQuery = '', search = { target: null, query: '', users: [] }, trial = { type: 0, p: 0, s: 0 };
 
@@ -44,7 +46,7 @@ async function load() {
     meta = await call('getSettings');
     saved = prep(meta.settings); s = structuredClone(saved); dirty = false;
     render(); status(meta.refreshedAt ? 'Jira refreshed ' + new Date(meta.refreshedAt).toLocaleString('en-GB') : '');
-  } catch (e) { $('view').innerHTML = '<div class="error-panel">' + esc(e.message) + '</div>'; return; }
+  } catch (e) { $('settingsView').innerHTML = '<div class="error-panel">' + esc(e.message) + '</div>'; return; }
   // Jira's project, field and work type lists fill in after the page shows, instead of holding it up.
   try { await loadJira(); render(); } catch (e) { status(e.message, true); }
 }
@@ -208,7 +210,7 @@ function render() {
     meta.unmapped.length ? (meta.unmappedTotal > meta.unmapped.length ? '<p class="hint">Showing ' + meta.unmapped.length + ' of ' + meta.unmappedTotal + '.</p>' : '') + table(['Issue', 'Project', 'Reason'], meta.unmapped.map(u => ['<b>' + esc(u.key) + '</b> ' + esc(u.summary), esc(u.project), esc(u.reason)])) : '<p class="empty">Nothing to map.</p>');
 
   const sections = { start: start + unmapped + jiraUpdates + (meta.admin ? teamPanel : ''), people, projects, types: workTypes + types + systems, estimation, calendar: general + capacityPanel, rules: rulesHtml(s, !s.demo && meta.jira) };
-  $('view').innerHTML = '<nav class="section-tabs" aria-label="Settings sections">' + TABS.map(([k, l]) => '<button type="button" class="tab' + (k === tab ? ' active' : '') + '" data-tab="' + k + '" aria-current="' + (k === tab ? 'page' : 'false') + '">' + l + '</button>').join('') + '</nav>' + sections[tab];
+  $('settingsView').innerHTML = '<nav class="section-tabs" aria-label="Settings sections">' + TABS.map(([k, l]) => '<button type="button" class="tab' + (k === tab ? ' active' : '') + '" data-tab="' + k + '" aria-current="' + (k === tab ? 'page' : 'false') + '">' + l + '</button>').join('') + '</nav>' + sections[tab];
 }
 
 /** Live estimate preview so admins can see what the numbers produce before saving. */
@@ -358,10 +360,18 @@ async function run(fn, message) {
 }
 $('close').onclick = () => $('modal').close();
 $('teamPick').onchange = async () => {
+  if (embedded && location.hash !== '#settings') return; // the planner is showing: the shared picker is its to handle
   if (dirty) { $('teamPick').value = session.team; return status('Save or discard your changes first.', true); }
   session.team = $('teamPick').value; openCards.clear(); await load();
 };
-$('plannerLink').onclick = () => { if (embedded) { location.hash = ''; location.reload(); } else location.href = '../planner/'; };
+$('plannerLink').onclick = () => {
+  if (!embedded) return void (location.href = '../planner/');
+  // No reload, so unsaved changes would stay behind unseen.
+  if (dirty) return status('Save or discard your changes first.', true);
+  location.hash = '';
+};
+// Opened again from the planner: show fresh data, unless there are unsaved changes to keep.
+addEventListener('hashchange', () => { if (embedded && location.hash === '#settings' && !dirty) load(); });
 window.addEventListener('beforeunload', e => { if (dirty) e.preventDefault(); });
 
 load();

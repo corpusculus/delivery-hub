@@ -13,7 +13,7 @@ const colors = [['#248275', '#d8eee8', '#184e46'], ['#7460a8', '#e9e3f5', '#493c
 // Workspace (set by useWorkspace)
 let settings, today, me, M, people, projects, systems, types, state, plan, likely;
 let teams = [], undo = null, scenario = null; // scenario: unsaved what-if { list, summaries, next, slots }
-try { session.team = sessionStorage.getItem('relay.team') ?? undefined; } catch {}
+try { session.team ??= sessionStorage.getItem('relay.team') ?? undefined; } catch {} // ??=: the other side of this page (planner or settings) may have picked a team already
 let fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, effectiveWork, duration, spent, statusOf, eligible, finish, off, take;
 let spd, slotH, weekSlots, timeInJira = false;
 // View state
@@ -113,7 +113,7 @@ async function load(quiet = false) {
   } catch (e) { if (!quiet) fatal(e.message); }
 }
 // The backend refreshes from Jira every 5 minutes; pick that up without a manual reload, but never under an open dialog.
-setInterval(() => { if (booted && document.visibilityState === 'visible' && !$('modal').open && !busy) load(true); }, 5 * 60 * 1000);
+setInterval(() => { if (booted && document.visibilityState === 'visible' && location.hash !== '#settings' && !$('modal').open && !busy) load(true); }, 5 * 60 * 1000);
 function gate(isAdmin) {
   document.querySelector('nav.tabs').hidden = document.querySelector('.hero').hidden = true;
   $('view').innerHTML = '<div class="gate"><h1>You are not on a Relay team yet</h1><p class="sub">' + (isAdmin ? 'Open Relay settings (Jira settings → Apps) to add yourself and your team.' : 'Ask a Jira administrator to add you in Relay settings.') + '</p></div>';
@@ -441,7 +441,9 @@ $('simulate').onclick = () => (role === 'member' ? (tab === 'schedule' ? changeF
 $('whatIf').onclick = () => { scenario = replay([]); render(); announce('What-if started. Nothing is saved until you apply it.'); };
 $('otherChanges').onclick = () => changeForm({ kind: 'leave', ...(role === 'member' ? { who: member } : {}) });
 $('reset').onclick = () => modal('Reset sample plan?', '<p>This restores the original assignments and time off and removes the changes you applied to the demo.</p><div class="actions"><button data-dismiss>Cancel</button><button id="confirmReset" class="primary">Reset demo</button></div>');
-$('settingsLink').onclick = () => { location.hash = 'settings'; location.reload(); };
+$('settingsLink').onclick = () => { location.hash = 'settings'; };
+// Back from settings (same page, no reload): people, projects or the team may have changed, so drop what indexes into them and read the plan again.
+addEventListener('hashchange', () => { if (location.hash !== '#settings') { scenario = null; personFilter = 'all'; filter = 'all'; load(); } });
 $('refresh').onclick = async () => {
   $('refresh').disabled = true; announce('Reading Jira…');
   try { useWorkspace(await call('refresh', { range: periodRange() })); render(); announce('Refreshed from Jira.' + (state.unmapped.length ? ' ' + state.unmapped.length + ' issues need mapping in Relay settings.' : '')); }
@@ -469,7 +471,7 @@ document.addEventListener('change', e => {
   if (id === 'accuracyBy') { accuracyBy = e.target.value; render(); }
   if (id === 'horizon') { horizon = Number(e.target.value); render(); }
   if (id === 'capMonth') { capMonth = Number(e.target.value); render(); }
-  if (id === 'teamPick') {
+  if (id === 'teamPick' && location.hash !== '#settings') {
     session.team = e.target.value;
     try { sessionStorage.setItem('relay.team', session.team); } catch {}
     booted = false; scenario = null; tab = 'home'; personFilter = 'all'; filter = 'all'; announce(''); load();
@@ -714,9 +716,19 @@ function periodBuckets(entries = []) {
   return out;
 }
 const byDay = () => periodLength() <= 14;
-/** Total time per day or week of the period. */
-function dailyRows(entries) {
-  return periodBuckets(entries).map(([label, from, to]) => [label, hours(sumTime(entries.filter(e => e.date >= from && e.date <= to)))]);
+// Kinds of recorded time, with the colour class the report charts use for each.
+const KINDS = [['Project work', isProject, 'w'], ['Internal work', isInternal, 'p'], ['Time off', isOff, 'x']];
+const kindKey = entries => '<div class="legend sub">' + KINDS.filter(([, f]) => entries.some(f)).map(([label, , css]) => '<span><i class="swatch ' + css + '"></i>' + label + '</span>').join('') + '</div>';
+/** One bar of `entries` split by kind, as wide as their share of `max` minutes. */
+function kindBar(entries, max) {
+  const parts = KINDS.map(([label, f, css]) => [label, sumTime(entries.filter(f)), css]).filter(([, n]) => n > 0), text = parts.map(([label, n]) => hours(n) + ' ' + label.toLowerCase()).join(' · ');
+  return parts.length ? '<div class="effort-bar split" role="img" aria-label="' + text + '">' + parts.map(([, n, css]) => '<span class="' + css + '" style="width:' + 100 * n / max + '%"></span>').join('') + '</div><small class="meta-line">' + text + '</small>' : '—';
+}
+/** Column chart: time per day or week of the period, stacked by kind of work. Every column carries its total as text. */
+function timeChart(entries, title) {
+  const cols = periodBuckets(entries).map(([label, from, to]) => { const mine = entries.filter(e => e.date >= from && e.date <= to); return { label, total: sumTime(mine), parts: KINDS.map(([, f, css]) => [sumTime(mine.filter(f)), css]).filter(([n]) => n > 0) }; });
+  const max = Math.max(1, ...cols.map(c => c.total));
+  return '<section class="panel"><div class="section-head"><h2>' + title + '</h2>' + kindKey(entries) + '</div><div class="content">' + (entries.length ? '<div class="cols">' + cols.map(c => '<div class="col"><i style="flex:' + (max - c.total) + '"></i><b>' + (c.total ? hours(c.total) : '') + '</b><div class="stack" style="flex:' + c.total + '">' + c.parts.map(([n, css]) => '<i class="' + css + '" style="flex:' + n + '"></i>').join('') + '</div><span>' + c.label + '</span></div>').join('') + '</div>' : '<p class="empty">No time recorded in this period.</p>') + '</div></section>';
 }
 function reportView() {
   const pm = role === 'pm', personal = role === 'member', entries = visibleEntries();
@@ -725,14 +737,14 @@ function reportView() {
     const bySystem = systems.map((system, i) => [system, sumTime(entries.filter(e => state.tasks.find(t => t.id === e.task)?.s === i))]).filter(([, n]) => n > 0).map(([system, n], _, all) => [esc(system), hoursBar(n, Math.max(...all.map(x => x[1])), pmProject)]);
     const p = projects[pmProject];
     if (!p) return bar + '<p class="empty">No projects are assigned to you yet.</p>';
-    return bar + metrics([['Project hours', hours(sumTime(entries))], ['Milestone forecast', span(...forecast(pmProject))], ['Requested milestone', dueText(p)]]) + '<div class="pair">' + tableBox('Time by system', ['System', 'Recorded time'], bySystem, 'No project hours recorded in this period.') + tableBox('Project time by ' + (byDay() ? 'day' : 'week'), [byDay() ? 'Date' : 'Week', 'Logged project time'], dailyRows(entries), '') + '</div><button data-page="outlook">Open project outlook →</button>';
+    return bar + metrics([['Project hours', hours(sumTime(entries))], ['Milestone forecast', span(...forecast(pmProject))], ['Requested milestone', dueText(p)]]) + '<div class="pair">' + timeChart(entries, 'Project time by ' + (byDay() ? 'day' : 'week')) + tableBox('Time by system', ['System', 'Recorded time'], bySystem, 'No project hours recorded in this period.') + '</div><button data-page="outlook">Open project outlook →</button>';
   }
   const stats = timeStats(entries, 'Recorded hours');
   const groups = tableBox('Time by project', ['Project or category', 'Recorded time'], projectTotals(entries), 'No entries for this period.');
-  if (personal) return bar + stats + '<div class="pair">' + groups + tableBox('Time by ' + (byDay() ? 'day' : 'week'), [byDay() ? 'Date' : 'Week', 'Recorded time'], dailyRows(entries), '') + '</div>';
+  const chart = timeChart(entries, 'Time by ' + (byDay() ? 'day' : 'week'));
+  if (personal) return bar + stats + '<div class="pair">' + chart + groups + '</div>';
   const perPerson = active(people).map(([p, i]) => [p, entries.filter(e => e.who === i)]), most = Math.max(0, ...perPerson.map(([, mine]) => sumTime(mine)));
-  const withOff = settings.general.absenceToJira || entries.some(isOff);
-  return bar + stats + utilization(entries) + '<div class="pair">' + tableBox('Team time summary', ['Member', 'Project work', 'Internal work', ...(withOff ? ['Time off'] : []), 'Total'], perPerson.map(([p, mine]) => [esc(p.name), hours(sumTime(mine.filter(isProject))), hours(sumTime(mine.filter(isInternal))), ...(withOff ? [hours(sumTime(mine.filter(isOff)))] : []), hoursBar(sumTime(mine), most)]), '') + groups + '</div>' + teamOverTime(entries) + accuracy();
+  return bar + stats + '<div class="pair">' + chart + groups + '</div>' + utilization(entries) + '<div class="pair">' + tableBox('Recorded time by member', ['Member', 'Recorded time', 'Total'], perPerson.map(([p, mine]) => [esc(p.name), kindBar(mine, most), '<b>' + hours(sumTime(mine)) + '</b>']), '', '', kindKey(entries)) + '<div>' + accuracy() + '</div></div>' + teamOverTime(entries);
 }
 /**
  * Booked and recorded share of each person's working time in the period. Time off and holidays are not working time.
@@ -803,20 +815,23 @@ function accuracy() {
   const done = state.completed.filter(c => c.est > 0), name = { type: c => types[c.type]?.name, system: c => systems[c.s], person: c => people[c.who]?.name }[accuracyBy];
   const groups = new Map();
   for (const c of done) { const k = name(c) ?? '—', g = groups.get(k) ?? { n: 0, est: 0, act: 0 }; g.n++; g.est += c.est; g.act += c.hours; groups.set(k, g); }
+  const most = Math.max(1, ...[...groups.values()].flatMap(g => [g.est, g.act]));
   const rows = [...groups].sort((a, b) => b[1].n - a[1].n).map(([k, g]) => {
-    const diff = Math.round(100 * (g.act - g.est) / g.est);
-    return [esc(k), g.n, Math.round(g.est) + 'h', Math.round(g.act) + 'h', pill(Math.abs(diff) <= 10 ? 'On estimate' : diff > 0 ? diff + '% over' : -diff + '% under', diff > 10 ? 'late' : 'on-track')];
+    const diff = Math.round(100 * (g.act - g.est) / g.est), text = Math.round(g.est) + 'h estimated · ' + Math.round(g.act) + 'h actual';
+    return [esc(k), g.n, '<div class="cvd-bars" role="img" aria-label="' + text + '"><i class="cap" style="width:' + 100 * g.est / most + '%"></i><i class="dem" style="width:' + 100 * g.act / most + '%"></i></div><small class="meta-line">' + text + '</small>', pill(Math.abs(diff) <= 10 ? 'On estimate' : diff > 0 ? diff + '% over' : -diff + '% under', diff > 10 ? 'late' : 'on-track')];
   });
-  const tools = '<label class="sub">Group by <select id="accuracyBy">' + options([['type', 'Task type'], ['system', 'System'], ['person', 'Person']], accuracyBy) + '</select></label>';
-  return tableBox('Estimate accuracy', [{ type: 'Task type', system: 'System', person: 'Person' }[accuracyBy], 'Finished tasks', 'Estimated', 'Actual', 'Difference'], rows, 'No finished tasks to compare yet. Recording a finish compares the actual hours with the estimate.', 'accuracy', tools) + '<p class="sub">Tasks finished in Relay in the last ' + settings.general.historyMonths + ' months. Within 10% counts as on estimate.</p>';
+  const tools = '<div class="row"><div class="legend sub"><span><i class="swatch cap"></i>Estimated</span><span><i class="swatch dem"></i>Actual</span></div><label class="sub">Group by <select id="accuracyBy">' + options([['type', 'Task type'], ['system', 'System'], ['person', 'Person']], accuracyBy) + '</select></label></div>';
+  return tableBox('Estimate accuracy', [{ type: 'Task type', system: 'System', person: 'Person' }[accuracyBy], 'Finished tasks', 'Estimated and actual', 'Difference'], rows, 'No finished tasks to compare yet. Recording a finish compares the actual hours with the estimate.', 'accuracy', tools) + '<p class="sub">Tasks finished in Relay in the last ' + settings.general.historyMonths + ' months. Within 10% counts as on estimate.</p>';
 }
 /** Team report: each person's hours per day or week of the period, with totals. */
 function teamOverTime(entries) {
   const buckets = periodBuckets(entries), team = active(people);
   const sum = (list, [, from, to]) => sumTime(list.filter(e => e.date >= from && e.date <= to));
-  const rows = team.map(([p, i]) => { const mine = entries.filter(e => e.who === i); return [esc(p.name), ...buckets.map(b => (sum(mine, b) ? hours(sum(mine, b)) : '—')), '<b>' + hours(sumTime(mine)) + '</b>']; });
+  const most = Math.max(1, ...team.flatMap(([, i]) => buckets.map(b => sum(entries.filter(e => e.who === i), b))));
+  // The darker the cell, the more hours; the number stays in it.
+  const rows = team.map(([p, i]) => { const mine = entries.filter(e => e.who === i); return [esc(p.name), ...buckets.map(b => (sum(mine, b) ? '<span class="load-cell" style="background:rgb(58 158 126/' + (0.12 + 0.4 * sum(mine, b) / most).toFixed(2) + ')">' + hours(sum(mine, b)) + '</span>' : '<span class="load-cell sub">—</span>')), '<b>' + hours(sumTime(mine)) + '</b>']; });
   rows.push(['<b>Team</b>', ...buckets.map(b => '<b>' + hours(sum(entries, b)) + '</b>'), '<b>' + hours(sumTime(entries)) + '</b>']);
-  return tableBox('Time by ' + (byDay() ? 'day' : 'week'), ['Member', ...buckets.map(([label]) => label), 'Total'], rows, '');
+  return tableBox('Time by member and ' + (byDay() ? 'day' : 'week'), ['Member', ...buckets.map(([label]) => label), 'Total'], rows, '');
 }
 function logForm(existing, taskId) {
   if (role !== 'member' || (existing && existing.who !== member)) return;

@@ -1,3 +1,11 @@
 // Jira gives an app one page, and its admin pages are for Jira admins only, so team managers open settings here (#settings).
-// Clear the planner's own "Loading the plan…" first, so settings show a single loading screen.
-if (location.hash === '#settings') { document.body.replaceChildren(); import('../settings/main.js'); } else import('./main.js');
+// The header stays: switching swaps only what is below it (body.in-settings in the CSS), with no page reload.
+// Each side loads the first time it is opened and refreshes itself on later visits (its own hashchange listener).
+function route() {
+  const settings = location.hash === '#settings';
+  document.body.classList.toggle('in-settings', settings);
+  scrollTo(0, 0);
+  settings ? import('../settings/main.js') : import('./main.js');
+}
+addEventListener('hashchange', route);
+route();

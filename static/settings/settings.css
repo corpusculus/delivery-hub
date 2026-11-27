@@ -1,8 +1,9 @@
-.settings main{padding-top:24px}
+.settings main,main.settings{padding-top:24px}
 .savebar{position:sticky;top:0;z-index:5;background:var(--wash);display:flex;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--line);margin-bottom:18px}
 .savebar .grow{flex:1}
-.panel .content h3{margin:18px 0 8px}
-.data td{vertical-align:middle;padding:8px 10px}
+/* Scoped: inside the planner page this sheet stays loaded after settings close. */
+.settings .panel .content h3{margin:18px 0 8px}
+.settings .data td{vertical-align:middle;padding:8px 10px}
 .checks{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;font-weight:450}
 .checks label{display:flex;gap:4px;align-items:center;white-space:nowrap}
 .archived{opacity:.5}
