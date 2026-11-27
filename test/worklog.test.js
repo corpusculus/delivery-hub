@@ -47,6 +47,7 @@ test('csv: BOM, semicolons, comma decimals, formula and quote escaping', () => {
   const [header, row] = csv.slice(1).split('\r\n');
   assert.equal(header, 'Issue Key;Field;User;Account ID;Date;Worked (h);Charged (h);Comment');
   assert.equal(row, `AB-1;Dev Time;Ana;x1;2026-11-27;1,50;1,00;"'=SUM(A1); ""hi"""`);
+  assert.ok(worklogsToCsv([{ comment: '\t=1+1', timeSpentSeconds: 0, chargedSeconds: 0 }]).endsWith(`;'\t=1+1`));
 });
 
 test('worklog form: charged defaults to time spent, remaining optional, errors are readable', async () => {

@@ -3,9 +3,10 @@ import ForgeReconciler, {
   Box, Button, ButtonGroup, DatePicker, DynamicTable, EmptyState, Inline, Label, Link, LoadingButton,
   SectionMessage, Select, Stack, Strong, Tab, TabList, TabPanel, Tabs, Text, User, xcss,
 } from '@forge/react';
-import { invoke, requestJira } from '@forge/bridge';
+import { requestJira } from '@forge/bridge';
 import { formatHours } from '../lib/duration.js';
 import { sumWorklogs, totalsBy, worklogsToCsv } from '../lib/worklog.js';
+import { call } from './call.js';
 import { download } from './download.js';
 
 const iso = (d) => d.toLocaleDateString('sv-SE'); // YYYY-MM-DD in the user's time zone
@@ -74,8 +75,7 @@ const Report = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await invoke('getReport', { ...range, projectKeys: selected.map((o) => o.value) });
-      if (res?.error) throw new Error(res.error);
+      const res = await call('getReport', { ...range, projectKeys: selected.map((o) => o.value) });
       setWorklogs(res.worklogs);
     } catch (e) {
       setError(e.message);

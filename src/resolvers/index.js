@@ -44,18 +44,22 @@ async function fieldConfig(fieldId, issueId) {
   }
 }
 
-async function issueWorklogs(issueId) {
+const uniq = (values) => [...new Set(values)];
+
+// Reads every page of a storage query (a page holds at most 100 rows) as { id, ...worklog }.
+async function queryAll(query) {
   const all = [];
   let cursor;
   do {
-    let query = worklogStore().query().index('by-issue', { partition: [String(issueId)] }).limit(100);
-    if (cursor) query = query.cursor(cursor);
-    const page = await query.getMany();
+    const page = await (cursor ? query.cursor(cursor) : query).getMany();
     all.push(...page.results.map((r) => ({ id: r.key, ...r.value })));
     cursor = page.nextCursor;
   } while (cursor);
   return all;
 }
+
+const issueWorklogs = (issueId) =>
+  queryAll(worklogStore().query().index('by-issue', { partition: [String(issueId)] }).limit(100));
 
 async function fieldNames(fieldIds) {
   if (!fieldIds.length) return {};
@@ -86,8 +90,8 @@ async function recalcField(issueId, fieldId, { deltaSpent = 0, remaining, origin
   // Setting the first estimate also sets remaining, as Jira's own time tracking does.
   const startRemaining = current.remainingEstimateSeconds ?? (original != null ? original : undefined);
   const value = buildFieldValue({
-    originalEstimateSeconds,
-    remainingEstimateSeconds: nextRemaining(startRemaining, deltaSpent, remaining),
+    originalEstimateSeconds, // null clears it: buildFieldValue leaves null values out
+    remainingEstimateSeconds: remaining === null ? undefined : nextRemaining(startRemaining, deltaSpent, remaining),
     ...sumWorklogs(logs.filter((w) => w.fieldId === fieldId)),
   }, cfg);
   await jira(api.asApp(), route`/rest/api/3/app/field/${fieldId}/value`, {
@@ -99,8 +103,9 @@ async function recalcField(issueId, fieldId, { deltaSpent = 0, remaining, origin
 }
 
 // --- input validation (trust boundary: everything below comes from the browser) ---
+// optional: undefined means "leave as is", null means "clear" (both pass through unchanged).
 const seconds = (v, name, { min = 0, optional = false } = {}) => {
-  if (optional && (v === undefined || v === null)) return undefined;
+  if (optional && v == null) return v;
   if (!Number.isInteger(v) || v < min) throw new UserError(`${name} must be a whole number of seconds ≥ ${min}`);
   return v;
 };
@@ -133,8 +138,8 @@ define('getIssueTime', async ({ issueId }, context) => {
   issueId = id(issueId, 'issueId');
   const perms = await requirePermission(issueId, (p) => p.BROWSE_PROJECTS, 'You cannot see this issue.');
   const logs = await issueWorklogs(issueId);
-  const fieldIds = [...new Set(logs.map((w) => w.fieldId))];
-  const accountIds = [...new Set(logs.map((w) => w.authorAccountId))];
+  const fieldIds = uniq(logs.map((w) => w.fieldId));
+  const accountIds = uniq(logs.map((w) => w.authorAccountId));
 
   const [names, userNames, configs] = await Promise.all([
     fieldNames(fieldIds),
@@ -164,12 +169,18 @@ define('logWork', async (p, context) => {
   const remaining = seconds(p.remainingEstimateSeconds, 'Remaining', { optional: true });
   await requirePermission(issueId, (x) => x.WORK_ON_ISSUES, 'You need the "Work on issues" permission to log work.');
 
-  const now = new Date().toISOString();
-  await worklogStore().set(`${issueId}-${fieldId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, {
+  const key = `${issueId}-${fieldId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  await worklogStore().set(key, {
     issueId, fieldId, authorAccountId: context.accountId, started: date(p.started),
-    timeSpentSeconds, chargedSeconds, comment: comment(p.comment), createdAt: now,
+    timeSpentSeconds, chargedSeconds, comment: comment(p.comment), createdAt: new Date().toISOString(),
   });
-  return { value: await recalcField(issueId, fieldId, { deltaSpent: timeSpentSeconds, remaining }) };
+  try {
+    return { value: await recalcField(issueId, fieldId, { deltaSpent: timeSpentSeconds, remaining }) };
+  } catch (e) {
+    // Undo the save: the user sees an error and will retry, which must not store (and bill) the work twice.
+    await worklogStore().delete(key);
+    throw e;
+  }
 });
 
 async function loadOwnWorklog(worklogId, context, action) {
@@ -211,8 +222,6 @@ define('setEstimate', async (p) => {
   return { value: await recalcField(issueId, fieldId, { original, remaining }) };
 });
 
-const uniq = (values) => [...new Set(values)];
-
 define('getReport', async (p) => {
   const from = date(p.from);
   const to = date(p.to);
@@ -224,31 +233,20 @@ define('getReport', async (p) => {
   }
 
   // shortcut: loads every worklog in the range into memory; fine for a team's month, add paging if reports get slow.
-  const logs = [];
-  let cursor;
-  do {
-    let query = worklogStore().query().index('by-started').where(WhereConditions.between(from, to)).limit(100);
-    if (cursor) query = query.cursor(cursor);
-    const page = await query.getMany();
-    logs.push(...page.results.map((r) => ({ id: r.key, ...r.value })));
-    cursor = page.nextCursor;
-  } while (cursor);
+  const logs = await queryAll(worklogStore().query().index('by-started').where(WhereConditions.between(from, to)).limit(100));
 
-  // Searching as the user returns only issues they may browse, so the report never leaks hidden worklogs.
-  const issueIds = uniq(logs.map((w) => w.issueId)).filter((x) => /^\d+$/.test(x));
-  const projectClause = projectKeys.length ? ` AND project in (${projectKeys.map((k) => `"${k}"`).join(',')})` : '';
+  // Fetching as the user returns only issues they may browse, so the report never leaks hidden worklogs.
+  // Deleted or hidden issues come back in issueErrors and are skipped (a JQL "id in (...)" search would fail outright).
+  const issueIds = uniq(logs.map((w) => w.issueId));
   const issues = {};
-  for (let i = 0; i < issueIds.length; i += 100) {
-    const { issues: found } = await jira(api.asUser(), route`/rest/api/3/search/jql`, {
+  for (let i = 0; i < issueIds.length; i += 100) { // bulkfetch takes at most 100 issues per call
+    const { issues: found = [] } = await jira(api.asUser(), route`/rest/api/3/issue/bulkfetch`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jql: `id in (${issueIds.slice(i, i + 100).join(',')})${projectClause}`,
-        fields: ['summary', 'project'],
-        maxResults: 100,
-      }),
+      body: JSON.stringify({ issueIdsOrKeys: issueIds.slice(i, i + 100), fields: ['summary', 'project'] }),
     });
     for (const issue of found) {
+      if (projectKeys.length && !projectKeys.includes(issue.fields.project.key)) continue;
       issues[issue.id] = {
         issueKey: issue.key, summary: issue.fields.summary, projectKey: issue.fields.project.key, projectName: issue.fields.project.name,
       };

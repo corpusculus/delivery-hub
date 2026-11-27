@@ -41,7 +41,7 @@ export function canChangeWorklog(perms, isAuthor, action) {
 
 const cell = (v) => {
   let s = String(v ?? '');
-  if (/^[=+\-@]/.test(s)) s = `'${s}`; // stop spreadsheets from running it as a formula
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // stop spreadsheets from running it as a formula (OWASP CSV injection list)
   return /[";\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 const hours = (s) => (s / 3600).toFixed(2).replace('.', ',');

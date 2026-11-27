@@ -27,19 +27,20 @@ const ContextConfig = () => {
 
   if (!config) return null;
 
+  // Decimals are allowed: many teams work 7.5-hour days.
   const between = (min, max) => ({
     required: true,
-    validate: (v) => (Number.isInteger(Number(v)) && v >= min && v <= max) || `Enter a whole number from ${min} to ${max}`,
+    validate: (v) => (Number(v) >= min && Number(v) <= max) || `Enter a number from ${min} to ${max}, e.g. 7.5`,
   });
 
   return (
     <Form onSubmit={handleSubmit(onSubmit)}>
       <FormSection>
         <Label labelFor={getFieldId('hoursPerDay')}>Hours per day</Label>
-        <Textfield type="number" defaultValue={String(config.hoursPerDay)} {...register('hoursPerDay', between(1, 24))} />
+        <Textfield defaultValue={String(config.hoursPerDay)} {...register('hoursPerDay', between(1, 24))} />
         {errors.hoursPerDay && <ErrorMessage>{errors.hoursPerDay.message}</ErrorMessage>}
         <Label labelFor={getFieldId('daysPerWeek')}>Days per week</Label>
-        <Textfield type="number" defaultValue={String(config.daysPerWeek)} {...register('daysPerWeek', between(1, 7))} />
+        <Textfield defaultValue={String(config.daysPerWeek)} {...register('daysPerWeek', between(1, 7))} />
         {errors.daysPerWeek && <ErrorMessage>{errors.daysPerWeek.message}</ErrorMessage>}
         <HelperMessage>Used to read and show "1d" and "1w" in this field.</HelperMessage>
       </FormSection>

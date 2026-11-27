@@ -4,10 +4,11 @@ import ForgeReconciler, {
   SectionMessage, Stack, Tab, TabList, TabPanel, Tabs, Text, Textfield,
 } from '@forge/react';
 import { CustomFieldEdit } from '@forge/react/jira';
-import { invoke, view } from '@forge/bridge';
+import { view } from '@forge/bridge';
 import { DEFAULT_CFG, formatDuration, parseDuration } from '../lib/duration.js';
 import { buildFieldValue, parseWorklogForm } from '../lib/worklog.js';
 import { WorklogFields, today } from './WorklogFields.jsx';
+import { call } from './call.js';
 
 // Create screen: only an original estimate. The issue doesn't exist yet, so the value goes through view.submit.
 const CreateEdit = ({ cfg }) => {
@@ -45,8 +46,7 @@ const IssueViewEdit = ({ extension, cfg }) => {
     setSaving(true);
     setError(null);
     try {
-      const res = await invoke(name, { ...target, ...payload });
-      if (res?.error) throw new Error(res.error);
+      await call(name, { ...target, ...payload });
       await view.close();
     } catch (e) {
       setError(e.message);
@@ -60,10 +60,10 @@ const IssueViewEdit = ({ extension, cfg }) => {
   };
 
   const saveEstimate = () => {
-    const parse = (t) => (t.trim() === '' ? undefined : parseDuration(t, cfg));
-    const originalEstimateSeconds = parse(estimate.original);
-    const remainingEstimateSeconds = parse(estimate.remaining);
-    if (originalEstimateSeconds === null || remainingEstimateSeconds === null) return setError('Enter durations like 1d 4h.');
+    const texts = [estimate.original.trim(), estimate.remaining.trim()];
+    if (texts.some((t) => t !== '' && parseDuration(t, cfg) == null)) return setError('Enter durations like 1d 4h.');
+    // An emptied box is sent as null, which clears that estimate.
+    const [originalEstimateSeconds, remainingEstimateSeconds] = texts.map((t) => (t === '' ? null : parseDuration(t, cfg)));
     return save('setEstimate', { originalEstimateSeconds, remainingEstimateSeconds });
   };
 

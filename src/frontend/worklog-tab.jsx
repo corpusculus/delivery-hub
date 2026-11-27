@@ -3,17 +3,11 @@ import ForgeReconciler, {
   Button, ButtonGroup, DynamicTable, EmptyState, Heading, Inline, LoadingButton, Modal, ModalBody, ModalFooter,
   ModalHeader, ModalTitle, ModalTransition, SectionMessage, Spinner, Stack, Text, User, useProductContext,
 } from '@forge/react';
-import { invoke } from '@forge/bridge';
 import { formatDuration } from '../lib/duration.js';
 import { canChangeWorklog, parseWorklogForm, sumWorklogs, worklogsToCsv } from '../lib/worklog.js';
 import { WorklogFields } from './WorklogFields.jsx';
+import { call } from './call.js';
 import { download } from './download.js';
-
-const call = async (name, payload) => {
-  const res = await invoke(name, payload);
-  if (res?.error) throw new Error(res.error);
-  return res;
-};
 
 const EditModal = ({ worklog, cfg, onClose, onSaved }) => {
   const fmt = (s) => formatDuration(s, cfg);
