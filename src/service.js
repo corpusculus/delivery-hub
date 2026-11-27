@@ -3,6 +3,7 @@
 // 'systems-rev:N' and 'system-rev:<id>:N' (short-lived save claims).
 import { readReport, diffServers } from './shared/import.js';
 import { versionRange } from './shared/version.js';
+import * as demo from './shared/demo.js';
 import { UserError, defaultSettings, validateSettings, validateProfile, validateAttributes, systemName, slug } from './shared/validate.js';
 
 const LOG_MAX = 1000;
@@ -117,8 +118,8 @@ export function createService({ store, jira }) {
   }
 
   /** Stores an analysed report: each system, its change log, the summary, and an imports entry. */
-  async function save(a, { by, source, file }) {
-    const at = new Date().toISOString(), importId = at + '-' + hex(crypto.getRandomValues(new Uint8Array(4)));
+  async function save(a, { by, source, file, at = new Date().toISOString() }) {
+    const importId = at + '-' + hex(crypto.getRandomValues(new Uint8Array(4)));
     const ids = new Set(Object.keys((await summaryOf()).systems)), saved = [];
     for (const s of a.systems) {
       let sys = s.id ? await store.get('system:' + s.id) : null;
@@ -136,6 +137,12 @@ export function createService({ store, jira }) {
     const servers = saved.reduce((n, s) => n + s.servers.length, 0), changes = a.systems.reduce((n, s) => n + s.changes.length, 0);
     await recordImport({ at, by, source, file, profile: a.profile, systems: saved.map(s => s.name), ok: true, result: plural(servers, 'server') + ', ' + plural(changes, 'change') });
     return { systems: saved.map(s => ({ id: s.id, name: s.name })), servers, changes };
+  }
+
+  async function setAttributes(id, attributes) {
+    const sys = (await store.get('system:' + String(id))) ?? fail('This system is not in the inventory.', 'missing');
+    const next = await saveSystem({ ...sys, ...attributes }, sys.rev);
+    await updateSummary(map => { map[next.id] = summarize(next); });
   }
 
   const refused = (by, source, input, e) => recordImport({ at: new Date().toISOString(), by, source, file: input.file ?? '', profile: input.profile ?? '', systems: input.system ? [String(input.system).slice(0, 100)] : [], ok: false, error: e.message }).catch(() => {});
@@ -181,17 +188,13 @@ export function createService({ store, jira }) {
     },
     async saveAttributes(ctx, { id, ...input }) {
       await need(ctx, 'editor');
-      const sys = (await store.get('system:' + String(id))) ?? fail('This system is not in the inventory.', 'missing');
-      const next = await saveSystem({ ...sys, ...validateAttributes(input) }, sys.rev);
-      await updateSummary(map => { map[next.id] = summarize(next); });
+      await setAttributes(id, validateAttributes(input));
       return { ok: true };
     },
     /** Systems are archived, never deleted: their history stays. */
     async archive(ctx, { id, archived }) {
       await need(ctx, 'editor');
-      const sys = (await store.get('system:' + String(id))) ?? fail('This system is not in the inventory.', 'missing');
-      const next = await saveSystem({ ...sys, archived: !!archived }, sys.rev);
-      await updateSummary(map => { map[next.id] = summarize(next); });
+      await setAttributes(id, { archived: !!archived });
       return { ok: true };
     },
     /** The ticket panel: the systems named in the ticket's System field. The issue comes from Forge's context. */
@@ -209,11 +212,22 @@ export function createService({ store, jira }) {
     async getSettings(ctx) {
       const { settings } = await need(ctx, 'admin');
       const { tokenHash, ...rest } = settings;
-      return { settings: rest, hasToken: !!tokenHash, triggerUrl: jira ? await jira.triggerUrl().catch(() => '') : '', imports: await withNames((await store.get('imports')) ?? []) };
+      return { settings: rest, empty: !Object.keys((await summaryOf()).systems).length, hasToken: !!tokenHash, triggerUrl: jira ? await jira.triggerUrl().catch(() => '') : '', imports: await withNames((await store.get('imports')) ?? []) };
     },
     async saveSettings(ctx, { settings: input }) {
       const { settings: prev } = await need(ctx, 'admin');
       await store.set('settings', validateSettings(input, prev));
+      return { ok: true };
+    },
+    /** Demo systems for trying Census out. Only into an empty inventory; replaces tracked products and import profiles. */
+    async loadDemo(ctx) {
+      const { settings: prev } = await need(ctx, 'admin');
+      if (Object.keys((await summaryOf()).systems).length) fail('Demo data loads only into an empty inventory.');
+      const settings = { ...prev, products: demo.PRODUCTS, profiles: demo.PROFILES };
+      await store.set('settings', settings);
+      for (const [csv, daysAgo] of [[demo.FIRST, 47], [demo.SECOND, 3]])
+        await save(await analyse({ csv }, settings), { by: ctx.accountId, source: 'upload', file: 'demo-report.csv', at: new Date(Date.now() - daysAgo * 86400000).toISOString() });
+      for (const [id, a] of Object.entries(demo.ATTRIBUTES)) await setAttributes(id, a);
       return { ok: true };
     },
     /** A new web trigger token. Shown once; only its hash is stored, so the old token stops working. */

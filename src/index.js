@@ -64,7 +64,7 @@ const cached = (key, fn) => {
 };
 
 const resolver = new Resolver();
-for (const name of ['boot', 'system', 'previewImport', 'importReport', 'saveAttributes', 'archive', 'issue', 'getSettings', 'saveSettings', 'newToken', 'testProfile', 'jiraFields', 'fieldCheck'])
+for (const name of ['boot', 'system', 'previewImport', 'importReport', 'saveAttributes', 'archive', 'issue', 'getSettings', 'saveSettings', 'newToken', 'testProfile', 'jiraFields', 'fieldCheck', 'loadDemo'])
   resolver.define(name, ({ payload, context }) => service.handle(name, {
     accountId: context.accountId,
     isAdmin: () => cached('admin:' + context.accountId, async () => (await asUser(route`/rest/api/3/mypermissions?permissions=ADMINISTER`)).permissions?.ADMINISTER?.havePermission === true),

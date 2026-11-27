@@ -57,6 +57,7 @@ function render() {
       '<div class="form"><label class="field full">Web trigger URL<input readonly value="' + esc(page.triggerUrl || 'Available once the app is deployed') + '"></label></div>' +
       '<p>' + (page.hasToken ? 'A token is set. Regenerating it stops the old one at once.' : 'No token yet: automatic import is off.') + '</p><div id="token"></div>' +
       '<div class="actions" style="justify-content:flex-start"><button id="newToken">' + (page.hasToken ? 'Regenerate token' : 'Create token') + '</button></div>') +
+    (page.empty ? section('Demo data', 'Try Census with four made-up systems and two imports. Replaces the tracked products and import profiles above; only works while the inventory is empty.', '<button id="demo">Load demo data</button>') : '') +
     section('Recent imports', 'The last 200 imports, also refused ones: the place to look when the tool stops sending.',
       imports ? '<div class="scroll"><table class="reg"><thead><tr><th>When</th><th>How</th><th>Systems</th><th>Result</th></tr></thead><tbody>' + imports + '</tbody></table></div>' : '<p class="empty">No imports yet.</p>');
   wire();
@@ -77,6 +78,10 @@ function wire() {
   document.querySelectorAll('[data-down]').forEach(b => { b.onclick = () => swap(+b.dataset.down, +b.dataset.down + 1); });
   document.querySelectorAll('[data-profile] [name=shape]').forEach(sel => { sel.onchange = () => sel.closest('[data-profile]').querySelectorAll('[data-col=product],[data-col=version]').forEach(f => { f.hidden = sel.value === 'wide'; }); });
   document.querySelectorAll('[data-test]').forEach(b => { b.onclick = () => testDialog(collect().profiles[+b.dataset.test]); });
+  if ($('demo')) $('demo').onclick = async () => {
+    $('demo').disabled = true;
+    try { await call('loadDemo'); toast('Demo data loaded.'); await load(); } catch (e) { toast(e.message); $('demo').disabled = false; }
+  };
   $('check').onclick = async () => {
     try {
       const r = await call('fieldCheck');

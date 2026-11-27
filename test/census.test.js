@@ -194,5 +194,8 @@ describe('local preview', () => {
     expect((await localCall('system', { id: 'alpha' })).log).toHaveLength(2);
     expect((await localCall('issue', {})).systems.map(s => !!s.entry)).toEqual([true, false]);
     expect(await localCall('fieldCheck', {})).toEqual({ optionsWithoutSystem: ['Delta'], systemsWithoutOption: ['Charlie'] });
+    const age = s => (Date.now() - Date.parse(boot.systems.find(x => x.id === s).lastImport.at)) / 86400000;
+    expect([age('charlie') > 30, age('alpha-test') < 30]).toEqual([true, true]);
+    expect((await localCall('loadDemo', {})).error).toMatch(/empty inventory/);
   });
 });
