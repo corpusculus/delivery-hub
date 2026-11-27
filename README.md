@@ -1,37 +1,30 @@
-# Forge Hello World
+# Time tracking (charged) for Jira Cloud
 
-This project contains a Forge app written in Javascript that displays "Hello, World!" in a Jira custom field.
+A Forge app that adds a **Time tracking (charged)** custom field type to Jira. Each field records:
 
-See [developer.atlassian.com/platform/forge/](https://developer.atlassian.com/platform/forge) for documentation and tutorials explaining Forge.
+- original estimate, time spent and remaining estimate, as Jira's own time tracking does;
+- **charged time** for every worklog: the time billed to the customer, which can differ from the time worked.
 
-## Requirements
+You can add as many fields as you need to an issue (for example *Dev Time* and *QA Time*). Every value is searchable in JQL:
 
-See [Set up Forge](https://developer.atlassian.com/platform/forge/set-up-forge/) for instructions to get set up.
-
-## Quick start
-
-- Modify your app frontend by editing the `src/frontend/index.jsx` and `src/frontend/edit.jsx` files.
-
-- Build and deploy your app by running:
 ```
-forge deploy
+"Dev Time.ChargedSeconds" > 3600
+"Dev Time.TimeSpentSeconds" > 0 AND "Dev Time.RemainingEstimateSeconds" = 0
 ```
 
-- Install your app in an Atlassian site by running:
+The issue's Activity section gets a **Worklogs (charged)** tab. It lists worked vs charged time, lets you edit and delete worklogs, and exports them to CSV.
+
+- [Privacy policy](PRIVACY.md)
+- [Terms of service](TERMS.md)
+- Support: [open an issue](../../issues)
+
+## Development
+
 ```
-forge install
+npm install
+npm test                                     # unit tests
+forge deploy --non-interactive -e development
+forge install --non-interactive --site <site>.atlassian.net --product jira -e development
 ```
 
-- Develop your app by running `forge tunnel` to proxy invocations locally:
-```
-forge tunnel
-```
-
-### Notes
-- Use the `forge deploy` command when you want to persist code changes.
-- Use the `forge install` command when you want to install the app on a new site.
-- Once the app is installed on a site, the site picks up the new app changes you deploy without needing to rerun the install command.
-
-## Support
-
-See [Get help](https://developer.atlassian.com/platform/forge/get-help/) for how to get help and provide feedback.
+Design and plan: [docs/plans](docs/plans).
