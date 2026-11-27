@@ -134,8 +134,10 @@ function render() {
     '</div><h3>System size levels</h3>' +
     table(['Code', 'Name', 'Multiplier', 'Default'], s.sizes.map((z, i) => [text('sizes.' + i + '.id', z.id, 'maxlength="8"'), text('sizes.' + i + '.name', z.name), num('sizes.' + i + '.multiplier', z.multiplier, 'step="0.05" min="0.1" max="10"'), '<input type="radio" name="defaultSize" aria-label="Default size" data-default-size="' + esc(z.id) + '" ' + (s.defaultSize === z.id ? 'checked' : '') + '>'])) +
     '<button data-add="size">＋ Add size level</button><h3>Complexity factors</h3>' +
-    table(['Factor', 'Multiplier', 'Jira label'], s.factors.map((f, i) => [text('factors.' + i + '.name', f.name), num('factors.' + i + '.multiplier', f.multiplier, 'step="0.05" min="0.1" max="10"'), text('factors.' + i + '.label', f.label, 'placeholder="optional, e.g. vpn"')])) +
-    '<button data-add="factor">＋ Add complexity factor</button><p class="hint">Turn factors on per project below, or per issue with the Jira label.</p>');
+    table(['Factor', 'Multiplier', 'Jira label', 'Jira field', 'Field values'], s.factors.map((f, i) => [text('factors.' + i + '.name', f.name), num('factors.' + i + '.multiplier', f.multiplier, 'step="0.05" min="0.1" max="10"'), text('factors.' + i + '.label', f.label, 'placeholder="optional, e.g. vpn"'),
+      sel('factors.' + i + '.field', [['', 'None'], ...jiraFields.map(x => [x.id, x.name]), ...(f.field && !jiraFields.some(x => x.id === f.field) ? [[f.field, f.field]] : [])], f.field ?? '', 'aria-label="Jira field for ' + esc(f.name) + '" data-rerender'),
+      f.field ? text('factors.' + i + '.fieldValues', f.fieldValues ?? '', 'placeholder="e.g. Alpha, Gamma" aria-label="' + esc(fieldName(f.field)) + ' values"') : ''])) +
+    '<button data-add="factor">＋ Add complexity factor</button><p class="hint">Turn factors on per project below, or per issue: with the Jira label, or when the issue has one of the values in the Jira field (for example the production systems of a System field).</p>');
 
   const systems = panel('Systems', 'The skills a task needs. A Jira component with the same name sets the system of an issue.',
     '<div class="grid-form">' + s.systems.map((n, i) => field('System ' + (i + 1), text('systems.' + i, n))).join('') + '</div><button data-add="system">＋ Add system</button>');
@@ -176,17 +178,25 @@ function render() {
       (p.access === 'pm' ? group('Projects they manage', many('people.' + i + '.pmProjects', s.projects.map((x, j) => [j, x.name]), p.pmProjects), '', 'full') : '') +
       '</div>', p.archived)).join(''));
 
+  const pmsOf = i => s.people.filter(x => x.access === 'pm' && !x.archived && (x.pmProjects ?? []).includes(i)).map(x => x.name).join(', ');
+  const sharing = k => s.projects.filter(x => x.jiraKey === k && !x.archived).length > 1;
+  // Which issues of its Jira project a Relay project takes, in words.
+  const takes = p => p.jql ? 'Custom JQL' : !p.jiraKey ? '—' : !p.components ? (sharing(p.jiraKey) ? 'The rest' : 'All issues')
+    : (p.splitType ? p.splitType + ' issues with ' : '') + (p.splitField ? fieldName(p.splitField) : 'component') + ' ' + p.components;
+  const overview = s.projects.map((p, i) => ({ p, i })).filter(({ p }) => !p.archived).sort((a, b) => (a.p.jiraKey || '~').localeCompare(b.p.jiraKey || '~') || a.p.name.localeCompare(b.p.name));
   const projects = panel('Projects', 'Each Relay project maps to a Jira project, or to part of it when several Relay projects share one Jira project: split by component or by a Jira field such as a Project field. The lead and backup cover the systems in their skills. Set the size of each system and the complexity that applies.',
+    (overview.length ? '<h3>Overview</h3>' + table(['Jira project', 'Relay project', 'Takes', 'Lead', 'Backup', 'Project managers'], overview.map(({ p, i }) => [esc(p.jiraKey || '—'), esc(p.name), esc(takes(p)), esc(s.people[p.lead]?.name ?? 'none'), esc(s.people[p.back]?.name ?? '—'), esc(pmsOf(i) || '—')])) + '<h3>Edit projects</h3>' : '') +
     (!s.demo && meta.admin ? '<div class="queue-tools"><span class="field-label">Connect a Jira project</span><div class="link-row"><input id="projectQuery" placeholder="Project name or key" autocomplete="off" value="' + esc(projectQuery) + '"><button type="button" id="projectFind">Find</button>' + sel('', [['', jiraProjects.length ? 'Choose…' : projectQuery ? 'No Jira projects found' : 'No Jira projects visible'], ...jiraProjects.map(j => [j.key, j.name + ' (' + j.key + ')' + (s.projects.some(p => p.jiraKey === j.key) ? ' · connected, add again to split by component' : '')])], '', 'id="jiraPick" aria-label="Jira project"') + '<button id="jiraAdd" class="primary">Connect</button></div></div>' : '<button data-add="project">＋ Add project</button>') +
     s.projects.map((p, i) => {
       const pms = s.people.map((x, j) => [x, j]).filter(([x]) => x.access === 'pm' && !x.archived);
       const covered = [...new Set([...(s.people[p.lead]?.skills ?? []), ...(s.people[p.back]?.skills ?? [])])];
-      const pmNames = pms.filter(([x]) => (x.pmProjects ?? []).includes(i)).map(([x]) => x.name).join(', ');
-      return card('projects:' + i, p.name, [p.jiraKey ? p.jiraKey + (p.components ? ' · ' + (p.splitField ? fieldName(p.splitField) + ': ' : '') + p.components : '') : s.demo ? null : 'no Jira key', 'lead ' + (s.people[p.lead]?.name ?? 'none'), p.back != null && 'backup ' + s.people[p.back]?.name, pmNames && 'PM ' + pmNames, p.due && 'due ' + p.due, p.load === 'auto' && 'measured monthly load', p.load === 'fixed' && (p.loadHours ?? 0) + 'h a month', p.archived && 'archived'].filter(Boolean).join(' · '),
+      const pmNames = pmsOf(i), workTypes = jiraWork.list.filter(w => w.projects.includes(p.jiraKey)).map(w => w.name);
+      return card('projects:' + i, p.name, [p.jiraKey ? p.jiraKey + ' · ' + takes(p) : s.demo ? null : 'no Jira key', 'lead ' + (s.people[p.lead]?.name ?? 'none'), p.back != null && 'backup ' + s.people[p.back]?.name, pmNames && 'PM ' + pmNames, p.due && 'due ' + p.due, p.load === 'auto' && 'measured monthly load', p.load === 'fixed' && (p.loadHours ?? 0) + 'h a month', p.archived && 'archived'].filter(Boolean).join(' · '),
         text('projects.' + i + '.name', p.name, 'aria-label="Project name"') + bool('projects.' + i + '.archived', p.archived, 'Archived'), '<div class="grid-form">' +
         field('Jira project key', text('projects.' + i + '.jiraKey', p.jiraKey, 'placeholder="e.g. PILOT"' + lock), locked) +
         field('Split by', sel('projects.' + i + '.splitField', [['', 'Components'], ...jiraFields.map(f => [f.id, f.name]), ...(p.splitField && !jiraFields.some(f => f.id === p.splitField) ? [[p.splitField, p.splitField]] : [])], p.splitField ?? '', 'data-rerender'), 'When several Relay projects share this Jira project: the Jira field that tells them apart.') +
         field((p.splitField ? fieldName(p.splitField) : 'Jira components') + ' (optional)', text('projects.' + i + '.components', p.components ?? '', 'placeholder="e.g. Acme, Acme portal"'), 'Its issues with one of these values, comma-separated. Leave empty for all issues, or the rest.') +
+        (p.jiraKey ? field('Only for work type', sel('projects.' + i + '.splitType', [['', 'Every work type'], ...workTypes.map(w => [w, w]), ...(p.splitType && !workTypes.includes(p.splitType) ? [[p.splitType, p.splitType]] : [])], p.splitType ?? ''), 'When the field exists on one work type only. Other work types go to the project that takes the rest, or under Needs mapping; list record-only work types as ignored under Task types.') : '') +
         field('Due date', '<input type="date" data-path="projects.' + i + '.due" value="' + esc(p.due) + '">') +
         field('Lead', sel('projects.' + i + '.lead', [['', 'None'], ...peopleList()], p.lead, 'data-num data-rerender')) +
         field('Backup', sel('projects.' + i + '.back', [['', 'None'], ...peopleList()], p.back, 'data-num data-rerender')) +
@@ -245,11 +255,11 @@ function finder(target) {
 
 const blank = {
   size: () => ({ id: 'S' + (s.sizes.length + 1), name: 'New size', multiplier: 1 }),
-  factor: () => ({ id: 'f' + crypto.randomUUID().slice(0, 8), name: 'New factor', multiplier: 1.1, label: '' }),
+  factor: () => ({ id: 'f' + crypto.randomUUID().slice(0, 8), name: 'New factor', multiplier: 1.1, label: '', field: '', fieldValues: '' }),
   system: () => 'New system',
   type: () => ({ name: 'New task type', system: 0, baseHours: 8, bufferHours: 4, source: 'relay', hoursPerPoint: 4, issueTypes: '', components: '', labels: '', field: '', fieldValues: '', archived: false }),
   person: () => ({ name: 'New person', role: '', access: 'member', skills: [], accountId: null, pmProjects: [], archived: false, days: [0, 1, 2, 3, 4], hoursPerDay: s.general.workdayHours }),
-  project: () => ({ name: 'New project', jiraKey: '', components: '', splitField: '', jql: '', due: '', lead: null, back: null, sizes: {}, factors: [], load: 'off', loadHours: 0, archived: false })
+  project: () => ({ name: 'New project', jiraKey: '', components: '', splitType: '', splitField: '', jql: '', due: '', lead: null, back: null, sizes: {}, factors: [], load: 'off', loadHours: 0, archived: false })
 };
 const listOf = { size: 'sizes', factor: 'factors', system: 'systems', type: 'types', person: 'people', project: 'projects' };
 

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { createModel, normalize, applyLogOp, slotCounts } from '../src/shared/model.js';
 import { estimate, percentile } from '../src/shared/estimate.js';
 import { sampleSettings, sampleState, liveSettings, GENERAL } from '../src/shared/defaults.js';
-import { mapIssues, mergeTasks, matchType, historyFromIssues, projectOf, issueFields, workTypeOf, assignWorkType } from '../src/shared/jira-map.js';
+import { mapIssues, mergeTasks, matchType, historyFromIssues, projectOf, issueFields, workTypeOf, assignWorkType, issueFactors } from '../src/shared/jira-map.js';
 import { validateSettings } from '../src/shared/validate.js';
 import { createService, pickDay } from '../src/service.js';
 import { capacity, monthsFrom, pastMonths, health } from '../src/shared/capacity.js';
@@ -128,6 +128,29 @@ describe('jira mapping', () => {
     ]).toEqual([0, 1, 0, 1, 2, 3]);
     expect(issueFields(s)).toContain('customfield_10050');
     expect(() => validateSettings({ ...s, projects: [p('A', 'a', 'summary')] })).toThrow(/choose a Jira field/);
+  });
+
+  it('reads a split field only on its work type; other work types take the rest', () => {
+    const s = live(), f = 'customfield_10050', p = (name, components, splitType = '') => ({ ...s.projects[0], name, jiraKey: 'OPS', components, splitField: f, splitType });
+    s.projects = [p('Acme', 'Acme', 'Work order'), p('Rest', '')];
+    const at = (type, value) => projectOf(s, { project: { key: 'OPS' }, issuetype: { name: type }, [f]: { value } });
+    expect([at('Work order', 'Acme'), at('work order', 'Other'), at('Task', 'Acme')]).toEqual([0, 1, 1]);
+    s.projects.pop();
+    expect(at('Task', 'Acme')).toBeUndefined(); // needs mapping
+    expect(validateSettings({ ...s, projects: [p('A', 'Acme', 'Work order')] }).projects[0].splitType).toBe('Work order');
+    expect(() => validateSettings({ ...s, projects: [p('A', '', 'Work order')] })).toThrow(/choose the values it takes/);
+  });
+
+  it('switches complexity factors on by label or by a value of a Jira field', () => {
+    const s = live(), f = 'customfield_10070';
+    s.factors = [{ id: 'prod', name: 'Production', multiplier: 2, label: '', field: f, fieldValues: 'Alpha, Gamma' }, { id: 'vpn', name: 'VPN', multiplier: 1.2, label: 'vpn', field: '', fieldValues: '' }];
+    expect([issueFactors(s, { [f]: { value: 'alpha' } }), issueFactors(s, { [f]: { value: 'Beta' }, labels: ['VPN'] }), issueFactors(s, {})]).toEqual([['prod'], ['vpn'], []]);
+    expect(issueFields(s)).toContain(f);
+    const { tasks } = mapIssues([issue('1', { components: [{ name: 'Integration' }], [f]: { value: 'Alpha' } }), issue('2', { components: [{ name: 'Integration' }], [f]: { value: 'Beta' } })], s, [], TODAY);
+    expect(tasks.map(t => t.factors)).toEqual([['prod'], []]);
+    expect(tasks[0].work).toBe(tasks[1].work * 2);
+    expect(validateSettings(s).factors[0]).toMatchObject({ field: f, fieldValues: 'Alpha, Gamma' });
+    expect(() => validateSettings({ ...s, factors: [{ ...s.factors[0], field: 'summary' }] })).toThrow(/choose a Jira field/);
   });
 
   it('tells task types apart by a Jira field, and leaves out ignored work types', () => {

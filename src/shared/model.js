@@ -305,7 +305,7 @@ export function createModel(settings, todayIso) {
       if (v.kind === 'finish') {
         if (!t.started) throw new UserError('Start the task before recording its finish.');
         t.actual = n;
-        if (t.type != null) next.completed.push({ id: t.id, type: t.type, p: t.p, s: t.s, hours: n * slotH, mult: multiplier(settings, t.p, t.s, t.labels).value, at: todayIso, source: 'relay', est: t.work * slotH, who: t.started.who });
+        if (t.type != null) next.completed.push({ id: t.id, type: t.type, p: t.p, s: t.s, hours: n * slotH, mult: multiplier(settings, t.p, t.s, t.factors).value, at: todayIso, source: 'relay', est: t.work * slotH, who: t.started.who });
       }
       summary = projects[t.p].name + ' · ' + t.name + ' · ' + (v.kind === 'finish' ? 'Finished in ' + hrs(n) : hrs(effectiveWork(t)) + ' expected + ' + hrs(duration(t) - effectiveWork(t)) + ' buffer');
     } else if (v.kind === 'urgent' || v.kind === 'queued') {

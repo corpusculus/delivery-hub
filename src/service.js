@@ -33,7 +33,7 @@ const adfText = node => (!node ? '' : typeof node === 'string' ? node : node.typ
 const adf = text => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
 
 /** What a caller may not see of a task: its Jira title, key, assignee and blocker text. */
-const hideTask = (t, name) => ({ ...t, name, key: undefined, labels: [], source: '', assignee: null, wait: t.wait ? { who: t.wait.who, reason: '', shared: false } : undefined });
+const hideTask = (t, name) => ({ ...t, name, key: undefined, factors: [], source: '', assignee: null, wait: t.wait ? { who: t.wait.who, reason: '', shared: false } : undefined });
 
 // Forge storage holds at most 240 KB per key; the plan stays under it with room for the save's own fields.
 const PLAN_LIMIT = 230 * 1024;
@@ -124,7 +124,7 @@ function createTeamService({ store, jira, today }) {
     if (!keys.length && !single.length) return [];
     const scope = [keys.length && 'project in (' + keys.join(',') + ')', single.length && 'key in (' + single.join(',') + ')'].filter(Boolean).join(' OR ');
     // Search results carry up to 20 work logs per issue; only issues with more need their own request.
-    const issues = await searchAll('(' + scope + ') AND worklogDate >= "' + range.from + '" AND worklogDate <= "' + range.to + '"', ['project', 'summary', 'components', 'worklog', ...splitFields(settings)], limit);
+    const issues = await searchAll('(' + scope + ') AND worklogDate >= "' + range.from + '" AND worklogDate <= "' + range.to + '"', ['project', 'issuetype', 'summary', 'components', 'worklog', ...splitFields(settings)], limit);
     const person = new Map(settings.people.map((p, i) => [p.accountId, i]));
     const tasks = new Map(state.tasks.map(t => [t.id, t])), after = Date.parse(range.from) - DAY_MS, before = Date.parse(range.to) + 2 * DAY_MS, out = [];
     // shortcut: one request per issue with time in the range, 8 at a time; fine for one team, use /worklog/updated for large sites.
@@ -287,7 +287,7 @@ function createTeamService({ store, jira, today }) {
     // An issue of a shared Jira project whose components or field values match no Relay project, and no Relay project takes the rest.
     const orphan = ({ issue: { key, fields: f = {} } }) => {
       const used = [...new Set(settings.projects.filter(p => p.jiraKey === f.project?.key).map(p => p.splitField || ''))], values = [...new Set(used.flatMap(id => matchValues(f, id)))];
-      return { key, summary: String(f.summary || '').slice(0, 120), project: f.project?.key ?? '', reason: 'No Relay project takes its values (' + (values.join(', ') || 'none') + ').' };
+      return { key, summary: String(f.summary || '').slice(0, 120), project: f.project?.key ?? '', reason: 'No Relay project takes its ' + (f.issuetype?.name ?? 'issue') + ' with values ' + (values.join(', ') || 'none') + '.' };
     };
     const orphans = open.filter(x => x.p === undefined && !seen.has(x.issue.id) && !ignored(settings, x.issue.fields?.issuetype?.name)).map(orphan);
     const mapped = mapIssues(unique, settings, state.completed, day), tasks = mapped.tasks, unmapped = [...orphans, ...mapped.unmapped];

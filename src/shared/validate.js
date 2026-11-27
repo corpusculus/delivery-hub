@@ -73,7 +73,9 @@ export function validateSettings(input, prev) {
   if (sizeIds.size !== sizes.length) fail('Size codes must be unique.');
   const defaultSize = sizeIds.has(s.defaultSize) ? s.defaultSize : fail('Choose a default size.');
   const factors = arr(s.factors, 30, 'Complexity factors').map((f, i) => ({
-    id: str(f.id, 40, 'Factor id'), name: str(f.name, 40, 'Factor ' + (i + 1)), multiplier: num(f.multiplier, 0.1, 10, 'Factor multiplier'), label: str(f.label, 60, 'Factor label', false)
+    id: str(f.id, 40, 'Factor id'), name: str(f.name, 40, 'Factor ' + (i + 1)), multiplier: num(f.multiplier, 0.1, 10, 'Factor multiplier'), label: str(f.label, 60, 'Factor label', false),
+    // Switched on by an issue's value in a Jira field, e.g. the production systems of a System field.
+    field: /^(customfield_\d{1,10})?$/.test(f.field ?? '') ? f.field ?? '' : fail((f.name || 'Factor ' + (i + 1)) + ': choose a Jira field.'), fieldValues: str(f.fieldValues, 500, (f.name || 'Factor') + ' field values', false)
   }));
   const factorIds = new Set(factors.map(f => f.id));
   if (factorIds.size !== factors.length) fail('Complexity factor ids must be unique.');
@@ -107,7 +109,7 @@ export function validateSettings(input, prev) {
     if (jiraKey && !/^[A-Z][A-Z0-9_]{0,19}$/.test(jiraKey)) fail(label + ': Jira key is not valid.');
     const sizesIn = p.sizes || {};
     return {
-      name: str(p.name, 60, 'Project ' + (i + 1) + ' name'), jiraKey, components: str(p.components, 200, label + ' values to match', false), splitField: /^(customfield_\d{1,10})?$/.test(p.splitField ?? '') ? p.splitField ?? '' : fail(label + ': choose a Jira field to split by.'), jql: str(p.jql, 1000, label + ' JQL', false),
+      name: str(p.name, 60, 'Project ' + (i + 1) + ' name'), jiraKey, components: str(p.components, 200, label + ' values to match', false), splitType: str(p.splitType, 60, label + ' work type to split', false), splitField: /^(customfield_\d{1,10})?$/.test(p.splitField ?? '') ? p.splitField ?? '' : fail(label + ': choose a Jira field to split by.'), jql: str(p.jql, 1000, label + ' JQL', false),
       due: isoDate(p.due, label + ' due date'), lead: idx(p.lead, people, label + ' lead', true), back: idx(p.back, people, label + ' backup', true),
       sizes: Object.fromEntries(Object.entries(sizesIn).filter(([k, v]) => systems[k] !== undefined && sizeIds.has(v))),
       factors: [...new Set(arr(p.factors || [], 30, 'Factors'))].filter(f => factorIds.has(f)),
@@ -116,6 +118,8 @@ export function validateSettings(input, prev) {
       archived: !!p.archived
     };
   });
+  const typeOnly = projects.find(p => p.splitType && !p.components.trim());
+  if (typeOnly) fail(typeOnly.name + ': choose the values it takes from ' + typeOnly.splitType + ' issues, or clear the work type.');
   // A Jira project shared by several Relay projects: only one of them may take the rest (no values to match).
   const takesRest = projects.filter(p => p.jiraKey && !p.archived && !p.components.trim()).map(p => p.jiraKey);
   const twice = takesRest.find((k, i) => takesRest.indexOf(k) !== i);

@@ -8,8 +8,8 @@ export function issueFields(settings) {
   return settings.general.storyPointsField ? [...f, settings.general.storyPointsField] : f;
 }
 
-/** Custom fields that split a shared Jira project or tell task types apart; they must be read with each issue. */
-export const splitFields = settings => [...new Set([...(settings.projects ?? []).map(p => p.splitField), ...(settings.types ?? []).map(t => t.field)].filter(Boolean))];
+/** Custom fields that split a shared Jira project, tell task types apart or switch on factors; they must be read with each issue. */
+export const splitFields = settings => [...new Set([...(settings.projects ?? []).map(p => p.splitField), ...(settings.types ?? []).map(t => t.field), ...(settings.factors ?? []).map(f => f.field)].filter(Boolean))];
 /** Whether issues of this Jira work type are ignored: records kept in Jira, not work to plan. */
 export const ignored = (settings, workType) => list(settings.general.ignoredWorkTypes).includes(String(workType ?? '').toLowerCase());
 
@@ -24,11 +24,24 @@ export function matchValues(fields, id) {
 /**
  * The Relay project an issue of a connected Jira project belongs to. Several Relay projects can share one Jira project,
  * split by Jira component or by a field of their choosing: the first whose values the issue has, else the one without values (the rest).
+ * A project with `splitType` reads its values only on issues of that Jira work type (a field that only that work type has).
  * The values are kept in `components` (its name from when only components could split).
  */
 export function projectOf(settings, fields) {
   const same = settings.projects.map((p, i) => ({ p, i })).filter(({ p }) => p.jiraKey && p.jiraKey === fields?.project?.key && !p.archived);
-  return (same.find(({ p }) => { const has = matchValues(fields, p.splitField).map(v => v.toLowerCase()); return list(p.components).some(c => has.includes(c)); }) ?? same.find(({ p }) => !list(p.components).length))?.i;
+  const workType = String(fields?.issuetype?.name ?? '').toLowerCase();
+  return (same.find(({ p }) => {
+    if (p.splitType && p.splitType.toLowerCase() !== workType) return false;
+    const has = matchValues(fields, p.splitField).map(v => v.toLowerCase());
+    return list(p.components).some(c => has.includes(c));
+  }) ?? same.find(({ p }) => !list(p.components).length))?.i;
+}
+
+/** Ids of the complexity factors an issue switches on: by Jira label, or by a value of the factor's field (e.g. a System field). */
+export function issueFactors(settings, fields) {
+  const labels = (fields?.labels || []).map(l => String(l).toLowerCase());
+  return (settings.factors ?? []).filter(f => (f.label && labels.includes(f.label.toLowerCase()))
+    || (f.field && list(f.fieldValues).some(v => matchValues(fields, f.field).map(x => x.toLowerCase()).includes(v)))).map(f => f.id);
 }
 
 /** Index of the task type a Jira work type is planned as, by its work-type rule; -1 when none. */
@@ -77,11 +90,12 @@ export function mapIssues(issues, settings, completed, todayIso) {
     if (type < 0) { unmapped.push({ ...base, reason: 'No task type matches work type “' + (f.issuetype?.name || '?') + '”.' }); continue; }
     const s = systemOf(f, type, settings);
     if (!covers(settings, p, s)) { unmapped.push({ ...base, reason: 'Nobody on ' + base.project + ' covers ' + settings.systems[s] + '.' }); continue; }
-    const est = estimate(settings, { type, p, s, labels: f.labels, originalEstimateSec: f.timeoriginalestimate, storyPoints: Number(f[g.storyPointsField]) || 0 }, completed, todayIso);
+    const factors = issueFactors(settings, f);
+    const est = estimate(settings, { type, p, s, factors, originalEstimateSec: f.timeoriginalestimate, storyPoints: Number(f[g.storyPointsField]) || 0 }, completed, todayIso);
     const blockers = (f.issuelinks || []).filter(l => l.type?.name?.toLowerCase() === linkType && l.inwardIssue).map(l => 'jira-' + l.inwardIssue.id);
     const prefer = f.assignee ? person(f.assignee.accountId) : -1;
     tasks.push({
-      id: 'jira-' + issue.id, key: issue.key, name: base.summary || issue.key, p, s, type, labels: f.labels || [],
+      id: 'jira-' + issue.id, key: issue.key, name: base.summary || issue.key, p, s, type, factors,
       work: Math.max(1, toSlots(est.hours, g.slotHours)), buffer: toSlots(est.buffer, g.slotHours), source: est.source,
       deps: blockers, ready: 0, assignee: f.assignee ? { id: f.assignee.accountId, name: f.assignee.displayName } : null, ...(prefer >= 0 ? { prefer } : {})
     });
@@ -96,7 +110,7 @@ export function historyFromIssues(issues, settings) {
     const f = issue.fields || {}, type = matchType(f, settings.types);
     if (type < 0 || !(f.timespent > 0) || !f.resolutiondate) continue;
     const s = systemOf(f, type, settings);
-    out.push({ id: 'jira-' + issue.id, type, p, s, hours: f.timespent / 3600, mult: multiplier(settings, p, s, f.labels).value, at: f.resolutiondate.slice(0, 10), source: 'jira' });
+    out.push({ id: 'jira-' + issue.id, type, p, s, hours: f.timespent / 3600, mult: multiplier(settings, p, s, issueFactors(settings, f)).value, at: f.resolutiondate.slice(0, 10), source: 'jira' });
   }
   return out;
 }

@@ -2,16 +2,12 @@
 
 export const toSlots = (hours, slotHours) => Math.max(0, Math.ceil(hours / slotHours - 1e-9));
 
-const lower = list => (list || []).map(x => String(x).toLowerCase());
-
-/** Size × complexity multiplier for a project/system, plus factors switched on by Jira labels. */
-export function multiplier(settings, p, s, labels = []) {
+/** Size × complexity multiplier for a project/system, plus factors the issue switches on (ids, see issueFactors). */
+export function multiplier(settings, p, s, issueFactors = []) {
   const project = settings.projects[p];
   const sizeId = project?.sizes?.[s] ?? settings.defaultSize;
   const size = settings.sizes.find(z => z.id === sizeId);
-  const on = new Set(project?.factors || []);
-  const issueLabels = lower(labels);
-  for (const f of settings.factors) if (f.label && issueLabels.includes(f.label.toLowerCase())) on.add(f.id);
+  const on = new Set([...(project?.factors || []), ...issueFactors]);
   const factors = settings.factors.filter(f => on.has(f.id));
   return {
     value: factors.reduce((m, f) => m * f.multiplier, size?.multiplier ?? 1),
@@ -30,9 +26,9 @@ export function percentile(values, pct) {
  * History records are { type, p, s, hours, mult, at }. They are normalised by the multiplier that applied
  * when they finished, then scaled by today's multiplier, so a small system's history still informs a large one.
  */
-export function estimate(settings, { type, p, s, labels = [], originalEstimateSec, storyPoints }, completed = [], todayIso) {
+export function estimate(settings, { type, p, s, factors = [], originalEstimateSec, storyPoints }, completed = [], todayIso) {
   const T = settings.types[type], g = settings.general;
-  const m = multiplier(settings, p, s, labels);
+  const m = multiplier(settings, p, s, factors);
   if (T.source === 'jira-estimate' && originalEstimateSec > 0)
     return { hours: originalEstimateSec / 3600, buffer: T.bufferHours, source: 'Jira original estimate' };
   if (T.source === 'story-points' && storyPoints > 0)
