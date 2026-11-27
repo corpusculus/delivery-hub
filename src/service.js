@@ -1,5 +1,5 @@
 // Relay backend logic. Storage and Jira are injected so the same code runs in Forge and in the local preview.
-// Storage keys: 'settings', 'plan' (tasks and planning records), 'plan-rev:N' (short-lived save claims),
+// Storage keys: 'settings', 'plan' (tasks and planning records), 'history' (finished work, for estimates), 'plan-rev:N' (short-lived save claims),
 // 'logs:YYYY-MM' (demo timesheets only — in live mode time is logged as Jira work logs), 'plan-undo' (the plan before the last change).
 // Several teams: 'teams' lists them; the first team uses the keys above, team tN the same keys prefixed 'tN:'.
 import { createModel, normalize, emptyState, applyLogOp, leaveMode, absenceOf, absenceIssue, LEAVE_REASONS, UserError, DAY_MS } from './shared/model.js';
@@ -35,6 +35,10 @@ const adf = text => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', c
 /** What a caller may not see of a task: its Jira title, key, assignee and blocker text. */
 const hideTask = (t, name) => ({ ...t, name, key: undefined, labels: [], source: '', assignee: null, wait: t.wait ? { who: t.wait.who, reason: '', shared: false } : undefined });
 
+// Forge storage holds at most 240 KB per key; the plan stays under it with room for the save's own fields.
+const PLAN_LIMIT = 230 * 1024;
+/** Estimation history records kept (the newest); 1500 of up to ~150 bytes stay under the same limit. */
+const HISTORY_MAX = 1500;
 const logChange = (plan, by, what) => { plan.changes = [{ at: new Date().toISOString(), by, what }, ...(plan.changes ?? [])].slice(0, 100); };
 
 function createTeamService({ store, jira, today }) {
@@ -49,29 +53,42 @@ function createTeamService({ store, jira, today }) {
   }
 
   /**
-   * Persist the plan. Timesheet entries never stay inside it, and history older than the window is dropped.
+   * Persist the plan. Timesheet entries and estimation history have their own keys; history older than the window is dropped.
    * With a base revision, only one of two saves made from the same revision succeeds; the other must reload.
    */
   async function savePlan(next, settings, day, baseRev) {
-    const { logs = [], ...plan } = next;
+    const { logs = [], completed = [], ...plan } = next;
     if (logs.length) await writeLogs(plan, logs);
-    const cutoff = Date.parse(day) - settings.general.historyMonths * 30.44 * DAY_MS;
-    plan.completed = (plan.completed ?? []).filter(c => Date.parse(c.at) >= cutoff);
+    const cutoff = Date.parse(day) - settings.general.historyMonths * 30.44 * DAY_MS, recent = completed.filter(c => Date.parse(c.at) >= cutoff);
+    const history = recent.length > HISTORY_MAX ? [...recent].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, HISTORY_MAX) : recent;
+    const size = new TextEncoder().encode(JSON.stringify(plan)).length;
+    if (size > PLAN_LIMIT) throw new UserError('The plan is too large to save (' + Math.ceil(size / 1024) + ' KB of ' + PLAN_LIMIT / 1024 + ' KB). Narrow the projects\' JQL in Relay settings.');
     if (baseRev !== undefined) {
       plan.rev = baseRev + 1;
       if (!(await store.claim('plan-rev:' + plan.rev))) throw new UserError('Someone else saved the plan at the same moment. Reload and try again.', 'stale');
     }
+    await store.set('history', history);
     await store.set('plan', plan);
-    return plan;
+    return { ...plan, completed: history };
   }
 
   async function load(day = today()) {
     const settings = (await store.get('settings')) ?? sampleSettings();
     let raw = await store.get('plan');
-    // First use, or plans saved before timesheets moved to their own keys.
-    if (!raw || raw.logs?.length) raw = await savePlan(raw ?? (settings.demo ? sampleState(settings) : emptyState(settings)), settings, day);
-    const { logs, ...plan } = raw;
-    return { settings, state: normalize(plan, settings) };
+    // First use, or plans saved before timesheets and estimation history moved to their own keys.
+    if (!raw || raw.logs?.length || raw.completed) raw = await savePlan(raw ?? (settings.demo ? sampleState(settings) : emptyState(settings)), settings, day);
+    const { logs, completed, ...plan } = raw;
+    return { settings, state: normalize({ ...plan, completed: completed ?? (await store.get('history')) ?? [] }, settings) };
+  }
+
+  /** The plan under new settings. Queued tasks nobody can cover any more go back to "Needs mapping"; anything else unschedulable refuses the save. */
+  function settle(state, settings, day) {
+    const next = normalize(state, settings), model = createModel(settings, day);
+    const orphan = t => !t.started && !t.history?.length && !model.eligible(t).length;
+    next.unmapped = [...next.unmapped, ...next.tasks.filter(orphan).map(t => ({ key: t.key ?? '', summary: t.name, project: model.projects[t.p]?.name ?? '', reason: 'Nobody covers ' + settings.systems[t.s] + ' after the settings change.' }))];
+    next.tasks = next.tasks.filter(t => !orphan(t));
+    model.schedule(next);
+    return next;
   }
 
   const settingsOf = async () => (await store.get('settings')) ?? sampleSettings();
@@ -255,6 +272,8 @@ function createTeamService({ store, jira, today }) {
     if (model.schedule(state).get(taskId)?.who !== me.person) throw new UserError('You can only update your own assignments.');
   }
 
+  /** What Relay reads from Jira: connected projects, their filters, other projects and the time issues. Only admins change it. */
+  const jiraScope = s => JSON.stringify([s.projects.map((p, i) => [i, p.jiraKey || '', p.jql || '']).filter(([, k, q]) => k || q), s.general.loadProjects || '', s.general.internalIssue || '', s.general.absenceIssues ?? {}]);
   const activeProjects = settings => settings.projects.map((p, i) => ({ ...p, i })).filter(p => p.jiraKey && !p.archived);
 
   /** Read open issues of all connected projects and merge them into the plan. Saves nothing unless every page succeeded. */
@@ -275,7 +294,7 @@ function createTeamService({ store, jira, today }) {
     const other = await readOther(settings);
     const next = mergeTasks({ ...state, ...other, unmapped: unmapped.slice(0, 200), unmappedTotal: unmapped.length, refreshedAt: new Date().toISOString() }, tasks);
     createModel(settings, day).schedule(next);
-    logChange(next, by, 'Refreshed from Jira: ' + tasks.length + ' issues planned, ' + unmapped.length + ' need mapping');
+    if (by !== 'Automatic refresh') logChange(next, by, 'Refreshed from Jira: ' + tasks.length + ' issues planned, ' + unmapped.length + ' need mapping');
     await savePlan(next, settings, day, state.rev);
   }
 
@@ -355,7 +374,7 @@ function createTeamService({ store, jira, today }) {
       await savePlan(next, settings, ctx.today, state.rev);
       if (op.kind === 'reset') return workspace(ctx, demo, range);
       // Written after the save, so it always belongs to the revision that was saved.
-      const { changes, ops, logs, ...before } = state;
+      const { changes, ops, logs, completed, ...before } = state;
       await store.set('plan-undo', { rev: state.rev + 1, what: summary, plan: before }).catch(e => console.error('plan-undo', e));
       const warning = await jiraFollowUp(settings, state, next, op, model);
       return { ...(await workspace(ctx, demo, range)), ...(warning ? { warning } : {}) };
@@ -368,7 +387,9 @@ function createTeamService({ store, jira, today }) {
       if (me?.access !== 'team') throw new UserError('Only the team manager can undo changes.');
       const u = await store.get('plan-undo');
       if (u?.rev !== state.rev) throw new UserError('Only the most recent change can be undone, and the plan has changed since. Reload to see it.', 'stale');
-      const next = { ...u.plan, changes: state.changes, ops: state.ops, logMonths: state.logMonths, refreshedAt: state.refreshedAt };
+      // History stays; only the record of a finish this undo takes back goes.
+      const reopened = new Set(u.plan.tasks.filter(t => t.actual == null).map(t => t.id));
+      const next = { ...u.plan, completed: state.completed.filter(c => c.source !== 'relay' || !reopened.has(c.id)), changes: state.changes, ops: state.ops, logMonths: state.logMonths, refreshedAt: state.refreshedAt };
       createModel(settings, ctx.today).schedule(normalize(next, settings));
       logChange(next, me.name, 'Undid: ' + u.what);
       await savePlan(next, settings, ctx.today, state.rev);
@@ -428,24 +449,23 @@ function createTeamService({ store, jira, today }) {
         // Going live starts with the admin who switched as team manager, so they can open the planner straight away.
         if (prev.demo && jira) settings.people = [{ name: (await jira.myself()).displayName, role: '', access: 'team', skills: settings.systems.map((_, i) => i), accountId: ctx.accountId, pmProjects: [], archived: false, days: [0, 1, 2, 3, 4], hoursPerDay: settings.general.workdayHours }];
         await writeLogs(state, [], state.logMonths);
-        await store.set('settings', settings);
         const next = { ...(settings.demo ? sampleState(settings) : emptyState(settings)), logMonths: state.logMonths };
         logChange(next, 'Admin', settings.demo ? 'Switched to demo data' : 'Switched to live Jira data');
+        // The plan first: when another save wins, the settings stay as they were too.
         await savePlan(next, settings, ctx.today, state.rev);
+        await store.set('settings', settings);
         await store.set('plan-undo', {});
         return api.getSettings(ctx);
       }
       const settings = validateSettings({ ...input, demo: prev.demo }, prev);
       if (identify(settings, ctx.accountId)?.access !== 'team' && !(await ctx.isAdmin())) throw new UserError('Keep yourself as team manager, or ask a Jira administrator to make this change.');
-      // Queued tasks nobody can cover any more go back to "Needs mapping"; anything else unschedulable refuses the save.
-      const next = normalize(state, settings), model = createModel(settings, ctx.today);
-      const orphan = t => !t.started && !t.history?.length && !model.eligible(t).length;
-      next.unmapped = [...next.unmapped, ...next.tasks.filter(orphan).map(t => ({ key: t.key ?? '', summary: t.name, project: model.projects[t.p]?.name ?? '', reason: 'Nobody covers ' + settings.systems[t.s] + ' after the settings change.' }))];
-      next.tasks = next.tasks.filter(t => !orphan(t));
-      model.schedule(next);
+      // The background refresh searches as the app, which may see more than the team manager does.
+      if (jiraScope(settings) !== jiraScope(prev) && !(await ctx.isAdmin())) throw new UserError('Only Jira administrators can change which Jira projects, filters and issues Relay reads.');
+      const next = settle(state, settings, ctx.today);
       logChange(next, 'Admin', 'Settings saved');
-      await store.set('settings', settings);
+      // The plan first: when another save wins, the settings stay as they were too.
       await savePlan(next, settings, ctx.today, state.rev);
+      await store.set('settings', settings);
       return api.getSettings(ctx);
     },
 
@@ -454,11 +474,14 @@ function createTeamService({ store, jira, today }) {
       const { settings, state } = await load(ctx.today), i = Number(index);
       await configure(ctx, settings);
       if (!settings.people[i]) throw new UserError('Choose a person.');
+      const name = settings.people[i].name;
       settings.people[i] = { name: 'Former member ' + (i + 1), role: '', access: 'member', skills: [], accountId: null, pmProjects: [], archived: true, days: [0, 1, 2, 3, 4], hoursPerDay: settings.general.workdayHours };
-      const next = { ...state, privateTime: state.privateTime.filter(b => b.who !== i), leave: state.leave.filter(l => l.who !== i), leaveRequests: state.leaveRequests.filter(r => r.who !== i) };
+      // Change entries name them (and the reason for their time off), so those go too.
+      const changes = state.changes.filter(c => c.by !== name && !String(c.what).includes(name));
+      const next = settle({ ...state, changes, privateTime: state.privateTime.filter(b => b.who !== i), leave: state.leave.filter(l => l.who !== i), leaveRequests: state.leaveRequests.filter(r => r.who !== i) }, settings, ctx.today);
       logChange(next, 'Admin', 'Removed the personal data of former member ' + (i + 1));
-      await store.set('settings', settings);
       await savePlan(next, settings, ctx.today, state.rev);
+      await store.set('settings', settings);
       await store.set('plan-undo', {}); // the copy kept for undo still holds their absences
       return api.getSettings(ctx);
     },
@@ -540,7 +563,7 @@ function createTeamService({ store, jira, today }) {
     return active;
   }
 
-  /** All pages of a search. Stops quietly at `limit`, or refuses past 5000 when no limit is given. */
+  /** All pages of a search. Stops quietly at `limit`, or refuses past 1000 when no limit is given (more never fits the plan's storage). */
   async function searchAll(jql, fields, limit) {
     const issues = [];
     let nextPageToken;
@@ -549,7 +572,7 @@ function createTeamService({ store, jira, today }) {
       issues.push(...page.issues);
       nextPageToken = page.isLast ? undefined : page.nextPageToken;
       if (limit && issues.length >= limit) return issues.slice(0, limit);
-      if (issues.length > 5000) throw new UserError('The project filters return more than 5000 open issues. Narrow the JQL in Relay settings.');
+      if (issues.length > 1000) throw new UserError('The project filters return more than 1000 open issues. Narrow the JQL in Relay settings.');
     } while (nextPageToken);
     return issues;
   }

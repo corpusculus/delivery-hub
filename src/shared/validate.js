@@ -93,7 +93,7 @@ export function validateSettings(input, prev) {
     name: str(p.name, 60, 'Person ' + (i + 1) + ' name'), role: str(p.role, 60, 'Job title', false),
     access: ['member', 'team', 'pm'].includes(p.access) ? p.access : fail('Choose a role for ' + p.name + '.'),
     skills: [...new Set(arr(p.skills || [], 50, 'Skills').map(x => idx(x, systems, 'Skill')))],
-    accountId: p.accountId ? str(p.accountId, 128, 'Jira account') : null,
+    accountId: p.accountId ? (/^[\w:-]{1,128}$/.test(p.accountId) ? p.accountId : fail(p.name + ': the Jira account is not valid.')) : null, // goes into JQL
     days: (() => { const d = [...new Set(arr(p.days ?? [0, 1, 2, 3, 4], 5, 'Working days').map(x => Number(x)))].filter(x => Number.isInteger(x) && x >= 0 && x <= 4).sort(); return p.archived || d.length ? d : fail(p.name + ' needs at least one working day.'); })(),
     hoursPerDay: num(p.hoursPerDay ?? workdayHours, slotHours, workdayHours, p.name + ': hours per day'),
     pmProjects: [...new Set(arr(p.pmProjects || [], 200, 'PM projects').map(x => Number(x)))].filter(x => Number.isInteger(x) && x >= 0 && x < (s.projects?.length ?? 0)),

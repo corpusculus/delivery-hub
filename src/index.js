@@ -56,8 +56,8 @@ function makeJira(as) {
 const store = {
   get: key => kvs.get(key),
   set: (key, value) => kvs.set(key, value),
-  // Create-only write: false when another save already took this key. Short expiry so a failed save never blocks for long.
-  claim: key => kvs.set(key, 1, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 60, unit: 'SECONDS' } }).then(() => true, () => false)
+  // Create-only write: false when another save already took this key, other storage errors throw. Short expiry so a failed save never blocks for long.
+  claim: key => kvs.set(key, 1, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 60, unit: 'SECONDS' } }).then(() => true, async e => { if ((await kvs.get(key)) === undefined) throw e; return false; })
 };
 
 const userJira = makeJira(() => api.asUser());

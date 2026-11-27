@@ -232,7 +232,7 @@ function board() {
       }
       if (x.who !== w) continue;
       const fixed = state.fixed.some(f => f.taskId === t.id), workEnd = Math.min(x.end, take(w, x.start, Math.max(1, effectiveWork(t) - spent(t))).at(-1) + 1);
-      const label = t.actual != null ? 'Done · ' : t.started ? 'In progress · ' : fixed ? 'Fixed start · ' : '';
+      const label = t.actual != null ? 'Done · ' : t.started ? 'In progress · ' : fixed ? 'Fixed start · ' + (x.late ? 'At risk · ' : '') : '';
       const card = (css, title, subtitle) => '<button class="block ' + css + '" data-task="' + t.id + '" style="STYLE' + color(t.p) + '" title="' + esc(projects[t.p].name + ' · ' + t.name + ' · ' + subtitle) + '"><b>' + esc(title) + '</b><small>' + esc(subtitle) + '</small></button>';
       // The team manager drags a task that has not started to another day or person; that sets a fixed start there.
       const drag = role === 'team' && !t.started && !t.wait && t.actual == null && t.firstStart == null ? '" draggable="true" data-drag="' + t.id : '';
@@ -562,7 +562,7 @@ function pmView() {
   const [low, high] = forecast(pmProject);
   const fixed = state.fixed.map(f => ({ f, t: state.tasks.find(t => t.id === f.taskId) })).filter(x => x.t?.p === pmProject);
   const blockers = state.tasks.filter(t => t.p === pmProject && t.wait?.shared).map(t => '<p class="wait-note">' + esc(t.wait.reason) + '</p>').join('');
-  const dates = fixed.length ? fixed.map(({ f, t }) => '<div class="detail">' + esc(t.name) + ' · <b>' + fmt(f.start) + '</b>' + (!Number.isFinite(plan.get(t.id).end) ? ' · At risk' : '') + '</div>').join('') : '<p class="sub">No fixed starts recorded.</p>';
+  const dates = fixed.length ? fixed.map(({ f, t }) => '<div class="detail">' + esc(t.name) + ' · <b>' + fmt(f.start) + '</b>' + (!Number.isFinite(plan.get(t.id).end) || plan.get(t.id).late ? ' · At risk' : '') + '</div>').join('') : '<p class="sub">No fixed starts recorded.</p>';
   const risk = !Number.isFinite(high) ? 'Awaiting input' : low > p.due ? 'Forecast runs late' : high > p.due ? 'At risk' : 'On track';
   const tone = !Number.isFinite(high) || (high > p.due && low <= p.due) ? ' tone-waiting' : low > p.due ? ' tone-late' : '';
   const tasks = state.tasks.filter(t => t.p === pmProject);

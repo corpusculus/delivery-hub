@@ -207,8 +207,8 @@ export function createModel(settings, todayIso) {
       }
       const hold = reservations.get(t.id);
       if (hold) {
-        if (prereq > hold.start) throw new UserError('The prerequisite for ' + projects[t.p].name + ' would finish after its fixed start date on ' + fmt(hold.start) + '. Adjust the proposed change.');
-        slots.set(t.id, { who: hold.who, start: hold.start, end: hold.end });
+        // A prerequisite that ends after the agreed start (it slipped, or days passed) puts the task at risk; the plan still loads.
+        slots.set(t.id, { who: hold.who, start: hold.start, end: hold.end, ...(prereq > hold.start ? { late: true } : {}) });
         continue;
       }
       const ready = Math.max(prereq, now);
@@ -357,7 +357,11 @@ export function createModel(settings, todayIso) {
       t.revised = effectiveWork(t) + slotsOf(v.hours, 1);
       summary = projects[t.p].name + ' · ' + t.name + ' now needs ' + hrs(effectiveWork(t)) + ' with ' + hrs(duration(t) - effectiveWork(t)) + ' buffer remaining';
     } else throw new UserError('Unknown change.');
-    const slots = schedule(next), moved = state.tasks.filter(t => {
+    const slots = schedule(next);
+    // A change may not push a prerequisite past an agreed start; one that already slipped stays at risk.
+    const slipped = next.fixed.find(f => slots.get(f.taskId)?.late && !plan.get(f.taskId)?.late);
+    if (slipped) throw new UserError('The prerequisite for ' + (projects[task(slipped.taskId).p]?.name ?? 'this task') + ' would finish after its fixed start date on ' + fmt(slipped.start) + '. Adjust the proposed change.');
+    const moved = state.tasks.filter(t => {
       const a = plan.get(t.id), b = slots.get(t.id);
       return b && (a.start !== b.start || a.end !== b.end || a.who !== b.who);
     });

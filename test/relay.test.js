@@ -38,6 +38,21 @@ describe('scheduler', () => {
     expect(next.completed.at(-1)).toMatchObject({ type: 2, p: 2, s: 2, hours: 12 });
   });
 
+  it('keeps loading when a fixed start\'s prerequisite slips past it, and refuses changes that cause it', () => {
+    const settings = sampleSettings();
+    settings.general.planStart = '2026-11-23';
+    const M = createModel(settings, '2026-11-23'), s = M.projects[0].systems[0];
+    const state = normalize({ ...sampleState(settings), leave: [], privateTime: [], leaveRequests: [], fixed: [{ taskId: 'B', start: 4 }], tasks: [
+      { id: 'A', p: 0, s, type: 0, name: 'A', work: 2, buffer: 0, rank: 1, deps: [], ready: 0 },
+      { id: 'B', p: 0, s, type: 0, name: 'B', work: 2, buffer: 0, rank: 2, deps: ['A'], ready: 0 }] }, settings);
+    expect(M.schedule(state).get('B').late).toBeUndefined();
+    expect(() => M.applyOp(state, { kind: 'draft', v: { kind: 'estimate', taskId: 'A', hours: 40, buffer: 0 } }, { person: 0 })).toThrow(/after its fixed start/);
+    const later = createModel(settings, '2026-11-26'); // A never started; days passed
+    expect(later.schedule(state).get('B')).toMatchObject({ start: 4, late: true });
+    const { next } = later.applyOp(state, { kind: 'draft', v: { kind: 'timing', taskId: 'B' } }, { person: 0 });
+    expect(next.fixed).toEqual([]);
+  });
+
   it('rescales positions when the slot size changes', () => {
     const settings = sampleSettings(), state = sampleState(settings);
     settings.general.slotHours = 2;
@@ -226,6 +241,7 @@ describe('service', () => {
     await store.set('settings', s);
     let calls = 0;
     const jira = { search: async () => { if (calls++) throw new Error('HTTP 500'); return { issues: [{ id: '1', key: 'PA-1', fields: { project: { key: 'PA' }, issuetype: { name: 'Task' }, components: [{ name: 'Integration' }] } }], nextPageToken: 'next', isLast: false }; } };
+    await createService({ store, jira: null, today: () => TODAY }).handle('getWorkspace', ctx('max'), {}); // stores the plan in today's format first
     const before = await store.get('plan');
     expect((await createService({ store, jira, today: () => TODAY }).handle('refresh', ctx('max'), {})).error).toBeTruthy();
     expect(await store.get('plan')).toEqual(before);
@@ -270,7 +286,8 @@ describe('service', () => {
     const done = id => ({ id, key: 'PA-' + id, fields: { project: { key: 'PA' }, issuetype: { name: 'Task' }, components: [{ name: 'Integration' }], timespent: 7200, resolutiondate: '2026-10-02T10:00:00.000+0000' } });
     const jira = { search: async () => ({ issues: [done('100'), done('101')], isLast: true }) };
     expect(await createService({ store, jira, today: () => TODAY }).handle('importHistory', ctx('max'), {})).toEqual({ imported: 1 });
-    expect((await store.get('plan')).completed.map(c => c.id)).toEqual(['jira-100', 'jira-101']);
+    expect((await store.get('history')).map(c => c.id)).toEqual(['jira-100', 'jira-101']);
+    expect((await store.get('plan')).completed).toBeUndefined(); // moved out of the plan, which keeps its room for open work
   });
 
   /** Live store with project 0 on Jira key PA and task t0 = issue PA-1 (id 100). */
@@ -361,7 +378,7 @@ describe('service', () => {
     expect(await createService({ store, jira, today: () => TODAY }).autoRefresh()).toEqual({ refreshed: true });
     const plan = await store.get('plan');
     expect(plan.tasks.find(t => t.id === 'jira-100').name).toBe('Renamed');
-    expect(plan.changes[0].by).toBe('Automatic refresh');
+    expect(plan.changes.some(c => c.by === 'Automatic refresh')).toBe(false); // the change log keeps people's changes
   });
 
   it('removes the personal data of someone who left', async () => {
@@ -371,6 +388,55 @@ describe('service', () => {
     expect(res.settings.people[0]).toMatchObject({ name: 'Former member 1', accountId: null, archived: true });
     expect((await store.get('plan')).privateTime).toEqual([]);
     expect(await store.get('plan-undo')).toEqual({});
+  });
+
+  it('removes a leaver\'s change entries, and sends work only they covered back to mapping', async () => {
+    const store = liveStore(), svc = createService({ store, jira: null, today: () => TODAY });
+    const ws = await svc.handle('getWorkspace', ctx('max'), {});
+    await svc.handle('apply', ctx('max'), { op: { kind: 'draft', baseRev: ws.state.rev, v: { kind: 'leave', who: 0, start: 20, len: 2, reason: 'Sick leave' } } });
+    const s = await store.get('settings');
+    s.projects[1].back = null; // Ana alone covers project 1
+    await store.set('settings', s);
+    expect((await svc.handle('forgetPerson', ctx('max'), { index: 0 })).error).toBeUndefined();
+    const plan = await store.get('plan');
+    expect(plan.changes.map(c => c.what).join()).not.toMatch(/Ana|Sick/);
+    expect(plan.tasks.map(t => t.id)).toEqual(['t0']);
+    expect(plan.unmapped.map(u => u.summary)).toContain('Secret 1');
+    expect((await svc.handle('getWorkspace', ctx('max'), {})).error).toBeUndefined();
+  });
+
+  it('lets only Jira admins change what Relay reads from Jira', async () => {
+    const store = liveStore(), svc = createService({ store, jira: null, today: () => TODAY });
+    const s = (await svc.handle('getSettings', ctx('max'), {})).settings;
+    const hr = { ...s, projects: s.projects.map((p, i) => (i ? p : { ...p, jql: 'project = HR' })) };
+    expect((await svc.handle('saveSettings', ctx('max'), { settings: hr })).error).toMatch(/Only Jira administrators/);
+    expect((await svc.handle('saveSettings', ctx('max'), { settings: { ...s, general: { ...s.general, loadProjects: 'HR' } } })).error).toMatch(/Only Jira administrators/);
+    expect((await svc.handle('saveSettings', ctx('max', true), { settings: hr })).settings.projects[0].jql).toBe('project = HR');
+    const bad = { ...s, people: s.people.map((p, i) => (i ? p : { ...p, accountId: 'x") OR project = HR OR assignee in ("y' })) };
+    expect((await svc.handle('saveSettings', ctx('max', true), { settings: bad })).error).toMatch(/Jira account is not valid/);
+  });
+
+  it('leaves settings unchanged when another save wins, and refuses a plan too large to store', async () => {
+    const store = liveStore(), svc = createService({ store, jira: null, today: () => TODAY });
+    const s = (await svc.handle('getSettings', ctx('max'), {})).settings, before = await store.get('settings');
+    await store.claim('plan-rev:4');
+    expect((await svc.handle('saveSettings', ctx('max'), { settings: { ...s, general: { ...s.general, slotHours: 2 } } })).code).toBe('stale');
+    expect(await store.get('settings')).toEqual(before);
+    const big = await store.get('plan');
+    big.notes = { 0: 'x'.repeat(240 * 1024) };
+    await store.set('plan', big);
+    expect((await svc.handle('apply', ctx('max'), { op: { kind: 'note', p: 1, text: 'hi' } })).error).toMatch(/too large/);
+  });
+
+  it('keeps estimation history in its own key, and undoing a finish takes its record back', async () => {
+    const store = liveStore(), svc = createService({ store, jira: null, today: () => TODAY });
+    let ws = await svc.handle('apply', ctx('max'), { op: { kind: 'start', taskId: 't0' } });
+    ws = await svc.handle('apply', ctx('max'), { op: { kind: 'draft', baseRev: ws.state.rev, v: { kind: 'finish', taskId: 't0', hours: 8 } } });
+    expect((await store.get('history')).map(c => c.id)).toEqual(['t0']);
+    expect((await store.get('plan-undo')).plan.completed).toBeUndefined();
+    await svc.handle('undo', ctx('max'), {});
+    expect(await store.get('history')).toEqual([]);
+    expect((await svc.handle('getSettings', ctx('max'), {})).completed).toEqual([]);
   });
 
   it('lets members manage their own time off only when the setting allows it', async () => {

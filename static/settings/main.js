@@ -86,6 +86,8 @@ function getPath(path) { return path.split('.').reduce((o, k) => o[k], s); }
 
 function render() {
   const g = s.general;
+  // What Relay reads from Jira is the admins' to choose: the background refresh reads it with the app's own access.
+  const lock = meta.admin ? '' : ' readonly title="Only Jira administrators change this."', locked = meta.admin ? '' : ' Only Jira administrators change this.';
   syncSave();
   $('plannerLink').hidden = !isLocal && !embedded;
   $('teamPick').hidden = teams.length < 2; $('teamPick').innerHTML = options(teams.map(t => [t.id, t.name]), session.team);
@@ -106,10 +108,10 @@ function render() {
     field('Minimum slot (hours)', num('general.slotHours', g.slotHours, 'min="1" step="1"'), 'Must divide the workday. 4h = at most 2 tasks a day.') +
     field('Workday starts at', num('general.dayStartHour', g.dayStartHour, 'min="0" max="23" step="1"'), 'Used for slot labels only.') +
     field('Planning start (a Monday)', '<input type="date" data-path="general.planStart" value="' + esc(g.planStart) + '">', 'Week 1 of the calendar. Workdays are Monday–Friday.') +
-    field('Internal work issue', text('general.internalIssue', g.internalIssue ?? '', 'placeholder="e.g. ADMIN-12"'), 'Jira issue where time for non-project work is logged.') +
+    field('Internal work issue', text('general.internalIssue', g.internalIssue ?? '', 'placeholder="e.g. ADMIN-12"' + lock), 'Jira issue where time for non-project work is logged.' + locked) +
     field('Members’ own time off', sel('general.memberLeave', [['off', 'Only the team manager changes it'], ['request', 'Members request, the team manager approves'], ['free', 'Members change it freely']], leaveMode(g)), 'Members add, reschedule and remove their time off from My calendar. The team manager can always change anyone’s.', 'full') +
     group('Time off in Jira', '<div class="checks">' + bool('general.absenceToJira', g.absenceToJira, 'Record time off taken as Jira work logs, so it is kept apart from customer work') + '</div>', g.absenceToJira ? 'Members record it from their timesheet once the day has come. Each kind of time off goes on its own issue below; a kind left empty uses the “no reason given” issue.' : 'Off: time off stays in Relay only. Turn it on once you have a Jira project for it.', 'full') +
-    (g.absenceToJira ? ['none', ...LEAVE_REASONS].map(r => field(r === 'none' ? 'Time off (no reason given)' : r, text('general.absenceIssues.' + r, g.absenceIssues?.[r] ?? '', 'placeholder="e.g. ABS-' + (r === 'none' ? 1 : LEAVE_REASONS.indexOf(r) + 2) + '"'))).join('') : '') +
+    (g.absenceToJira ? ['none', ...LEAVE_REASONS].map(r => field(r === 'none' ? 'Time off (no reason given)' : r, text('general.absenceIssues.' + r, g.absenceIssues?.[r] ?? '', 'placeholder="e.g. ABS-' + (r === 'none' ? 1 : LEAVE_REASONS.indexOf(r) + 2) + '"' + lock), locked)).join('') : '') +
     group('Public holidays', '<div class="holiday-editor"><div class="link-row"><input type="date" id="holidayNew" aria-label="Holiday date"><button type="button" id="holidayAdd">Add holiday</button></div><div class="checks">' + (s.holidays ?? []).map((d, i) => '<span class="chip">' + esc(d) + '<button type="button" data-rm-holiday="' + i + '" aria-label="Remove ' + esc(d) + '">×</button></span>').join('') + '</div></div>', 'Nobody is planned on these days.', 'full') +
     '</div>');
 
@@ -117,7 +119,7 @@ function render() {
     '<div class="grid-form">' +
     field('Target utilization (%)', num('general.targetUtilization', g.targetUtilization ?? 85, 'min="50" max="100" step="1"'), 'Healthy is 50% up to this; above it is stretched. Monthly loads are given out up to it.') +
     field('Default monthly load (hours)', num('general.loadDefault', g.loadDefault ?? 40, 'min="0" max="2000" step="1"'), 'For a project measured from logged hours that has none yet.') +
-    field('Other Jira projects', text('general.loadProjects', g.loadProjects ?? '', 'placeholder="e.g. OPS, SEC"'), 'Keys, comma-separated. Their open issues assigned to the team count as load, up to the due date. Relay does not plan them.', 'full') +
+    field('Other Jira projects', text('general.loadProjects', g.loadProjects ?? '', 'placeholder="e.g. OPS, SEC"' + lock), 'Keys, comma-separated. Their open issues assigned to the team count as load, up to the due date. Relay does not plan them.' + locked, 'full') +
     '</div>');
 
   const estimation = panel('Estimation', 'How Relay sizes a task. History wins when there is enough of it; otherwise the type default is scaled by system size and complexity.',
@@ -175,14 +177,14 @@ function render() {
       '</div>', p.archived)).join(''));
 
   const projects = panel('Projects', 'Each Relay project maps to a Jira project, or to part of it when several Relay projects share one Jira project: split by component or by a Jira field such as a Project field. The lead and backup cover the systems in their skills. Set the size of each system and the complexity that applies.',
-    (!s.demo ? '<div class="queue-tools"><span class="field-label">Connect a Jira project</span><div class="link-row"><input id="projectQuery" placeholder="Project name or key" autocomplete="off" value="' + esc(projectQuery) + '"><button type="button" id="projectFind">Find</button>' + sel('', [['', jiraProjects.length ? 'Choose…' : projectQuery ? 'No Jira projects found' : 'No Jira projects visible'], ...jiraProjects.map(j => [j.key, j.name + ' (' + j.key + ')' + (s.projects.some(p => p.jiraKey === j.key) ? ' · connected, add again to split by component' : '')])], '', 'id="jiraPick" aria-label="Jira project"') + '<button id="jiraAdd" class="primary">Connect</button></div></div>' : '<button data-add="project">＋ Add project</button>') +
+    (!s.demo && meta.admin ? '<div class="queue-tools"><span class="field-label">Connect a Jira project</span><div class="link-row"><input id="projectQuery" placeholder="Project name or key" autocomplete="off" value="' + esc(projectQuery) + '"><button type="button" id="projectFind">Find</button>' + sel('', [['', jiraProjects.length ? 'Choose…' : projectQuery ? 'No Jira projects found' : 'No Jira projects visible'], ...jiraProjects.map(j => [j.key, j.name + ' (' + j.key + ')' + (s.projects.some(p => p.jiraKey === j.key) ? ' · connected, add again to split by component' : '')])], '', 'id="jiraPick" aria-label="Jira project"') + '<button id="jiraAdd" class="primary">Connect</button></div></div>' : '<button data-add="project">＋ Add project</button>') +
     s.projects.map((p, i) => {
       const pms = s.people.map((x, j) => [x, j]).filter(([x]) => x.access === 'pm' && !x.archived);
       const covered = [...new Set([...(s.people[p.lead]?.skills ?? []), ...(s.people[p.back]?.skills ?? [])])];
       const pmNames = pms.filter(([x]) => (x.pmProjects ?? []).includes(i)).map(([x]) => x.name).join(', ');
       return card('projects:' + i, p.name, [p.jiraKey ? p.jiraKey + (p.components ? ' · ' + (p.splitField ? fieldName(p.splitField) + ': ' : '') + p.components : '') : s.demo ? null : 'no Jira key', 'lead ' + (s.people[p.lead]?.name ?? 'none'), p.back != null && 'backup ' + s.people[p.back]?.name, pmNames && 'PM ' + pmNames, p.due && 'due ' + p.due, p.load === 'auto' && 'measured monthly load', p.load === 'fixed' && (p.loadHours ?? 0) + 'h a month', p.archived && 'archived'].filter(Boolean).join(' · '),
         text('projects.' + i + '.name', p.name, 'aria-label="Project name"') + bool('projects.' + i + '.archived', p.archived, 'Archived'), '<div class="grid-form">' +
-        field('Jira project key', text('projects.' + i + '.jiraKey', p.jiraKey, 'placeholder="e.g. PILOT"')) +
+        field('Jira project key', text('projects.' + i + '.jiraKey', p.jiraKey, 'placeholder="e.g. PILOT"' + lock), locked) +
         field('Split by', sel('projects.' + i + '.splitField', [['', 'Components'], ...jiraFields.map(f => [f.id, f.name]), ...(p.splitField && !jiraFields.some(f => f.id === p.splitField) ? [[p.splitField, p.splitField]] : [])], p.splitField ?? '', 'data-rerender'), 'When several Relay projects share this Jira project: the Jira field that tells them apart.') +
         field((p.splitField ? fieldName(p.splitField) : 'Jira components') + ' (optional)', text('projects.' + i + '.components', p.components ?? '', 'placeholder="e.g. Acme, Acme portal"'), 'Its issues with one of these values, comma-separated. Leave empty for all issues, or the rest.') +
         field('Due date', '<input type="date" data-path="projects.' + i + '.due" value="' + esc(p.due) + '">') +
@@ -190,7 +192,7 @@ function render() {
         field('Backup', sel('projects.' + i + '.back', [['', 'None'], ...peopleList()], p.back, 'data-num data-rerender')) +
         field('Monthly load', sel('projects.' + i + '.load', [['off', 'None: plan its issues only'], ['auto', 'Measured: ' + LOAD_MONTHS + '-month average of logged hours'], ['fixed', 'Fixed hours a month']], p.load ?? 'off', 'data-rerender'), 'Standing support work for the Capacity page. Goes to the lead, then the backup.') +
         (p.load === 'fixed' ? field('Hours a month', num('projects.' + i + '.loadHours', p.loadHours ?? 0, 'min="0" max="2000" step="1"')) : '') +
-        field('Custom JQL (optional)', text('projects.' + i + '.jql', p.jql, 'placeholder="project = &quot;' + esc(p.jiraKey || 'KEY') + '&quot; AND statusCategory != Done ORDER BY Rank ASC"'), 'Leave empty for all open issues in the project.', 'full') +
+        field('Custom JQL (optional)', text('projects.' + i + '.jql', p.jql, 'placeholder="project = &quot;' + esc(p.jiraKey || 'KEY') + '&quot; AND statusCategory != Done ORDER BY Rank ASC"' + lock), 'Leave empty for all open issues in the project.' + locked, 'full') +
         (covered.length ? covered.map(sy => field('Size · ' + esc(s.systems[sy]), sel('projects.' + i + '.sizes.' + sy, s.sizes.map(z => [z.id, z.name + ' ×' + z.multiplier]), p.sizes[sy] ?? s.defaultSize))).join('') : group('System size', '<p class="hint">Choose a lead or backup with skills first.</p>', '', 'full')) +
         group('Project managers', pms.length ? '<div class="checks">' + pms.map(([x, j]) => '<label><input type="checkbox" data-pm-of="' + i + '" value="' + j + '" ' + ((x.pmProjects ?? []).includes(i) ? 'checked' : '') + '>' + esc(x.name) + '</label>').join('') + '</div>' : '<p class="hint">Set someone’s role to Project manager under People first.</p>', 'They see this project’s outlook, calendar and report.', 'full') +
         group('Complexity', many('projects.' + i + '.factors', s.factors.map(f => [f.id, f.name + ' ×' + f.multiplier]), p.factors), '', 'full') +

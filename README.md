@@ -22,7 +22,7 @@ It is eligible for Atlassian's *Runs on Atlassian* program: no data leaves Atlas
 - **Install on a site you administer:** `forge install -e production --product jira --site <site>.atlassian.net`
 - **Install on someone else's site:** developer console → [Distribution](https://developer.atlassian.com/console/myapps/d480a29e-d346-449b-b4d8-8019c22c5279/manage/distribution) → enable sharing → copy the installation link → send it to that site's admin with [ADMIN.md](ADMIN.md).
 
-In Jira: Apps → **Team Planner Relay**. Admins: Jira settings → Apps → **Team Planner Relay settings**. Team managers of a live team: **Settings** in the planner header (their own team; switching demo/live and adding teams stay with Jira admins).
+In Jira: Apps → **Team Planner Relay**. Admins: Jira settings → Apps → **Team Planner Relay settings**. Team managers of a live team: **Settings** in the planner header (their own team; switching demo/live, adding teams, and choosing which Jira projects, filters and issues Relay reads stay with Jira admins).
 
 ## How it fits together
 
@@ -62,5 +62,5 @@ MIT, free of charge. See [LICENSE](LICENSE).
 - Automatic refresh every 5 minutes when Jira changed (and at least hourly) uses the app's own Jira access; manual refresh uses the team manager's.
 - Monday–Friday workweek, with public holidays and per-person working days and hours.
 - People, projects, systems and task types are archived, not deleted (the plan refers to them by position).
-- The plan lives in one storage key per team (~240 KB); saves from the same revision are guarded so only one wins. Undo goes back one change.
+- The plan lives in one storage key per team (~240 KB, so at most 1,000 open issues; estimation history has its own key, the newest 1,500 records); a save that would not fit is refused with a message. Saves from the same revision are guarded so only one wins. Undo goes back one change.
 - Teams are added and renamed, not deleted. The first team keeps the original storage keys.
