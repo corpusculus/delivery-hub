@@ -79,8 +79,8 @@ export const handler = resolver.getDefinitions();
 export async function importHook(req) {
   const first = v => (Array.isArray(v) ? v[0] : v) ?? '';
   const auth = first(req.headers?.authorization ?? req.headers?.Authorization);
-  const r = req.method !== 'POST'
-    ? { status: 405, body: { ok: false, error: 'Send the report with POST.' } }
-    : await service.webImport({ token: auth.replace(/^Bearer\s+/i, ''), system: first(req.queryParameters?.system), profile: first(req.queryParameters?.profile), csv: req.body ?? '' });
-  return { statusCode: r.status, headers: { 'Content-Type': ['application/json'] }, body: JSON.stringify(r.body) };
+  if (req.method !== 'POST') return { outputKey: 'method' };
+  const r = await service.webImport({ token: auth.replace(/^Bearer\s+/i, ''), system: first(req.queryParameters?.system), profile: first(req.queryParameters?.profile), csv: req.body ?? '' });
+  // The replies are fixed in manifest.yml; the details stay in the imports log.
+  return { outputKey: { 200: 'ok', 400: 'refused', 401: 'unauthorized', 409: 'busy' }[r.status] ?? 'failed' };
 }

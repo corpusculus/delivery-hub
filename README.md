@@ -15,7 +15,7 @@ customer, environment, notes.
 | Import | File + profile → preview (rows read, changes, dropped software, warnings, new systems to confirm) → save. Refused imports are logged. |
 | Ticket panel (*System inventory*) | Reads the ticket's System field and shows each named system's versions and last import, or says the system is missing. |
 | **Census settings** (Jira admin) | Tracked products with match names (`*` wildcard), import profiles (long/wide, column names, delimiter, header row) with a *Test with a file* button, System field and an options-vs-systems check, viewer/editor groups, stale-after days, web trigger URL + token, recent imports. |
-| Web trigger | `POST <url>?system=Alpha&profile=Inventory%20tool`, `Authorization: Bearer <token>`, body = CSV. Answers `{ ok, system, servers, changes }` or `{ ok: false, error }`. Unknown systems are refused. |
+| Web trigger | `POST <url>?system=Alpha&profile=Inventory%20tool`, `Authorization: Bearer <token>`, body = CSV. Answers with fixed replies (`{"ok":true}`, 400 refused, 401, 405, 409, 500) so the app stays *Runs on Atlassian*; why a report was refused is in settings → Recent imports. Unknown systems are refused. |
 
 ## Run it
 
@@ -60,5 +60,3 @@ Then in **Jira settings → Apps → Census settings**: add tracked products, ch
 
 - The questions in section 11 of the design doc (need a sample report).
 - Forge limits not verified: resolver payload size for 5 MB uploads, web trigger body size and run time.
-- `forge eligibility` says the web trigger makes Census **not eligible for Runs on Atlassian** ("webtrigger module that
-  can egress data"). To regain it, drop the `webtrigger` module and rely on uploads.
