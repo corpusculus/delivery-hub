@@ -14,7 +14,7 @@ button.primary{color:white;background:var(--teal);border-color:var(--teal)}
 /* Action buttons share one minimum width so their size doesn't follow the label; icon-sized buttons stay compact. */
 :where(button:not(.block):not(.task-tile):not(.tab):not(.link):not(.project):not(.close):not(.arrow):not(.period button):not(.chip button)){min-width:var(--button-min);display:inline-flex;align-items:center;justify-content:center;gap:6px}
 .top{background:#193a36;color:#f7fffb}
-.bar,main{max-width:1440px;margin:auto;padding:0 clamp(16px,4.6vw,76px)}
+.bar,main{max-width:1600px;margin:auto;padding:0 clamp(16px,3vw,40px)}
 .bar{height:64px;display:flex;align-items:center;gap:14px}
 .logo{background:#c2e9bb;width:31px;height:31px;border-radius:8px;display:flex;align-items:center;justify-content:center;gap:3px;transform:rotate(-4deg)}
 .logo i{width:4px;background:#1d4740;border-radius:3px;height:10px}
@@ -31,9 +31,9 @@ button.primary{color:white;background:var(--teal);border-color:var(--teal)}
 main{padding-bottom:60px}
 .hero,.section-head,.row,.controls,.foot{display:flex;align-items:center;gap:10px}
 .hero,.section-head,.foot{justify-content:space-between}
-.hero{margin:30px 0 22px}
-.hero h1{font-size:clamp(31px,4vw,48px);letter-spacing:-2.3px;margin:0;line-height:1.12}
-.hero p,.section-head p{margin:6px 0 0;color:var(--muted)}
+.hero{margin:20px 0 16px}
+.hero h1{font-size:clamp(24px,2.4vw,30px);letter-spacing:-1px;margin:0;line-height:1.15;text-wrap:balance}
+.hero p,.section-head p{margin:4px 0 0;color:var(--muted)}
 .hero .primary{padding:11px 18px;white-space:nowrap}
 .panel{border:1px solid #d5ddd8;border-radius:12px;background:#fff;overflow:hidden;margin:0 0 22px;box-shadow:0 2px 5px #25443806}
 .section-head{padding:18px 21px;flex-wrap:wrap}
@@ -83,7 +83,7 @@ main{padding-bottom:60px}
 .sub{color:var(--muted);font-size:12px}
 select,input{border:1px solid #c7d1cb;border-radius:6px;background:#fff;padding:8px 10px;max-width:100%}
 input:not([type=checkbox]):not([type=radio]),select{height:var(--control-h);width:100%;min-width:0}
-dialog{padding:0;border:1px solid #bdccc3;border-radius:13px;color:var(--ink);width:min(640px,94vw);max-height:90dvh;box-shadow:0 20px 80px #10282036}
+dialog{overscroll-behavior:contain;padding:0;border:1px solid #bdccc3;border-radius:13px;color:var(--ink);width:min(640px,94vw);max-height:90dvh;box-shadow:0 20px 80px #10282036}
 dialog::backdrop{background:#11251f70}
 .modalhead{display:flex;justify-content:space-between;align-items:center;padding:17px 21px;border-bottom:1px solid var(--line)}
 .modalhead h2{margin:0;font-size:21px;letter-spacing:-.6px}
@@ -118,9 +118,8 @@ h3{font-size:15px;margin:18px 0 6px}
 .content summary{cursor:pointer;font-weight:600}
 
 @media(max-width:700px){.bar{height:54px}
-.hero{align-items:flex-start;flex-wrap:wrap;margin-top:22px}
+.hero{align-items:flex-start;flex-wrap:wrap}
 .hero p{font-size:13px}
-.hero h1{font-size:36px}
 .section-head,.content,.modalhead{padding:14px}
 .workspace,.divider{display:none}
 .section-head .row{flex-wrap:wrap}
@@ -145,7 +144,6 @@ textarea{width:100%;min-width:0;font:inherit;border:1px solid #c7d1cb;border-rad
 .done{opacity:.75}
 .task-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
 
-.hero{margin-top:34px}
 .top{background:#163b31}
 .tabs .bar{gap:clamp(14px,2.4vw,34px)}
 .tab{white-space:nowrap}
@@ -181,7 +179,7 @@ textarea{width:100%;min-width:0;font:inherit;border:1px solid #c7d1cb;border-rad
 .task-tile,.tile-detail{overflow-wrap:anywhere}
 .top .bar{justify-content:flex-start}
 
-@media(min-width:1440px){.tabs .bar{min-width:0;width:100%}
+@media(min-width:1600px){.tabs .bar{min-width:0;width:100%}
 }
 
 @media(max-width:760px){.swimlanes,.rules-grid{grid-template-columns:1fr}
@@ -189,14 +187,13 @@ textarea{width:100%;min-width:0;font:inherit;border:1px solid #c7d1cb;border-rad
 .tabs .bar{gap:18px}
 .top .role{font-size:11px}
 .role select{max-width:145px}
-.hero{margin-top:22px}
 .swimlanes{gap:10px}
 .rule{padding:16px}
 }
 
 /* Stats: label row and number row line up across the tiles. */
-.metrics{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));grid-template-rows:auto auto;row-gap:4px;background:white;border:1px solid var(--line);border-radius:12px;margin-bottom:20px;padding:18px 0}
-.metrics>*{padding:0 22px;white-space:normal;border:0;border-right:1px solid var(--line);border-radius:0;background:none;text-align:left;font-weight:inherit;display:grid;justify-content:stretch;grid-row:span 2;grid-template-rows:subgrid;align-content:space-between}
+.metrics{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));grid-template-rows:auto auto auto;row-gap:4px;background:white;border:1px solid var(--line);border-radius:12px;margin-bottom:20px;padding:16px 0;font-variant-numeric:tabular-nums}
+.metrics>*{padding:0 22px;white-space:normal;border:0;border-right:1px solid var(--line);border-radius:0;background:none;text-align:left;font-weight:inherit;display:grid;justify-content:stretch;grid-row:span 3;grid-template-rows:subgrid;align-content:space-between}
 .metrics>*:last-child{border:0}
 .metrics>button:hover strong{text-decoration:underline}
 .metrics .bad strong{color:#964222}
@@ -224,7 +221,7 @@ textarea{width:100%;min-width:0;font:inherit;border:1px solid #c7d1cb;border-rad
 .summary-card .link{margin-top:15px}
 .report-bar,.period{display:flex;align-items:center;gap:9px}
 .report-bar{justify-content:space-between;flex-wrap:wrap;margin-bottom:14px}
-.period button{padding:3px 9px;font-size:17px}
+.period button{padding:3px 9px;font-size:17px;min-width:38px}
 .period b{font-size:13px}
 .load-table td,.load-table th{padding:9px 12px}
 .load-table td{min-width:96px}
@@ -276,7 +273,7 @@ textarea{width:100%;min-width:0;font:inherit;border:1px solid #c7d1cb;border-rad
 .gate{max-width:560px;margin:60px auto;text-align:center}
 .error-panel{border:1px solid #e3c5b7;background:#fbf1ec;color:#7a3a1f;border-radius:10px;padding:16px 20px;margin:20px 0}
 
-.queue-tools select,.queue-tools input,.role select,#memberPreview,#filter,#pmProject{width:auto}
+.queue-tools select,.queue-tools input,.report-bar select,.role select,#memberPreview,#filter,#pmProject{width:auto}
 @media(max-width:700px){
   :root{--row-gap:12px}
   .grid-form{grid-template-columns:1fr}
@@ -370,6 +367,8 @@ textarea{width:100%;min-width:0;font:inherit;border:1px solid #c7d1cb;border-rad
 .insight{display:flex;gap:12px;align-items:baseline;margin:0;padding:8px 0;border-bottom:1px solid var(--line)}
 .insight:last-child{border:0}
 .heat td{padding:4px}
+.heat td:first-child{padding-left:20px}
+.report-bar label select{margin-left:6px}
 .heat-cell{display:grid;width:100%;min-width:84px;padding:7px 8px;border:0;border-radius:6px;text-align:center;gap:1px;cursor:pointer}
 .heat-cell b{font-size:15px}.heat-cell small{font-size:11px}
 .heat-cell.h-underused{background:#e3ebf3;color:#3b5f80}
@@ -379,3 +378,27 @@ textarea{width:100%;min-width:0;font:inherit;border:1px solid #c7d1cb;border-rad
 .heat-cell.h-no-capacity{background:#eee;color:#555}
 .heat-cell:hover,.heat-cell:focus-visible{outline:2px solid var(--accent,#3f9a83);outline-offset:1px}
 @media (max-width:700px){.cvd-row{grid-template-columns:70px 1fr}.cvd-row small{grid-column:1/-1}}
+/* Stat tiles: a bar for the number's share of its whole, with the whole named beside it */
+.meter{display:flex;align-items:center;gap:10px}
+.meter i{flex:1;max-width:200px;height:6px;border-radius:3px;background:linear-gradient(to right,var(--tone,#3a9e7e) var(--w),#edf1ec var(--w))}
+.metrics .bad{--tone:#b5553c}
+.metrics .warn{--tone:#b98a2a}
+/* Short panels sit side by side when the page is wide enough */
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,520px),1fr));gap:0 16px;align-items:start}
+.pair>*{min-width:0}
+.pair .data{min-width:460px}
+.pair .data td:nth-child(2){white-space:nowrap}
+/* Milestone timeline: bar from likely to latest finish, line at the requested date; the outlook label carries the meaning */
+.mile{position:relative;height:20px;min-width:150px;border-radius:4px;background:#f1f4f0}
+.mile i{position:absolute;inset-block:5px;left:var(--a);width:max(6px,calc(var(--b) - var(--a)));border-radius:3px;background:var(--tone,#8a9a92)}
+.mile u{position:absolute;inset-block:0;left:var(--due);border-left:2px solid var(--ink)}
+.mile.s-on-track{--tone:#3a9e7e}
+.mile.s-at-risk{--tone:#c99a2e}
+.mile.s-late{--tone:#b5553c}
+/* Utilization: planned and private time as parts of the working time; the rest of the bar is open */
+.split{min-width:180px;max-width:360px}
+.split .w{background:#3a9e7e}
+.split .p{background:#8d7bb5}
+.swatch.w{background:#3a9e7e}.swatch.p{background:#8d7bb5}.swatch.o{background:#eef1ee;box-shadow:inset 0 0 0 1px #c7d1cb}
+details.explain{margin:-12px 4px 22px;color:var(--muted);font-size:12px}
+details.explain summary{cursor:pointer;font-weight:600}
