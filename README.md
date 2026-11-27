@@ -1,3 +1,5 @@
+<img src="assets/icon-128.png" width="64" align="right" alt="">
+
 # Time tracking (charged) for Jira Cloud
 
 A Forge app that adds a **Time tracking (charged)** custom field type to Jira. Each field records:

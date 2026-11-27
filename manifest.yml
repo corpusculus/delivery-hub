@@ -3,6 +3,7 @@ modules:
     - key: time-tracking-charged
       name: Time tracking (charged)
       description: Original estimate, time spent, remaining and charged time, with its own worklogs.
+      icon: https://raw.githubusercontent.com/corpusculus/jira-charged-time-tracking/main/assets/icon-128.png
       type: object
       resolver:
         function: resolver
