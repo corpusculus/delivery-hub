@@ -110,7 +110,7 @@ const WorklogTab = () => {
 
   return (
     <Stack space="space.300">
-      <Inline spread="space-between">
+      <Inline spread="space-between" alignBlock="center">
         <Text>Worked vs charged time per field.</Text>
         <Button onClick={exportCsv}>Export CSV</Button>
       </Inline>
@@ -147,7 +147,11 @@ const WorklogTab = () => {
           <Stack key={field.id} space="space.100">
             <Heading size="small">{`${field.name} · worked ${fmt(totals.timeSpentSeconds)} · charged ${fmt(totals.chargedSeconds)}`}</Heading>
             <DynamicTable
-              head={{ cells: ['Date', 'User', 'Worked', 'Charged', 'Comment', ''].map((c, i) => ({ key: String(i), content: c })) }}
+              head={{
+                cells: [['Date', 12], ['User', 22], ['Worked', 10], ['Charged', 10], ['Comment', 30], ['', 16]]
+                  .map(([content, width], i) => ({ key: String(i), content, width })),
+              }}
+              isFixedSize
               rows={rows}
               rowsPerPage={20}
             />

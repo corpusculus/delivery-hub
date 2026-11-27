@@ -122,6 +122,8 @@ const define = (name, fn) =>
       return await fn(req.payload ?? {}, req.context);
     } catch (e) {
       if (e instanceof UserError) return { error: e.message };
+      // A storage index added in a new version is built in the background for a few minutes after the deploy.
+      if (e?.code === 'INDEX_IN_CREATION_STATE') return { error: 'This report is still being prepared after an app update. Try again in a few minutes.' };
       console.error(`${name} failed`, e);
       return { error: 'Something went wrong. Please try again.' };
     }
