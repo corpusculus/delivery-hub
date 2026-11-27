@@ -59,5 +59,6 @@ Then in **Jira settings → Apps → Census settings**: add tracked products, ch
 ## Still open
 
 - The questions in section 11 of the design doc (need a sample report).
-- Forge limits not verified: resolver payload size for 5 MB uploads, web trigger body size and run time, and whether
-  the web trigger keeps *Runs on Atlassian* eligibility.
+- Forge limits not verified: resolver payload size for 5 MB uploads, web trigger body size and run time.
+- `forge eligibility` says the web trigger makes Census **not eligible for Runs on Atlassian** ("webtrigger module that
+  can egress data"). To regain it, drop the `webtrigger` module and rely on uploads.
