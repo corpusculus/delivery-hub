@@ -1,74 +1,60 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Form,
-  Label,
-  Textfield,
-  useForm,
-  FormSection,
-  FormFooter,
-  LoadingButton,
-  Button,
-  ButtonGroup,
-} from "@forge/react";
+  Button, ButtonGroup, ErrorMessage, Form, FormFooter, FormSection, HelperMessage, Label, LoadingButton, Textfield, useForm,
+} from '@forge/react';
 import { view } from '@forge/bridge';
+import { DEFAULT_CFG } from '../lib/duration.js';
 
+// Per field-context settings: how many hours make "1d" and how many days make "1w".
 const ContextConfig = () => {
-  const [extensionData, setExtensionData] = useState(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [configuration, setConfiguration] = useState(() => ({regex: '^[A-Za-z]+$'}));
-  const { handleSubmit, register, getFieldId, getValues } = useForm();
+  const [config, setConfig] = useState(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const { handleSubmit, register, getFieldId, formState: { errors } } = useForm();
 
   useEffect(() => {
-    view.getContext().then(({ extension }) => {
-      setExtensionData(extension);
-
-      if (extension.configuration) {
-        setConfiguration(extension.configuration);
-      }
-    });
+    view.getContext().then(({ extension }) => setConfig({ ...DEFAULT_CFG, ...extension.configuration }));
   }, []);
 
-  const onSubmit = async () => {
+  const onSubmit = async ({ hoursPerDay, daysPerWeek }) => {
+    setIsSaving(true);
     try {
-      setIsLoading(true);
-      const { regex } = getValues();
-      await view.submit({
-        configuration: {
-          regex: regex || configuration.regex
-        }
-      });
+      await view.submit({ configuration: { hoursPerDay: Number(hoursPerDay), daysPerWeek: Number(daysPerWeek) } });
     } catch (e) {
-      setIsLoading(false);
       console.error(e);
+      setIsSaving(false);
     }
-  }
+  };
 
-  if (!extensionData) {
-    return <Textfield>Loading...</Textfield>;
-  }
+  if (!config) return null;
+
+  const between = (min, max) => ({
+    required: true,
+    validate: (v) => (Number.isInteger(Number(v)) && v >= min && v <= max) || `Enter a whole number from ${min} to ${max}`,
+  });
 
   return (
     <Form onSubmit={handleSubmit(onSubmit)}>
       <FormSection>
-        <Label labelFor={getFieldId('regex')}>
-          Validation RegEx
-        </Label>
-        <Textfield {...register('regex')} />
+        <Label labelFor={getFieldId('hoursPerDay')}>Hours per day</Label>
+        <Textfield type="number" defaultValue={String(config.hoursPerDay)} {...register('hoursPerDay', between(1, 24))} />
+        {errors.hoursPerDay && <ErrorMessage>{errors.hoursPerDay.message}</ErrorMessage>}
+        <Label labelFor={getFieldId('daysPerWeek')}>Days per week</Label>
+        <Textfield type="number" defaultValue={String(config.daysPerWeek)} {...register('daysPerWeek', between(1, 7))} />
+        {errors.daysPerWeek && <ErrorMessage>{errors.daysPerWeek.message}</ErrorMessage>}
+        <HelperMessage>Used to read and show "1d" and "1w" in this field.</HelperMessage>
       </FormSection>
       <FormFooter align="start">
         <ButtonGroup>
           <Button appearance="subtle" onClick={view.close}>Close</Button>
-          <LoadingButton appearance="primary" type="submit" isLoading={isLoading}>
-            Submit
-          </LoadingButton>
+          <LoadingButton appearance="primary" type="submit" isLoading={isSaving}>Save</LoadingButton>
         </ButtonGroup>
       </FormFooter>
     </Form>
-  )
-}
+  );
+};
 
 ForgeReconciler.render(
   <React.StrictMode>
     <ContextConfig />
-  </React.StrictMode>
+  </React.StrictMode>,
 );

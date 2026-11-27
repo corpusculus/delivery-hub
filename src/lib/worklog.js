@@ -1,4 +1,4 @@
-import { DEFAULT_CFG, formatDuration } from './duration.js';
+import { DEFAULT_CFG, formatDuration, parseDuration } from './duration.js';
 
 // Totals are recomputed from all stored worklogs on every save (never incremented), so a lost update self-heals.
 export function sumWorklogs(worklogs) {
@@ -55,4 +55,18 @@ export function worklogsToCsv(rows) {
       .join(';'),
   );
   return '﻿' + [header.join(';'), ...lines].join('\r\n');
+}
+
+const blank = (s) => String(s ?? '').trim() === '';
+
+/** Turns the log-work form's text inputs into the resolver payload, or { error } for the user. Charged defaults to time spent. */
+export function parseWorklogForm({ timeSpent, charged, started, comment, remaining }, cfg = DEFAULT_CFG) {
+  const timeSpentSeconds = parseDuration(timeSpent, cfg);
+  if (!timeSpentSeconds) return { error: 'Time spent: enter a duration like 2h or 1d 3h 30m.' };
+  const chargedSeconds = blank(charged) ? timeSpentSeconds : parseDuration(charged, cfg);
+  if (chargedSeconds == null) return { error: 'Charged: enter a duration like 2h, or 0 if not billable.' };
+  const remainingEstimateSeconds = blank(remaining) ? undefined : parseDuration(remaining, cfg);
+  if (remainingEstimateSeconds === null) return { error: 'Remaining: enter a duration like 4h, or leave it empty.' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(started ?? '')) return { error: 'Date: pick the day the work was done.' };
+  return { payload: { timeSpentSeconds, chargedSeconds, started, comment: comment ?? '', remainingEstimateSeconds } };
 }

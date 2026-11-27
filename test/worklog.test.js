@@ -48,3 +48,16 @@ test('csv: BOM, semicolons, comma decimals, formula and quote escaping', () => {
   assert.equal(header, 'Issue Key;Field;User;Account ID;Date;Worked (h);Charged (h);Comment');
   assert.equal(row, `AB-1;Dev Time;Ana;x1;2026-11-27;1,50;1,00;"'=SUM(A1); ""hi"""`);
 });
+
+test('worklog form: charged defaults to time spent, remaining optional, errors are readable', async () => {
+  const { parseWorklogForm } = await import('../src/lib/worklog.js');
+  assert.deepEqual(parseWorklogForm({ timeSpent: '2h', charged: '', started: '2026-11-27', comment: 'x', remaining: '' }), {
+    payload: { timeSpentSeconds: 7200, chargedSeconds: 7200, started: '2026-11-27', comment: 'x', remainingEstimateSeconds: undefined },
+  });
+  assert.equal(parseWorklogForm({ timeSpent: '2h', charged: '0', started: '2026-11-27' }).payload.chargedSeconds, 0);
+  assert.equal(parseWorklogForm({ timeSpent: '1d', charged: '1d', started: '2026-11-27', remaining: '3h' }, { hoursPerDay: 6, daysPerWeek: 5 }).payload.timeSpentSeconds, 6 * 3600);
+  assert.equal(parseWorklogForm({ timeSpent: '2h', charged: '', started: '2026-11-27', remaining: '3h' }).payload.remainingEstimateSeconds, 10800);
+  assert.match(parseWorklogForm({ timeSpent: '', started: '2026-11-27' }).error, /Time spent/);
+  assert.match(parseWorklogForm({ timeSpent: '2h', charged: 'abc', started: '2026-11-27' }).error, /Charged/);
+  assert.match(parseWorklogForm({ timeSpent: '2h', started: '' }).error, /Date/);
+});
