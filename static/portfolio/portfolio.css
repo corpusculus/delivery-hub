@@ -1,11 +1,21 @@
-body{background:#fff}
-.top{display:flex;gap:12px;align-items:baseline;padding:12px 18px 4px}
-.top h1{margin:0;font-size:20px}
-.tabs{display:flex;gap:2px;padding:0 12px;border-bottom:1px solid var(--line)}
-.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:8px 12px;color:var(--muted)}
-.tabs button.active{color:var(--blue);border-bottom-color:var(--blue);font-weight:600}
+body{display:flex;flex-direction:column;overflow:hidden}
+main{flex:1;min-height:0}
 .notice{padding:7px 18px;background:#fff7d6}
 .data input,.data select{width:100%;min-width:60px}
-.tl{border:1px solid var(--line);border-radius:6px;overflow:auto}
+.tl{background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:8px 10px;overflow:auto}
 .tl text{font-size:11px;fill:#172b4d}.tl .axis{fill:#5e6c84}
-.group-row td{background:#f4f5f7;font-weight:600}
+.group-row td{background:#eef2f8;font-weight:600}
+.data input[type=checkbox]{width:auto;min-width:0}
+.tl{max-height:55vh;margin:0 0 4px}
+.tl svg{display:block;width:100%;height:auto;min-width:760px}
+.section h3 .link{font-size:12px;font-weight:400;margin-left:6px}
+.row-actions{margin-top:8px}
+/* dialogs: hints under their field, checkbox lists instead of multi-selects */
+.dialog-body small{color:var(--muted)}
+.checks{border:0;padding:0;margin:0 0 10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:2px 12px}
+.checks legend{padding:0;margin-bottom:3px}
+.checks label.check{margin:0}
+.stack label{display:flex;flex-direction:column;gap:3px;margin:0 0 10px}
+.data td:not(.l){white-space:nowrap}
+.heat-wrap{margin:0 0 16px}
+.panel-grid>div{overflow-x:auto}

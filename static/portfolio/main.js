@@ -1,8 +1,8 @@
 // Portfolio page (Jira global page): every project the user can browse that belongs to the portfolio, scheduled with the same engine.
 // Cross-project views: health, timeline and milestones, consolidated resources, capacity vs demand, prioritization, OKRs, scenarios.
 import { call } from '../common/backend.js';
-import { $, esc, options, dialog, toast } from '../common/ui.js';
-import { chart, heatmap, tiles, badge } from '../common/charts.js';
+import { $, esc, options, dialog, toast, fmtDate, markTab } from '../common/ui.js';
+import { chart, heatmap, tiles, badge, meter, STATUS } from '../common/charts.js';
 import { schedule } from '../../src/scheduler/schedule.js';
 import { absenceMap, resourceLoad, bucketLoad, level } from '../../src/scheduler/resources.js';
 import { taskCosts } from '../../src/scheduler/cost.js';
@@ -15,6 +15,12 @@ const weekOf = iso => isoAdd(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 
 const money = v => (v == null || !Number.isFinite(v) ? '–' : Math.round(v).toLocaleString());
 const score = r => (r.probability ?? 0) * (r.impact ?? 0);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const val = id => $(id).value;
+const SAVE = [['cancel', 'Cancel'], ['ok', 'Save', true]];
+/** A checkbox list for a dialog, and the values ticked in it. */
+const checks = (legend, name, items, on) => '<fieldset class="checks"><legend>' + legend + '</legend>' + items.map(([v, label]) => '<label class="check"><input type="checkbox" name="' + name + '" value="' + esc(v) + '"' + (on.includes(v) ? ' checked' : '') + '> ' + esc(label) + '</label>').join('') + '</fieldset>';
+const ticked = name => [...$('dialog').querySelectorAll('input[name=' + name + ']:checked')].map(i => i.value);
+const confirmRemove = async what => (await dialog('Remove', '<p>Remove ' + esc(what) + '? This cannot be undone.</p>', [['cancel', 'Cancel'], ['ok', 'Remove', true]])) === 'ok';
 
 async function load() {
   const [pf, org, list] = await Promise.all([call('getPortfolio'), call('getOrg'), call('listProjects', { query: '' })]);
@@ -55,12 +61,13 @@ function overview(el) {
   const row = p => {
     const m = p.metrics, next = p.plan.tasks.filter(t => t.milestone && !t.done).map(t => [t, p.result.byId.get(t.id)]).filter(x => x[1]).sort((a, b) => (a[1].finishDate < b[1].finishDate ? -1 : 1))[0];
     const spiLike = p.elapsed ? Math.round((m.percentComplete / 100) / p.elapsed * 100) / 100 : null;
-    return '<tr><td class="l"><b>' + esc(p.key) + '</b> ' + esc(p.name) + '</td><td class="l">' + badge(p.health.status, p.health.status) + '</td><td>' + p.plan.projectStart + '</td><td>' + p.result.finishDate + '</td><td>' + (m.finishVarianceDays == null ? '–' : (m.finishVarianceDays > 0 ? '+' : '') + m.finishVarianceDays + 'd') + '</td><td>' + m.percentComplete + '%</td><td>' + (spiLike ?? '–') + '</td>' +
-      '<td class="l">' + (next ? esc(next[0].name) + ' ' + next[1].finishDate : '') + '</td><td>' + m.highRisks + '</td>' + (P.roles.seeCosts ? '<td>' + money(p.settings.budget) + '</td><td>' + money(p.cost?.total) + '</td>' : '') + '<td>' + p.priority + '</td><td>' + (weighted(p.id) ?? '–') + '</td></tr>';
+    return '<tr><td class="l"><b>' + esc(p.key) + '</b> ' + esc(p.name) + '</td><td class="l">' + badge(p.health.status, p.health.status) + '</td><td>' + fmtDate(p.plan.projectStart) + '</td><td>' + fmtDate(p.result.finishDate) + '</td><td>' + (m.finishVarianceDays == null ? '–' : (m.finishVarianceDays > 0 ? '+' : '') + m.finishVarianceDays + 'd') + '</td><td>' + meter(m.percentComplete) + m.percentComplete + '%</td><td>' + (spiLike ?? '–') + '</td>' +
+      '<td class="l">' + (next ? esc(next[0].name) + ' <span class="muted">' + fmtDate(next[1].finishDate) + '</span>' : '') + '</td><td>' + m.highRisks + '</td>' + (P.roles.seeCosts ? '<td>' + money(p.settings.budget) + '</td><td>' + money(p.cost?.total) + '</td>' : '') + '<td>' + p.priority + '</td><td>' + (weighted(p.id) ?? '–') + '</td></tr>';
   };
   const reds = ps.filter(p => p.health.status === 'red').length, ambers = ps.filter(p => p.health.status === 'amber').length;
-  el.innerHTML = tiles([{ label: 'Projects', value: String(ps.length) }, { label: 'Red', value: String(reds), status: reds ? 'red' : 'green', note: reds ? 'need action' : 'none' }, { label: 'Amber', value: String(ambers) },
-    { label: 'Latest finish', value: ps.map(p => p.result.finishDate).sort().at(-1) ?? '–' }, ...(P.roles.seeCosts ? [{ label: 'Planned cost', value: money(ps.reduce((s, p) => s + (p.cost?.total ?? 0), 0)) }, { label: 'Budget', value: money(ps.reduce((s, p) => s + (p.settings.budget ?? 0), 0)) }] : [])]) +
+  el.innerHTML = tiles([{ label: 'Projects', value: String(ps.length) }, { label: 'Red', value: String(reds), ...(reds ? { status: 'red', note: 'need action' } : {}) }, { label: 'Amber', value: String(ambers), ...(ambers ? { status: 'amber', note: 'watch' } : {}) },
+    { label: 'Latest finish', value: fmtDate(ps.map(p => p.result.finishDate).sort().at(-1)) || '–' }, ...(P.roles.seeCosts ? [{ label: 'Planned cost', value: money(ps.reduce((s, p) => s + (p.cost?.total ?? 0), 0)) }, { label: 'Budget', value: money(ps.reduce((s, p) => s + (p.settings.budget ?? 0), 0)) }] : [])]) +
+    roadmap() +
     '<table class="data"><tr><th class="l">Project</th><th class="l">Health</th><th>Start</th><th>Finish</th><th>vs baseline</th><th>Done</th><th title="% complete ÷ % of time elapsed">Progress index</th><th class="l">Next milestone</th><th>High risks</th>' + (P.roles.seeCosts ? '<th>Budget</th><th>Planned cost</th>' : '') + '<th>Priority</th><th>Score</th></tr>' +
     groups.map(g => { const members = ps.filter(p => g.projects.includes(p.id)); return members.length ? '<tr class="group-row"><td class="l" colspan="13">' + esc(g.name) + (g.parent ? ' <span class="muted">in ' + esc(P.portfolio.nodes.find(n => n.id === g.parent)?.name ?? '') + '</span>' : '') + '</td></tr>' + members.map(row).join('') : ''; }).join('') + '</table>' +
     '<p class="muted">Health follows each project\'s rules (overdue work, negative slack, late milestones, high risks). Progress index below 1 means less done than time used.</p>';
@@ -68,24 +75,29 @@ function overview(el) {
 
 // ---------------------------------------------------------------- timeline and milestones
 
-function timeline(el) {
+/** Roadmap: one bar per project with its milestones, on the Overview and the Timeline tab. The SVG scales to the page width. */
+function roadmap() {
   const ps = P.projects, from = ps.map(p => p.plan.projectStart).sort()[0] ?? today, to = ps.map(p => p.result.finishDate).sort().at(-1) ?? today;
-  const t0 = Date.parse(weekOf(from)), t1 = Date.parse(to) + 14 * 86400000, W = 900, L = 200, rh = 34, x = d => L + Math.round(((Date.parse(d) - t0) / (t1 - t0)) * W);
+  const t0 = Date.parse(weekOf(from)), t1 = Date.parse(to) + 14 * 86400000, W = 900, L = 200, rh = 40, x = d => L + Math.round(((Date.parse(d) - t0) / (t1 - t0)) * W);
   let svg = '';
-  for (let m = from.slice(0, 7) + '-01'; Date.parse(m) <= t1; m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 10)) if (Date.parse(m) >= t0) svg += '<line x1="' + x(m) + '" x2="' + x(m) + '" y1="16" y2="' + (ps.length * rh + 24) + '" stroke="#ebecf0"/><text x="' + (x(m) + 3) + '" y="12" class="axis">' + m.slice(0, 7) + '</text>';
-  svg += '<line x1="' + x(today) + '" x2="' + x(today) + '" y1="16" y2="' + (ps.length * rh + 24) + '" stroke="#e2483d" stroke-dasharray="4 3"/>';
+  for (let m = from.slice(0, 7) + '-01'; Date.parse(m) <= t1; m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 10)) if (Date.parse(m) >= t0) svg += '<line x1="' + x(m) + '" x2="' + x(m) + '" y1="16" y2="' + (ps.length * rh + 24) + '" stroke="#ebecf0"/><text x="' + (x(m) + 3) + '" y="12" class="axis">' + new Date(m).toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' }) + '</text>';
+  svg += '<line x1="' + x(today) + '" x2="' + x(today) + '" y1="16" y2="' + (ps.length * rh + 24) + '" stroke="#0c66e4" stroke-width="2" opacity=".55"><title>Today</title></line>';
   ps.forEach((p, i) => {
     const y = 24 + i * rh, a = x(p.plan.projectStart), b = Math.max(a + 3, x(p.result.finishDate));
-    svg += '<text x="6" y="' + (y + 15) + '">' + esc(p.key + ' ' + p.name).slice(0, 30) + '</text><rect x="' + a + '" y="' + (y + 6) + '" width="' + (b - a) + '" height="12" rx="3" fill="#257de0"><title>' + esc(p.name + ': ' + p.plan.projectStart + ' → ' + p.result.finishDate) + '</title></rect>';
-    if (p.baseline?.size) { const bf = [...p.baseline.values()].map(r => r[2]).sort().at(-1); svg += '<rect x="' + a + '" y="' + (y + 20) + '" width="' + Math.max(2, x(bf) - a) + '" height="3" fill="#8590a2"><title>Baseline finish ' + bf + '</title></rect>'; }
-    for (const t of p.plan.tasks.filter(t => t.milestone)) { const s = p.result.byId.get(t.id); if (!s) continue; const mx = x(s.finishDate); svg += '<path d="M' + mx + ',' + (y + 4) + ' l6,8 l-6,8 l-6,-8z" fill="' + (t.done ? '#0aac23' : s.ts < 0 ? '#dc3c3d' : '#44546f') + '"><title>' + esc(t.name + ' ' + s.finishDate) + '</title></path>'; }
+    svg += '<circle cx="10" cy="' + (y + 14) + '" r="4" fill="' + STATUS[p.health.status] + '"><title>Health: ' + p.health.status + '</title></circle><text x="20" y="' + (y + 18) + '"><tspan font-weight="600">' + esc(p.key) + '</tspan> ' + esc(p.name.slice(0, 24)) + '</text>' +
+      '<rect x="' + a + '" y="' + (y + 6) + '" width="' + (b - a) + '" height="16" rx="3" fill="#257de0"><title>' + esc(p.name + ': ' + fmtDate(p.plan.projectStart) + ' → ' + fmtDate(p.result.finishDate)) + '</title></rect>';
+    if (p.baseline?.size) { const bf = [...p.baseline.values()].map(r => r[2]).sort().at(-1); svg += '<rect x="' + a + '" y="' + (y + 25) + '" width="' + Math.max(2, x(bf) - a) + '" height="3" fill="#8590a2"><title>Baseline finish ' + fmtDate(bf) + '</title></rect>'; }
+    for (const t of p.plan.tasks.filter(t => t.milestone)) { const s = p.result.byId.get(t.id); if (!s) continue; const mx = x(s.finishDate); svg += '<path d="M' + mx + ',' + (y + 3) + ' l7,11 l-7,11 l-7,-11z" fill="' + (t.done ? '#0aac23' : s.ts < 0 ? '#dc3c3d' : '#44546f') + '" stroke="#fff"><title>' + esc(t.name + ' ' + fmtDate(s.finishDate)) + '</title></path>'; }
   });
+  return '<div class="tl"><svg viewBox="0 0 ' + (L + W + 20) + ' ' + (ps.length * rh + 30) + '" role="img" aria-label="Roadmap of all projects">' + svg + '</svg></div><p class="muted">Dot: health · blue: planned span · grey: baseline · diamonds: milestones (red = negative slack, green = done) · blue line: today.</p>';
+}
+function timeline(el) {
+  const ps = P.projects;
   const ms = ps.flatMap(p => p.plan.tasks.filter(t => t.milestone && !t.done).map(t => ({ p, t, s: p.result.byId.get(t.id), b: p.baseline?.get(t.id) }))).filter(x => x.s).sort((a, b) => (a.s.finishDate < b.s.finishDate ? -1 : 1));
   const cross = ps.flatMap(p => p.plan.links.filter(l => !p.plan.tasks.some(t => t.id === l.from)).map(l => ({ p, l })));
-  el.innerHTML = '<div class="tl"><svg width="' + (L + W + 20) + '" height="' + (ps.length * rh + 30) + '">' + svg + '</svg></div><p class="muted">Blue: planned span · grey: baseline · diamonds: milestones (red = negative slack, green = done) · dashed red: today.</p>' +
-    '<h3>Upcoming milestones across projects</h3><table class="data"><tr><th class="l">Project</th><th class="l">Milestone</th><th>Planned</th><th>Baseline</th><th>Deadline</th><th class="l">Status</th></tr>' +
-    ms.slice(0, 100).map(({ p, t, s, b }) => '<tr><td class="l">' + esc(p.key) + '</td><td class="l">' + esc(t.name) + '</td><td>' + s.finishDate + '</td><td>' + (b?.[2] ?? '–') + '</td><td>' + (t.deadline ?? '') + '</td><td class="l">' + (s.ts < 0 || (t.deadline && s.finishDate > t.deadline) ? badge('red', 'at risk') : b && s.finishDate > b[2] ? badge('amber', 'slipped') : badge('green', 'on track')) + '</td></tr>').join('') + '</table>' +
-    '<h3>Cross-project dependencies</h3>' + (cross.length ? '<table class="data"><tr><th class="l">Waiting project</th><th class="l">Task</th><th class="l">Waits for</th></tr>' + cross.map(({ p, l }) => '<tr><td class="l">' + esc(p.key) + '</td><td class="l">' + esc(p.plan.tasks.find(t => t.id === l.to)?.name ?? l.to) + '</td><td class="l">' + esc(P.projects.flatMap(q => q.plan.tasks).find(t => t.id === l.from)?.key ?? 'issue ' + l.from) + ' (' + l.type + ')</td></tr>').join('') + '</table>' : '<p class="muted">None.</p>');
+  el.innerHTML = roadmap() + '<div class="panel-grid"><div><h3>Upcoming milestones across projects</h3>' + (ms.length ? '<table class="data"><tr><th class="l">Project</th><th class="l">Milestone</th><th>Planned</th><th>Baseline</th><th>Deadline</th><th class="l">Status</th></tr>' +
+    ms.slice(0, 100).map(({ p, t, s, b }) => '<tr><td class="l">' + esc(p.key) + '</td><td class="l">' + esc(t.name) + '</td><td>' + fmtDate(s.finishDate) + '</td><td>' + (fmtDate(b?.[2]) || '–') + '</td><td>' + fmtDate(t.deadline) + '</td><td class="l">' + (s.ts < 0 || (t.deadline && s.finishDate > t.deadline) ? badge('red', 'at risk') : b && s.finishDate > b[2] ? badge('amber', 'slipped') : badge('green', 'on track')) + '</td></tr>').join('') + '</table>' : '<p class="muted">No open milestones.</p>') +
+    '</div><div><h3>Cross-project dependencies</h3>' + (cross.length ? '<table class="data"><tr><th class="l">Waiting project</th><th class="l">Task</th><th class="l">Waits for</th></tr>' + cross.map(({ p, l }) => '<tr><td class="l">' + esc(p.key) + '</td><td class="l">' + esc(p.plan.tasks.find(t => t.id === l.to)?.name ?? l.to) + '</td><td class="l">' + esc(P.projects.flatMap(q => q.plan.tasks).find(t => t.id === l.from)?.key ?? 'issue ' + l.from) + ' (' + l.type + ')</td></tr>').join('') + '</table>' : '<p class="muted">None.</p>') + '</div></div>';
 }
 
 // ---------------------------------------------------------------- consolidated resources
@@ -109,8 +121,8 @@ function resources(el) {
   el.innerHTML = '<div class="row-actions"><button id="pfLevel">Project-priority leveling proposal</button><span class="muted">' + (over.length ? over.length + ' people are overbooked across projects.' : 'No one is overbooked across projects.') + '</span></div>' +
     '<h3>Utilization across all projects (%)</h3>' + heatmap({ rows: dir.map(r => r.id).filter(id => rows.has(id)), cols: weeks.filter(w => w >= weekOf(today)).slice(0, 26), rowLabel: id => dir.find(r => r.id === id)?.name ?? id, colLabel: w => w.slice(5),
       cell: (id, w) => { const c = rows.get(id).get(w); if (!c) return null; const pct = c.capacity ? Math.round(c.demand / c.capacity * 100) : 0; return c.demand ? { value: c.capacity ? c.demand / c.capacity : 1, over: c.demand > c.capacity + 1, text: c.capacity ? String(pct) : 'away', title: 'Week of ' + w + ': ' + Object.entries(c.by).map(([k, m]) => k + ' ' + Math.round(m / 60) + 'h').join(', ') + ' of ' + Math.round(c.capacity / 60) + 'h' } : { value: 0, text: '', title: 'free' }; } }) +
-    '<div id="pfLevelOut"></div><h3>Booking requests</h3>' + (bookings.length ? '<table class="data"><tr><th class="l">Person</th><th class="l">Project</th><th>From</th><th>To</th><th>Units</th><th class="l">Status</th><th></th></tr>' + bookings.map(b => '<tr><td class="l">' + esc(dir.find(r => r.id === b.resource)?.name ?? b.resource) + '</td><td class="l">' + esc(b.project) + '</td><td>' + b.from + '</td><td>' + b.to + '</td><td>' + b.units + '%</td><td class="l">' + esc(b.status) + '</td><td>' +
-      (P.roles.manageResources && b.status === 'requested' ? '<button data-bk="' + b.id + ':approved">Approve</button><button data-bk="' + b.id + ':rejected">Reject</button>' : '') + '</td></tr>').join('') + '</table>' : '<p class="muted">No requests.</p>');
+    '<div class="panel-grid"><div><h3>Booking requests</h3>' + (bookings.length ? '<table class="data"><tr><th class="l">Person</th><th class="l">Project</th><th>From</th><th>To</th><th>Units</th><th class="l">Status</th><th></th></tr>' + bookings.map(b => '<tr><td class="l">' + esc(dir.find(r => r.id === b.resource)?.name ?? b.resource) + '</td><td class="l">' + esc(b.project) + '</td><td>' + fmtDate(b.from) + '</td><td>' + fmtDate(b.to) + '</td><td>' + b.units + '%</td><td class="l">' + esc(b.status) + '</td><td>' +
+      (P.roles.manageResources && b.status === 'requested' ? '<button data-bk="' + b.id + ':approved">Approve</button><button data-bk="' + b.id + ':rejected">Reject</button>' : '') + '</td></tr>').join('') + '</table>' : '<p class="muted">No requests.</p>') + '</div><div id="pfLevelOut"></div></div>';
   el.querySelectorAll('[data-bk]').forEach(b => (b.onclick = async () => { const [id, decision] = b.dataset.bk.split(':'); try { P.org.bookings = (await call('decideBooking', { id, decision })).bookings; draw(); } catch (e) { toast(e.message, 'error'); } }));
   el.querySelector('#pfLevel').onclick = () => {
     // One combined plan: issue ids are unique on a site; projects keep their own links and priority.
@@ -149,28 +161,38 @@ function capacity(el, scenario) {
   }
   const role = P.ui.role ?? roles[0];
   const h = v => Math.round(v / 60);
+  const heat = heatmap({ rows: roles, cols: months, colLabel: m => m.slice(2), cell: (r, m) => { const i = months.indexOf(m), c = cap[r][i], d = dem[r][i]; return { value: c ? d / c : d ? 1 : 0, over: d > c, text: !d ? '' : c ? String(Math.round(d / c * 100)) : 'no one', title: m + ': ' + h(d) + ' h of ' + h(c) + ' h' }; } });
   el.innerHTML = (scenario ? '' : '<p class="muted">Capacity: people in each role (generic placeholders count as demand only). Demand: planned assignments in every project plus proposed projects on the Demand list.</p>') +
-    '<div class="row-actions"><label>Role <select id="capRole">' + options(roles.map(r => [r, r]), role) + '</select></label></div>' +
-    (role ? chart({ title: role + ': hours per month', labels: months, series: [{ name: 'Capacity', values: cap[role].map(h) }, { name: 'Demand', values: dem[role].map(h) }], unit: ' h' }) : '') +
-    '<table class="data"><tr><th class="l">Role</th>' + months.map(m => '<th>' + m.slice(2) + '</th>').join('') + '</tr>' + roles.map(r => '<tr><td class="l">' + esc(r) + '</td>' + months.map((m, i) => { const c = cap[r][i], d = dem[r][i], pct = c ? Math.round(d / c * 100) : d ? Infinity : 0; return '<td title="' + h(d) + ' h of ' + h(c) + ' h">' + (pct > 100 ? '▲ ' : '') + (pct === Infinity ? 'no one' : pct + '%') + '</td>'; }).join('') + '</tr>').join('') + '</table>' +
-    (scenario ? '' : demandEditor());
+    '<h3>Demand as % of capacity, by role and month</h3>' + heat +
+    '<div class="panel-grid"><div><h3>Hours per month for one role</h3><div class="row-actions"><label>Role <select id="capRole">' + options(roles.map(r => [r, r]), role) + '</select></label></div>' +
+    (role ? chart({ title: role + ': hours per month', labels: months, series: [{ name: 'Capacity', values: cap[role].map(h) }, { name: 'Demand', values: dem[role].map(h) }], unit: ' h' }) : '<p class="muted">Give people a role in the directory to see capacity.</p>') + '</div>' +
+    (scenario ? '' : '<div>' + demandEditor() + '</div>') + '</div>';
   el.querySelector('#capRole').onchange = e => { P.ui.role = e.target.value; draw(); };
-  wireDemand(el);
+  if (!scenario) wireDemand(el);
   return { cap, dem, months, roles };
 }
 function demandEditor() {
   const d = P.portfolio.demand, can = P.roles.managePortfolio;
-  return '<h3>Demand: proposed projects</h3><table class="data"><tr><th class="l">Name</th><th>Status</th><th>Start</th><th>Months</th><th>Value</th><th>Cost</th><th>Risk 1–5</th><th class="l">Roles (role: FTE; …)</th><th></th></tr>' +
-    d.map((x, i) => '<tr data-dm="' + i + '"><td class="l"><input data-k="name" value="' + esc(x.name) + '"' + (can ? '' : ' disabled') + '></td><td><select data-k="status"' + (can ? '' : ' disabled') + '>' + options([['proposed', 'proposed'], ['approved', 'approved'], ['rejected', 'rejected']], x.status) + '</select></td><td><input type="date" data-k="start" value="' + (x.start ?? '') + '"></td><td><input type="number" data-k="months" value="' + x.months + '"></td><td><input type="number" data-k="value" value="' + x.value + '"></td><td><input type="number" data-k="cost" value="' + x.cost + '"></td><td><input type="number" data-k="risk" min="1" max="5" value="' + x.risk + '"></td><td class="l"><input data-k="roles" value="' + esc(x.roles.map(r => r.role + ': ' + r.fte).join('; ')) + '"></td><td>' + (can ? '<button data-del="' + i + '">×</button>' : '') + '</td></tr>').join('') + '</table>' +
-    (can ? '<div class="row-actions" style="margin-top:8px"><button id="dmAdd">Add proposal</button><button id="dmSave" class="primary">Save demand</button></div>' : '');
+  return '<h3>Demand: proposed projects</h3>' + (d.length ? '<table class="data"><tr><th class="l">Name</th><th class="l">Status</th><th>Start</th><th>Months</th><th>Value</th><th>Cost</th><th>Risk</th><th class="l">Roles (FTE)</th>' + (can ? '<th></th>' : '') + '</tr>' +
+    d.map((x, i) => '<tr><td class="l">' + esc(x.name) + '</td><td class="l">' + esc(x.status) + '</td><td>' + fmtDate(x.start) + '</td><td>' + x.months + '</td><td>' + money(x.value) + '</td><td>' + money(x.cost) + '</td><td>' + x.risk + '</td><td class="l">' + esc(x.roles.map(r => r.role + ' ' + r.fte).join(', ')) + '</td>' +
+      (can ? '<td><button class="link" data-dm="' + i + '">Edit</button> <button class="link" data-rm="' + i + '">Remove</button></td>' : '') + '</tr>').join('') + '</table>' : '<p class="muted">No proposals yet.</p>') +
+    (can ? '<div class="row-actions"><button id="dmAdd">Add proposal</button></div>' : '');
 }
 function wireDemand(el) {
-  if (!el.querySelector('#dmSave')) return;
-  const read = () => [...el.querySelectorAll('tr[data-dm]')].map(tr => { const v = k => tr.querySelector('[data-k=' + k + ']').value, old = P.portfolio.demand[Number(tr.dataset.dm)];
-    return { ...old, name: v('name'), status: v('status'), start: v('start') || null, months: Number(v('months')) || 1, value: Number(v('value')) || 0, cost: Number(v('cost')) || 0, risk: Number(v('risk')) || 3, roles: v('roles').split(';').map(s => s.split(':')).filter(x => x[0]?.trim()).map(([role, fte]) => ({ role: role.trim(), fte: Number(fte) || 0 })) }; });
-  el.querySelector('#dmAdd').onclick = () => { P.portfolio.demand = [...read(), { id: uid(), name: 'New proposal', status: 'proposed', start: today, months: 6, value: 0, cost: 0, risk: 3, roles: [] }]; draw(); };
-  el.querySelector('#dmSave').onclick = () => savePortfolio({ ...P.portfolio, demand: read() });
-  el.querySelectorAll('[data-del]').forEach(b => (b.onclick = () => { P.portfolio.demand = read().filter((_, i) => i !== Number(b.dataset.del)); draw(); }));
+  const d = P.portfolio.demand;
+  const edit = async i => {
+    const x = d[i] ?? { id: uid(), name: '', status: 'proposed', start: today, months: 6, value: 0, cost: 0, risk: 3, roles: [] };
+    const c = await dialog(d[i] ? x.name : 'New proposal', '<label>Name <input id="dmName" value="' + esc(x.name) + '"></label><label>Status <select id="dmStatus">' + options([['proposed', 'proposed'], ['approved', 'approved'], ['rejected', 'rejected']], x.status) + '</select></label>' +
+      '<label>Start <input type="date" id="dmStart" value="' + (x.start ?? '') + '"></label><label>Months <input type="number" id="dmMonths" min="1" value="' + x.months + '"></label><label>Value <input type="number" id="dmValue" min="0" value="' + x.value + '"></label><label>Cost <input type="number" id="dmCost" min="0" value="' + x.cost + '"></label>' +
+      '<label>Risk (1–5) <input type="number" id="dmRisk" min="1" max="5" value="' + x.risk + '"></label><label>Roles <input id="dmRoles" value="' + esc(x.roles.map(r => r.role + ': ' + r.fte).join('; ')) + '"><small>Role and full-time people needed: SCADA engineer: 1; Network engineer: 0.5</small></label>', SAVE);
+    if (c !== 'ok') return;
+    const next = { ...x, name: val('dmName').trim(), status: val('dmStatus'), start: val('dmStart') || null, months: Number(val('dmMonths')) || 1, value: Number(val('dmValue')) || 0, cost: Number(val('dmCost')) || 0, risk: Number(val('dmRisk')) || 3, roles: val('dmRoles').split(';').map(s => s.split(':')).filter(r => r[0]?.trim()).map(([role, fte]) => ({ role: role.trim(), fte: Number(fte) || 0 })) };
+    if (!next.name) return toast('Name the proposal.', 'error');
+    savePortfolio({ ...P.portfolio, demand: d[i] ? d.map((y, j) => (j === i ? next : y)) : [...d, next] });
+  };
+  if (el.querySelector('#dmAdd')) el.querySelector('#dmAdd').onclick = () => edit(-1);
+  el.querySelectorAll('[data-dm]').forEach(b => (b.onclick = () => edit(Number(b.dataset.dm))));
+  el.querySelectorAll('[data-rm]').forEach(b => (b.onclick = async () => { const i = Number(b.dataset.rm); if (await confirmRemove('the proposal "' + d[i].name + '"')) savePortfolio({ ...P.portfolio, demand: d.filter((_, j) => j !== i) }); }));
 }
 
 // ---------------------------------------------------------------- prioritization: weighted scoring and investment ranking
@@ -182,14 +204,14 @@ function priorities(el) {
   const inv = P.portfolio.demand.filter(d => d.status !== 'rejected').map(d => ({ d, index: d.cost ? Math.round((d.value / d.cost) * (1 - (d.risk - 1) * 0.1) * 100) / 100 : 0 })).sort((a, b) => b.index - a.index);
   let left = cap;
   for (const x of inv) { x.funded = cap > 0 && x.d.cost <= left; if (x.funded) left -= x.d.cost; }
-  el.innerHTML = '<h3>Weighted scoring</h3><p class="muted">Each project is scored 0–10 per criterion; criteria where lower is better (like risk) count inverted.</p>' +
-    '<table class="data"><tr><th class="l">Criterion</th><th>Weight</th><th>Higher is better</th></tr>' + c.map((x, i) => '<tr data-cr="' + i + '"><td class="l"><input data-k="name" value="' + esc(x.name) + '"></td><td><input type="number" data-k="weight" value="' + x.weight + '"></td><td><input type="checkbox" data-k="hib"' + (x.higherIsBetter ? ' checked' : '') + '></td></tr>').join('') + '</table>' +
-    '<table class="data" style="margin-top:10px"><tr><th>Rank</th><th class="l">Project</th>' + c.map(x => '<th>' + esc(x.name) + '</th>').join('') + '<th>Score</th><th>Priority (0–1000)</th></tr>' +
-    ps.map((p, i) => '<tr data-pp="' + p.id + '"><td>' + (i + 1) + '</td><td class="l">' + esc(p.key + ' ' + p.name) + '</td>' + c.map(x => '<td><input type="number" min="0" max="10" data-s="' + x.id + '" value="' + (P.portfolio.scores[p.id]?.[x.id] ?? '') + '"></td>').join('') + '<td><b>' + (weighted(p.id) ?? '–') + '</b></td><td><input type="number" min="0" max="1000" data-prio value="' + (nodeOf(p.id) ? p.priority : '') + '" placeholder="' + p.priority + '" title="Set on the project\'s program"' + (nodeOf(p.id) ? '' : ' disabled') + '></td></tr>').join('') + '</table>' +
-    (can ? '<div class="row-actions" style="margin-top:8px"><button id="crAdd">Add criterion</button><button id="prSave" class="primary">Save scores</button></div>' : '') +
-    '<h3>Investment prioritization (proposals)</h3><div class="row-actions"><label>Budget available <input type="number" id="cap" value="' + (cap || '') + '"></label></div>' +
+  el.innerHTML = '<div class="panel-grid"><div><h3>Weighted scoring</h3><p class="muted">Each project is scored 0–10 per criterion; criteria where lower is better (like risk) count inverted.</p>' +
+    '<table class="data"><tr><th class="l">Criterion</th><th>Weight</th><th>Higher is better</th></tr>' + c.map((x, i) => '<tr data-cr="' + i + '"><td class="l"><input data-k="name" aria-label="Criterion" value="' + esc(x.name) + '"></td><td><input type="number" data-k="weight" aria-label="Weight" value="' + x.weight + '"></td><td><input type="checkbox" data-k="hib" aria-label="Higher is better"' + (x.higherIsBetter ? ' checked' : '') + '></td></tr>').join('') + '</table>' +
+    '<table class="data"><tr><th>Rank</th><th class="l">Project</th>' + c.map(x => '<th>' + esc(x.name) + '</th>').join('') + '<th>Score</th><th>Priority (0–1000)</th></tr>' +
+    ps.map((p, i) => '<tr data-pp="' + p.id + '"><td>' + (i + 1) + '</td><td class="l">' + esc(p.key + ' ' + p.name) + '</td>' + c.map(x => '<td><input type="number" min="0" max="10" data-s="' + x.id + '" aria-label="' + esc(x.name) + '" value="' + (P.portfolio.scores[p.id]?.[x.id] ?? '') + '"></td>').join('') + '<td><b>' + (weighted(p.id) ?? '–') + '</b></td><td><input type="number" min="0" max="1000" data-prio aria-label="Priority" value="' + (nodeOf(p.id) ? p.priority : '') + '" placeholder="' + p.priority + '" title="Set on the project\'s program"' + (nodeOf(p.id) ? '' : ' disabled') + '></td></tr>').join('') + '</table>' +
+    (can ? '<div class="row-actions"><button id="crAdd">Add criterion</button><button id="prSave" class="primary">Save scores</button></div>' : '') +
+    '</div><div><h3>Investment prioritization (proposals)</h3><div class="row-actions"><label>Budget available <input type="number" id="cap" value="' + (cap || '') + '"></label></div>' +
     '<table class="data"><tr><th class="l">Proposal</th><th>Value</th><th>Cost</th><th>Risk</th><th>Index</th><th class="l">Decision</th></tr>' + inv.map(x => '<tr><td class="l">' + esc(x.d.name) + '</td><td>' + money(x.d.value) + '</td><td>' + money(x.d.cost) + '</td><td>' + x.d.risk + '</td><td>' + x.index + '</td><td class="l">' + (cap ? badge(x.funded ? 'green' : 'amber', x.funded ? 'fund' : 'over budget') : '') + '</td></tr>').join('') + '</table>' +
-    '<p class="muted">Index = value ÷ cost, less 10% per risk step above 1. With a budget, proposals are funded in index order until it runs out.</p>';
+    '<p class="muted">Index = value ÷ cost, less 10% per risk step above 1. With a budget, proposals are funded in index order until it runs out.</p></div></div>';
   el.querySelector('#cap').onchange = e => { P.ui.budgetCap = e.target.value; draw(); };
   if (!can) return;
   const read = () => ({
@@ -209,18 +231,28 @@ function priorities(el) {
 function objectives(el) {
   const can = P.roles.managePortfolio, o = P.portfolio.objectives;
   const pct = k => (k.target ? Math.max(0, Math.min(100, Math.round(k.current / k.target * 100))) : 0);
-  el.innerHTML = o.map((x, i) => {
+  el.innerHTML = (o.length ? '<div class="panel-grid">' + o.map((x, i) => {
     const krs = x.keyResults, krPct = krs.length ? Math.round(krs.reduce((s, k) => s + pct(k), 0) / krs.length) : null, linked = P.projects.filter(p => x.projects.includes(p.id));
     const delivery = linked.length ? Math.round(linked.reduce((s, p) => s + p.metrics.percentComplete, 0) / linked.length) : null;
-    return '<h3>' + esc(x.name) + '</h3>' + tiles([{ label: 'Key results', value: krPct == null ? '–' : krPct + '%' }, { label: 'Delivery of linked projects', value: delivery == null ? '–' : delivery + '%' }, ...linked.map(p => ({ label: p.key, value: p.metrics.percentComplete + '%', status: p.health.status, note: p.health.status }))]) +
-      '<table class="data" data-obj="' + i + '"><tr><th class="l">Key result</th><th>Current</th><th>Target</th><th>Progress</th></tr>' + krs.map((k, j) => '<tr data-kr="' + j + '"><td class="l"><input data-k="name" value="' + esc(k.name) + '"></td><td><input type="number" data-k="current" value="' + k.current + '"></td><td><input type="number" data-k="target" value="' + k.target + '"></td><td>' + pct(k) + '%</td></tr>').join('') + '</table>' +
-      '<div class="row-actions" style="margin-top:6px"><label>Projects <select multiple data-projects="' + i + '" size="3">' + P.projects.map(p => '<option value="' + p.id + '"' + (x.projects.includes(p.id) ? ' selected' : '') + '>' + esc(p.key) + '</option>').join('') + '</select></label>' + (can ? '<button data-addkr="' + i + '">Add key result</button>' : '') + '</div>';
-  }).join('') + (can ? '<div class="row-actions" style="margin-top:14px"><button id="objAdd">Add objective</button><button id="objSave" class="primary">Save objectives</button></div>' : '');
+    return '<div><h3>' + esc(x.name) + (can ? ' <button class="link" data-edit="' + i + '">Edit</button> <button class="link" data-rm="' + i + '">Remove</button>' : '') + '</h3>' +
+      tiles([{ label: 'Key results', value: krPct == null ? '–' : krPct + '%', pct: krPct }, { label: 'Delivery of linked projects', value: delivery == null ? '–' : delivery + '%', pct: delivery }, ...linked.map(p => ({ label: p.key, value: p.metrics.percentComplete + '%', status: p.health.status, note: p.health.status }))]) +
+      (krs.length ? '<table class="data"><tr><th class="l">Key result</th><th>Current</th><th>Target</th><th>Progress</th></tr>' + krs.map(k => '<tr><td class="l">' + esc(k.name) + '</td><td>' + k.current + '</td><td>' + k.target + '</td><td>' + meter(pct(k)) + pct(k) + '%</td></tr>').join('') + '</table>' : '<p class="muted">No key results yet.</p>') + '</div>';
+  }).join('') + '</div>' : '<p class="muted">No objectives yet.</p>') + (can ? '<div class="row-actions"><button id="objAdd">Add objective</button></div>' : '');
   if (!can) return;
-  const read = () => o.map((x, i) => ({ ...x, keyResults: [...el.querySelectorAll('[data-obj="' + i + '"] tr[data-kr]')].map(tr => ({ name: tr.querySelector('[data-k=name]').value, current: Number(tr.querySelector('[data-k=current]').value) || 0, target: Number(tr.querySelector('[data-k=target]').value) || 0 })), projects: [...el.querySelector('[data-projects="' + i + '"]').selectedOptions].map(op => op.value) }));
-  el.querySelector('#objAdd').onclick = async () => { if ((await dialog('New objective', '<label>Objective <input id="objName"></label>', [['cancel', 'Cancel'], ['ok', 'Add', true]])) !== 'ok') return; P.portfolio = { ...P.portfolio, objectives: [...read(), { id: uid(), name: $('objName').value, keyResults: [], projects: [] }] }; draw(); };
-  el.querySelectorAll('[data-addkr]').forEach(b => (b.onclick = () => { const r = read(); r[Number(b.dataset.addkr)].keyResults.push({ name: 'New key result', current: 0, target: 1 }); P.portfolio = { ...P.portfolio, objectives: r }; draw(); }));
-  el.querySelector('#objSave').onclick = () => savePortfolio({ ...P.portfolio, objectives: read() });
+  const edit = async i => {
+    const x = o[i] ?? { id: uid(), name: '', keyResults: [], projects: [] };
+    const c = await dialog(o[i] ? 'Edit objective' : 'New objective', '<label>Objective <input id="objName" value="' + esc(x.name) + '"></label>' +
+      '<table class="data"><tr><th class="l">Key result</th><th>Current</th><th>Target</th></tr>' + [...x.keyResults, { name: '', current: 0, target: 1 }].map(k => '<tr data-kr><td class="l"><input data-k="name" aria-label="Key result" value="' + esc(k.name) + '"></td><td><input type="number" data-k="current" aria-label="Current" value="' + k.current + '"></td><td><input type="number" data-k="target" aria-label="Target" value="' + k.target + '"></td></tr>').join('') + '</table>' +
+      '<p class="muted">Fill the empty row to add a key result; clear a name to remove one.</p>' + checks('Linked projects', 'objProj', P.projects.map(p => [p.id, p.key + ' ' + p.name]), x.projects), SAVE);
+    if (c !== 'ok') return;
+    const next = { ...x, name: val('objName').trim(), keyResults: [...$('dialog').querySelectorAll('tr[data-kr]')].map(tr => ({ name: tr.querySelector('[data-k=name]').value.trim(), current: Number(tr.querySelector('[data-k=current]').value) || 0, target: Number(tr.querySelector('[data-k=target]').value) || 0 })).filter(k => k.name),
+      projects: [...x.projects.filter(id => !P.projects.some(p => p.id === id)), ...ticked('objProj')] };
+    if (!next.name) return toast('Name the objective.', 'error');
+    savePortfolio({ ...P.portfolio, objectives: o[i] ? o.map((y, j) => (j === i ? next : y)) : [...o, next] });
+  };
+  el.querySelector('#objAdd').onclick = () => edit(-1);
+  el.querySelectorAll('[data-edit]').forEach(b => (b.onclick = () => edit(Number(b.dataset.edit))));
+  el.querySelectorAll('[data-rm]').forEach(b => (b.onclick = async () => { const i = Number(b.dataset.rm); if (await confirmRemove('the objective "' + o[i].name + '"')) savePortfolio({ ...P.portfolio, objectives: o.filter((_, j) => j !== i) }); }));
 }
 
 // ---------------------------------------------------------------- portfolio scenarios
@@ -230,8 +262,8 @@ function scenarios(el) {
   const items = [...P.projects.map(p => ({ id: p.id, name: p.key + ' ' + p.name })), ...P.portfolio.demand.filter(d => d.status !== 'rejected').map(d => ({ id: d.id, name: 'Proposal: ' + d.name }))];
   el.innerHTML = '<p class="muted">What-if for the whole portfolio: move projects or proposals by weeks, or leave them out, and see the effect on role capacity. Nothing in Jira changes.</p>' +
     '<div class="row-actions"><select id="scPick">' + options([['', 'Choose a scenario…'], ...list.map(s => [s.id, s.name])], P.ui.scenario) + '</select>' + (can ? '<button id="scNew">New scenario</button>' : '') + '</div>' +
-    (cur ? '<table class="data"><tr><th class="l">Project or proposal</th><th>Shift (weeks)</th><th>Included</th></tr>' + items.map(x => '<tr data-it="' + x.id + '"><td class="l">' + esc(x.name) + '</td><td><input type="number" data-k="shift" value="' + (cur.shifts[x.id] ?? 0) + '"></td><td><input type="checkbox" data-k="in"' + (cur.excluded.includes(x.id) ? '' : ' checked') + '></td></tr>').join('') + '</table>' +
-      (can ? '<div class="row-actions" style="margin-top:8px"><button id="scSave" class="primary">Save scenario</button><button id="scDel">Delete</button></div>' : '') + '<h3>Overloaded role-months</h3><div id="scCompare"></div><div id="scCap"></div>' : '');
+    (cur ? '<div class="panel-grid"><div><table class="data"><tr><th class="l">Project or proposal</th><th>Shift (weeks)</th><th>Included</th></tr>' + items.map(x => '<tr data-it="' + x.id + '"><td class="l">' + esc(x.name) + '</td><td><input type="number" data-k="shift" aria-label="Shift in weeks" value="' + (cur.shifts[x.id] ?? 0) + '"></td><td><input type="checkbox" data-k="in" aria-label="Included"' + (cur.excluded.includes(x.id) ? '' : ' checked') + '></td></tr>').join('') + '</table>' +
+      (can ? '<div class="row-actions"><button id="scSave" class="primary">Save scenario</button><button id="scDel">Delete</button></div>' : '') + '</div><div><h3>Overloaded role-months</h3><div id="scCompare"></div></div></div><div id="scCap"></div>' : '');
   el.querySelector('#scPick').onchange = e => { P.ui.scenario = e.target.value; draw(); };
   if (el.querySelector('#scNew')) el.querySelector('#scNew').onclick = async () => { if ((await dialog('New portfolio scenario', '<label>Name <input id="pscName" value="What-if"></label>', [['cancel', 'Cancel'], ['ok', 'Create', true]])) !== 'ok') return; const s = { id: uid(), name: $('pscName').value, shifts: {}, excluded: [] }; P.ui.scenario = s.id; savePortfolio({ ...P.portfolio, scenarios: [...list, s] }); };
   if (!cur) return;
@@ -247,30 +279,42 @@ function scenarios(el) {
 // ---------------------------------------------------------------- directory, portfolio structure, access
 
 function admin(el) {
-  const dir = P.org.resources, can = P.roles.manageResources, list = s => (s ?? []).join(', ');
-  el.innerHTML = '<h3>Resource directory</h3><p class="muted">People are Jira users. Rates are visible only to resource managers and finance viewers. Skills: "SCADA:5, ICCP:4". Rates: "2026-01-01:80; 2027-01-01:90" (per hour, from a date). Absences: "2027-01-11..2027-01-15 Vacation; 2027-02-03".</p>' +
-    '<table class="data"><tr><th class="l">Name</th><th class="l">Role</th><th class="l">Team</th><th>Max units %</th><th class="l">Skills</th>' + (P.roles.seeCosts ? '<th class="l">Rates</th>' : '') + '<th class="l">Absences</th><th>Billable</th><th></th></tr>' +
-    dir.map((r, i) => '<tr data-r="' + i + '"><td class="l"><input data-k="name" value="' + esc(r.name) + '"' + (can ? '' : ' disabled') + '>' + (r.generic ? '<span class="muted">placeholder</span>' : '') + '</td><td><input data-k="role" value="' + esc(r.role) + '"></td><td><input data-k="team" value="' + esc(r.team ?? '') + '"></td><td><input type="number" data-k="units" value="' + r.units + '"></td>' +
-      '<td><input data-k="skills" value="' + esc(r.skills.map(s => s.skill + ':' + s.level).join(', ')) + '"></td>' + (P.roles.seeCosts ? '<td><input data-k="rates" value="' + esc(r.rates.map(x => x.from + ':' + x.rate).join('; ')) + '"></td>' : '') +
-      '<td><input data-k="absences" value="' + esc(r.absences.map(a => (a.to !== a.from ? a.from + '..' + a.to : a.from) + (a.reason ? ' ' + a.reason : '')).join('; ')) + '"></td><td><input type="checkbox" data-k="billable"' + (r.billable !== false ? ' checked' : '') + '></td><td>' + (can ? '<button data-rm="' + i + '">×</button>' : '') + '</td></tr>').join('') + '</table>' +
-    (can ? '<div class="row-actions" style="margin-top:8px"><input id="userQ" placeholder="Find a Jira user"><button id="userAdd">Add user</button><button id="genAdd">Add placeholder (to hire)</button><button id="dirSave" class="primary">Save directory</button></div>' : '<p class="muted">Only resource managers change the directory.</p>') +
-    '<h3>Portfolio structure</h3><table class="data"><tr><th class="l">Name</th><th>Kind</th><th class="l">Part of</th><th>Priority</th><th class="l">Projects</th></tr>' + P.portfolio.nodes.map((n, i) => '<tr data-n="' + i + '"><td class="l"><input data-k="name" value="' + esc(n.name) + '"></td><td><select data-k="kind">' + options([['portfolio', 'portfolio'], ['program', 'program']], n.kind) + '</select></td><td><select data-k="parent">' + options([['', '—'], ...P.portfolio.nodes.filter(x => x.id !== n.id).map(x => [x.id, x.name])], n.parent ?? '') + '</select></td><td><input type="number" data-k="priority" value="' + n.priority + '"></td>' +
-      '<td class="l"><select multiple size="3" data-k="projects">' + P.all.map(p => '<option value="' + p.id + '"' + (n.projects.includes(p.id) ? ' selected' : '') + '>' + esc(p.key + ' ' + p.name) + '</option>').join('') + '</select></td></tr>').join('') + '</table>' +
-    (P.roles.managePortfolio ? '<div class="row-actions" style="margin-top:8px"><button id="nodeAdd">Add portfolio or program</button><button id="nodesSave" class="primary">Save structure</button></div>' : '') +
-    (P.org.settings ? '<h3>Access (Jira administrators)</h3><p class="muted">Account ids, comma separated. Jira admins always have every right.</p><label>Resource managers <input id="acMgr" style="width:100%" value="' + esc(list(P.org.settings.managers)) + '"></label><label>Finance viewers (see rates and costs) <input id="acFin" style="width:100%" value="' + esc(list(P.org.settings.finance)) + '"></label><label>Portfolio managers <input id="acPf" style="width:100%" value="' + esc(list(P.org.settings.portfolio)) + '"></label><div class="row-actions" style="margin-top:8px"><button id="acSave" class="primary">Save access</button></div>' : '');
+  const dir = P.org.resources, can = P.roles.manageResources, canPf = P.roles.managePortfolio, nodes = P.portfolio.nodes, list = s => (s ?? []).join(', ');
+  const acts = (attr, i, remove) => '<td><button class="link" data-' + attr + '="' + i + '">Edit</button>' + (remove ? ' <button class="link" data-rm="' + i + '">Remove</button>' : '') + '</td>';
+  const keyOf = id => { const p = P.all.find(x => x.id === id); return p ? p.key : id; };
+  el.innerHTML = '<h3>Resource directory</h3><p class="muted">People are Jira users. Rates are visible only to resource managers and finance viewers.</p>' +
+    '<table class="data"><tr><th class="l">Name</th><th class="l">Role</th><th class="l">Team</th><th>Max units</th><th class="l">Skills (level 1–5)</th>' + (P.roles.seeCosts ? '<th class="l">Rate per hour</th>' : '') + '<th class="l">Absences</th><th class="l">Billable</th>' + (can ? '<th></th>' : '') + '</tr>' +
+    dir.map((r, i) => '<tr><td class="l">' + esc(r.name) + (r.generic ? ' <span class="muted">placeholder</span>' : '') + '</td><td class="l">' + esc(r.role) + '</td><td class="l">' + esc(r.team ?? '') + '</td><td>' + r.units + '%</td>' +
+      '<td class="l">' + esc(r.skills.map(s => s.skill + ' ' + s.level).join(', ')) + '</td>' + (P.roles.seeCosts ? '<td class="l">' + esc(r.rates.map(x => x.rate + ' from ' + fmtDate(x.from)).join('; ')) + '</td>' : '') +
+      '<td class="l">' + esc(r.absences.map(a => fmtDate(a.from) + (a.to !== a.from ? ' – ' + fmtDate(a.to) : '') + (a.reason ? ' ' + a.reason : '')).join('; ')) + '</td><td class="l">' + (r.billable !== false ? 'yes' : 'no') + '</td>' + (can ? acts('r', i, true) : '') + '</tr>').join('') + '</table>' +
+    (can ? '<div class="row-actions"><input id="userQ" placeholder="Find a Jira user…" aria-label="Find a Jira user"><button id="userAdd">Add user</button><button id="genAdd">Add placeholder (to hire)</button></div>' : '<p class="muted">Only resource managers change the directory.</p>') +
+    '<div class="panel-grid"><div><h3>Portfolio structure</h3>' + (nodes.length ? '<table class="data"><tr><th class="l">Name</th><th class="l">Kind</th><th class="l">Part of</th><th>Priority</th><th class="l">Projects</th>' + (canPf ? '<th></th>' : '') + '</tr>' + nodes.map((n, i) => '<tr><td class="l">' + esc(n.name) + '</td><td class="l">' + esc(n.kind) + '</td><td class="l">' + esc(nodes.find(x => x.id === n.parent)?.name ?? '—') + '</td><td>' + n.priority + '</td>' +
+      '<td class="l">' + esc(n.projects.map(keyOf).join(', ')) + '</td>' + (canPf ? acts('n', i) : '') + '</tr>').join('') + '</table>' : '<p class="muted">No portfolio or program yet.</p>') +
+    (canPf ? '<div class="row-actions"><button id="nodeAdd">Add portfolio or program</button></div>' : '') + '</div>' +
+    (P.org.settings ? '<div class="stack"><h3>Access (Jira administrators)</h3><p class="muted">Account ids, comma separated. Jira admins always have every right.</p><label>Resource managers <input id="acMgr" value="' + esc(list(P.org.settings.managers)) + '"></label><label>Finance viewers (see rates and costs) <input id="acFin" value="' + esc(list(P.org.settings.finance)) + '"></label><label>Portfolio managers <input id="acPf" value="' + esc(list(P.org.settings.portfolio)) + '"></label><div class="row-actions"><button id="acSave" class="primary">Save access</button></div></div>' : '') + '</div>';
 
-  const readDir = () => [...el.querySelectorAll('tr[data-r]')].map(tr => {
-    const r = dir[Number(tr.dataset.r)], v = k => tr.querySelector('[data-k=' + k + ']')?.value ?? '';
-    return { ...r, name: v('name'), role: v('role'), team: v('team'), units: Number(v('units')) || 0, billable: tr.querySelector('[data-k=billable]').checked,
-      skills: v('skills').split(',').map(s => s.split(':')).filter(x => x[0]?.trim()).map(([skill, level]) => ({ skill: skill.trim(), level: Math.max(1, Math.min(5, Number(level) || 3)) })),
-      rates: P.roles.seeCosts ? v('rates').split(';').map(s => s.split(':')).filter(x => x[0]?.trim()).map(([from, rate]) => ({ from: from.trim(), rate: Number(rate) || 0 })) : r.rates,
-      absences: v('absences').split(';').map(s => s.trim()).filter(Boolean).map(s => { const [range, ...why] = s.split(' '), [from, to] = range.split('..'); return { from, to: to ?? from, reason: why.join(' ') }; }) };
-  });
+  // Each edit is one dialog and saves at once, so nothing waits on a page-level Save.
   const saveDir = async list2 => { try { const r = await call('saveResources', { resources: list2 }); P.org.resources = r.resources; toast('Directory saved.'); draw(); } catch (e) { toast(e.message, 'error'); } };
-  if (el.querySelector('#dirSave')) {
-    el.querySelector('#dirSave').onclick = () => saveDir(readDir());
-    el.querySelectorAll('[data-rm]').forEach(b => (b.onclick = () => { P.org.resources = readDir().filter((_, i) => i !== Number(b.dataset.rm)); draw(); }));
-    el.querySelector('#genAdd').onclick = () => { P.org.resources = [...readDir(), { id: 'g:' + uid(), name: 'New placeholder', generic: true, role: '', team: '', units: 100, skills: [], rates: [], absences: [], billable: true }]; draw(); };
+  const editRes = async i => {
+    const r = dir[i] ?? { id: 'g:' + uid(), name: '', generic: true, role: '', team: '', units: 100, skills: [], rates: [], absences: [], billable: true };
+    const c = await dialog(dir[i] ? r.name : 'New placeholder (to hire)', '<label>Name <input id="rName" value="' + esc(r.name) + '"></label><label>Role <input id="rRole" list="rRoles" value="' + esc(r.role) + '"><datalist id="rRoles">' + [...new Set(dir.map(x => x.role).filter(Boolean))].map(x => '<option value="' + esc(x) + '">').join('') + '</datalist><small>Capacity is counted per role: reuse an existing name where it fits.</small></label>' +
+      '<label>Team <input id="rTeam" value="' + esc(r.team ?? '') + '"></label><label>Max units % <input type="number" id="rUnits" min="0" value="' + r.units + '"></label>' +
+      '<label>Skills <input id="rSkills" value="' + esc(r.skills.map(s => s.skill + ':' + s.level).join(', ')) + '"><small>Skill and level 1–5, comma separated: SCADA:5, ICCP:4</small></label>' +
+      (P.roles.seeCosts ? '<label>Rates <input id="rRates" value="' + esc(r.rates.map(x => x.from + ':' + x.rate).join('; ')) + '"><small>Per hour, from a date: 2026-01-01:80; 2027-01-01:90</small></label>' : '') +
+      '<label>Absences <input id="rAbs" value="' + esc(r.absences.map(a => (a.to !== a.from ? a.from + '..' + a.to : a.from) + (a.reason ? ' ' + a.reason : '')).join('; ')) + '"><small>Days or ranges, with an optional reason: 2027-01-11..2027-01-15 Vacation; 2027-02-03</small></label>' +
+      '<label class="check"><input type="checkbox" id="rBill"' + (r.billable !== false ? ' checked' : '') + '> Billable</label>', SAVE);
+    if (c !== 'ok') return;
+    const next = { ...r, name: val('rName').trim(), role: val('rRole').trim(), team: val('rTeam').trim(), units: Number(val('rUnits')) || 0, billable: $('rBill').checked,
+      skills: val('rSkills').split(',').map(s => s.split(':')).filter(x => x[0]?.trim()).map(([skill, level]) => ({ skill: skill.trim(), level: Math.max(1, Math.min(5, Number(level) || 3)) })),
+      rates: P.roles.seeCosts ? val('rRates').split(';').map(s => s.split(':')).filter(x => x[0]?.trim()).map(([from, rate]) => ({ from: from.trim(), rate: Number(rate) || 0 })) : r.rates,
+      absences: val('rAbs').split(';').map(s => s.trim()).filter(Boolean).map(s => { const [range, ...why] = s.split(' '), [from, to] = range.split('..'); return { from, to: to ?? from, reason: why.join(' ') }; }) };
+    if (!next.name) return toast('Give the person or placeholder a name.', 'error');
+    saveDir(dir[i] ? dir.map((x, j) => (j === i ? next : x)) : [...dir, next]);
+  };
+  el.querySelectorAll('[data-r]').forEach(b => (b.onclick = () => editRes(Number(b.dataset.r))));
+  el.querySelectorAll('[data-rm]').forEach(b => (b.onclick = async () => { const i = Number(b.dataset.rm); if (await confirmRemove(dir[i].name + ' from the directory')) saveDir(dir.filter((_, j) => j !== i)); }));
+  if (can) {
+    el.querySelector('#genAdd').onclick = () => editRes(-1);
     el.querySelector('#userAdd').onclick = async () => {
       const { users } = await call('searchUsers', { query: $('userQ').value });
       const fresh = users.filter(u => !dir.some(r => r.id === u.accountId));
@@ -278,24 +322,36 @@ function admin(el) {
       const c = await dialog('Add a Jira user', '<label>User <select id="userPick">' + options(fresh.map(u => [u.accountId, u.name])) + '</select></label>', [['cancel', 'Cancel'], ['ok', 'Add', true]]);
       if (c !== 'ok') return;
       const u = fresh.find(x => x.accountId === $('userPick').value);
-      P.org.resources = [...readDir(), { id: u.accountId, accountId: u.accountId, name: u.name, generic: false, role: '', team: '', units: 100, skills: [], rates: [], absences: [], billable: true }]; draw();
+      saveDir([...dir, { id: u.accountId, accountId: u.accountId, name: u.name, generic: false, role: '', team: '', units: 100, skills: [], rates: [], absences: [], billable: true }]);
     };
   }
-  const readNodes = () => [...el.querySelectorAll('tr[data-n]')].map(tr => { const n = P.portfolio.nodes[Number(tr.dataset.n)], v = k => tr.querySelector('[data-k=' + k + ']'); return { ...n, name: v('name').value, kind: v('kind').value, parent: v('parent').value || null, priority: Number(v('priority').value) || 0, projects: [...v('projects').selectedOptions].map(o => o.value) }; });
-  if (el.querySelector('#nodeAdd')) {
-    el.querySelector('#nodeAdd').onclick = () => { P.portfolio = { ...P.portfolio, nodes: [...readNodes(), { id: uid(), name: 'New program', kind: 'program', parent: null, projects: [], priority: 500 }] }; draw(); };
-    el.querySelector('#nodesSave').onclick = async () => { await savePortfolio({ ...P.portfolio, nodes: readNodes() }); load().catch(e => notice(e.message)); };
-  }
+  const editNode = async i => {
+    const n = nodes[i] ?? { id: uid(), name: '', kind: 'program', parent: null, projects: [], priority: 500 };
+    const c = await dialog(nodes[i] ? n.name : 'New portfolio or program', '<label>Name <input id="nName" value="' + esc(n.name) + '"></label><label>Kind <select id="nKind">' + options([['portfolio', 'portfolio'], ['program', 'program']], n.kind) + '</select></label>' +
+      '<label>Part of <select id="nParent">' + options([['', '—'], ...nodes.filter(x => x.id !== n.id).map(x => [x.id, x.name])], n.parent ?? '') + '</select></label><label>Priority (0–1000) <input type="number" id="nPrio" min="0" max="1000" value="' + n.priority + '"><small>Higher keeps its dates when people are leveled across projects.</small></label>' +
+      checks('Projects', 'nProj', P.all.map(p => [p.id, p.key + ' ' + p.name]), n.projects), SAVE);
+    if (c !== 'ok') return;
+    const next = { ...n, name: val('nName').trim(), kind: val('nKind'), parent: val('nParent') || null, priority: Number(val('nPrio')) || 0, projects: [...n.projects.filter(id => !P.all.some(p => p.id === id)), ...ticked('nProj')] };
+    if (!next.name) return toast('Name the portfolio or program.', 'error');
+    await savePortfolio({ ...P.portfolio, nodes: nodes[i] ? nodes.map((x, j) => (j === i ? next : x)) : [...nodes, next] });
+    load().catch(e => notice(e.message));
+  };
+  el.querySelectorAll('[data-n]').forEach(b => (b.onclick = () => editNode(Number(b.dataset.n))));
+  if (el.querySelector('#nodeAdd')) el.querySelector('#nodeAdd').onclick = () => editNode(-1);
   if (el.querySelector('#acSave')) el.querySelector('#acSave').onclick = async () => {
     const ids = id => $(id).value.split(',').map(s => s.trim()).filter(Boolean);
     try { P.org.settings = (await call('saveOrgSettings', { settings: { managers: ids('acMgr'), finance: ids('acFin'), portfolio: ids('acPf') } })).settings; toast('Access saved.'); } catch (e) { toast(e.message, 'error'); }
   };
 }
 
+
 const VIEWS = { overview, timeline, resources, capacity: el => capacity(el), priorities, objectives, scenarios, admin };
 function draw() {
-  for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('active', b.dataset.tab === P.tab);
+  markTab($('tabs'), P.tab);
   try { VIEWS[P.tab]($('view')); } catch (e) { $('view').innerHTML = '<p class="notice">' + esc(e.message) + '</p>'; console.error(e); }
 }
-$('tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) { P.tab = b.dataset.tab; draw(); } };
+$('tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) { P.tab = b.dataset.tab; enter(); draw(); } };
+/** Plays the entrance animation for a tab change, not for the redraws after each edit. */
+function enter() { const v = $('view'); v.classList.add('enter'); clearTimeout(v.enterTimer); v.enterTimer = setTimeout(() => v.classList.remove('enter'), 900); }
+if (Object.hasOwn(VIEWS, location.hash.slice(1))) P.tab = location.hash.slice(1);
 load().catch(e => { notice(e.message); $('view').innerHTML = ''; });

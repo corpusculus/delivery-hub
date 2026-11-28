@@ -4,17 +4,19 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Project Planner · Portfolio</title>
 <link rel="stylesheet" href="../common/style.css">
+<link rel="stylesheet" href="../common/brand.css">
 <link rel="stylesheet" href="./portfolio.css">
 </head>
 <body>
-<header class="top"><h1>Portfolio</h1><span class="muted" id="who"></span></header>
+<header class="bar"><h1>Portfolio</h1>
 <nav class="tabs" id="tabs" aria-label="Portfolio views">
-  <button data-tab="overview" class="active">Overview</button><button data-tab="timeline">Timeline &amp; milestones</button><button data-tab="resources">Resources</button>
-  <button data-tab="capacity">Capacity &amp; demand</button><button data-tab="priorities">Prioritization</button><button data-tab="objectives">Objectives</button>
-  <button data-tab="scenarios">Scenarios</button><button data-tab="admin">Directory &amp; access</button>
+  <button data-tab="overview" data-icon="grid" class="active">Overview</button><button data-tab="timeline" data-icon="gantt">Timeline &amp; milestones</button><button data-tab="resources" data-icon="people">Resources</button>
+  <button data-tab="capacity" data-icon="gauge">Capacity &amp; demand</button><button data-tab="priorities" data-icon="list">Prioritization</button><button data-tab="objectives" data-icon="target">Objectives</button>
+  <button data-tab="scenarios" data-icon="branch">Scenarios</button><button data-tab="admin" data-icon="card">Directory &amp; access</button>
 </nav>
+<span class="who" id="who"></span></header>
 <div id="notice" class="notice" hidden></div>
-<main id="view" class="section"><p class="muted">Loading projects from Jira…</p></main>
+<main id="view" class="section canvas"><p class="muted">Loading projects from Jira…</p></main>
 <dialog id="dialog"></dialog>
 <div id="toast" class="toast" role="alert"></div>
 <script type="module" src="./main.js"></script>

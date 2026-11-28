@@ -17,7 +17,8 @@ function table(labels, series) {
   return '<details class="chart-table"><summary>Show as table</summary><table><tr><th></th>' + series.map(s => '<th>' + esc(s.name) + '</th>').join('') + '</tr>' +
     labels.map((l, i) => '<tr><th>' + esc(l) + '</th>' + series.map(s => '<td>' + (s.values[i] == null ? '' : fmt(s.values[i])) + '</td>').join('') + '</tr>').join('') + '</table></details>';
 }
-const legend = series => (series.length > 1 ? '<div class="legend">' + series.map((s, i) => '<span><i style="background:' + (s.color ?? SERIES[i]) + '"></i>' + esc(s.name) + '</span>').join('') + '</div>' : '');
+// Always drawn, so charts side by side line up.
+const legend = series => '<div class="legend">' + series.map((s, i) => '<span><i style="background:' + (s.color ?? SERIES[i]) + '"></i>' + esc(s.name) + '</span>').join('') + '</div>';
 
 /**
  * Line or bar chart over shared x labels. `series` = [{ name, values, kind: 'line'|'bar', color? }] (≤ 3, one y axis).
@@ -52,7 +53,7 @@ export function chart({ title, labels, series, height = 220, unit = '' }) {
 
 /** Heatmap rows × columns; `cell(r, c)` → { value 0..n, text, title, over }. Over-capacity cells get the status red and a ▲ mark. */
 export function heatmap({ rows, cols, cell, rowLabel = r => r, colLabel = c => c }) {
-  return '<div class="heat-wrap"><table class="heat"><tr><th></th>' + cols.map(c => '<th>' + esc(colLabel(c)) + '</th>').join('') + '</tr>' +
+  return '<div class="heat-wrap"><table class="heat" style="min-width:' + (170 + cols.length * 40) + 'px"><tr><th></th>' + cols.map(c => '<th>' + esc(colLabel(c)) + '</th>').join('') + '</tr>' +
     rows.map(r => '<tr><th>' + esc(rowLabel(r)) + '</th>' + cols.map(c => {
       const x = cell(r, c);
       if (!x) return '<td></td>';
@@ -61,5 +62,11 @@ export function heatmap({ rows, cols, cell, rowLabel = r => r, colLabel = c => c
     }).join('') + '</tr>').join('') + '</table></div>';
 }
 
-/** Number tiles: [{ label, value, note?, status? }]. */
-export const tiles = items => '<div class="tiles">' + items.map(t => '<div class="tile"><span>' + esc(t.label) + '</span><b>' + esc(t.value) + '</b>' + (t.status ? badge(t.status, t.note) : t.note ? '<small>' + esc(t.note) + '</small>' : '') + '</div>').join('') + '</div>';
+/** Inline progress bar for a 0–100 value, optionally in a status color. Put the number next to it. */
+export const meter = (pct, status) => '<span class="meter" aria-hidden="true"><i style="width:' + Math.max(0, Math.min(100, pct || 0)) + '%' + (status ? ';background:' + STATUS[status] : '') + '"></i></span>';
+
+/** Health banner: the status and the rules behind it. `extra` = html for the right side (actions). */
+export const healthStrip = (h, extra = '') => '<div class="health ' + h.status + '">' + badge(h.status, 'Health: ' + h.status) + '<span class="grow">' + esc(h.reasons.join(' · ') || 'No health rule is triggered.') + '</span>' + extra + '</div>';
+
+/** Number tiles: [{ label, value, note?, status?, pct? }]. A status colors the tile's edge and always comes with its note; `pct` adds a progress bar. */
+export const tiles = items => '<div class="tiles">' + items.map(t => '<div class="tile' + (t.status ? ' ' + t.status : '') + '"><span>' + esc(t.label) + '</span><b>' + esc(t.value) + '</b>' + (t.pct != null ? meter(t.pct) : '') + (t.status && t.note ? badge(t.status, t.note) : t.note ? '<small>' + esc(t.note) + '</small>' : '') + '</div>').join('') + '</div>';

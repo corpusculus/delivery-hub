@@ -1,6 +1,6 @@
 // Jira issue panel: this issue's place in the project plan (dates, slack, links, people, warnings). Read-only; edits happen in the planner.
 import { call, isLocal } from '../common/backend.js';
-import { $, esc } from '../common/ui.js';
+import { $, esc, fmtDate } from '../common/ui.js';
 import { badge } from '../common/charts.js';
 import { schedule } from '../../src/scheduler/schedule.js';
 import { absenceMap } from '../../src/scheduler/resources.js';
@@ -38,7 +38,7 @@ async function show() {
   const res2 = rid => res.resources.find(x => x.id === rid)?.name ?? rid;
   const row = (k, v) => '<span>' + k + '</span><div>' + v + '</div>';
   $('root').innerHTML = '<div class="grid">' +
-    row('Planned', s ? s.startDate + ' → ' + s.finishDate + (s.summary ? ' (from subtasks)' : '') : '–') +
+    row('Planned', s ? fmtDate(s.startDate) + ' → ' + fmtDate(s.finishDate) + (s.summary ? ' (from subtasks)' : '') : '–') +
     row('Duration', t.milestone ? 'milestone' : days(t.duration ?? 0, per)) +
     row('Slack', s ? days(s.ts, per) + (s.critical ? ' ' + badge('red', 'critical') : '') : '–') +
     (t.constraint || t.snet ? row('Constraint', esc(t.constraint ? t.constraint.type + ' ' + (t.constraint.date ?? '') : 'SNET ' + t.snet)) : '') +

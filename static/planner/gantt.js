@@ -1,7 +1,7 @@
 // DHTMLX Gantt adapter. DHTMLX only draws and reports gestures; every edit becomes a command, and every date comes from our engine.
 import { gantt } from 'dhtmlx-gantt';
 import 'dhtmlx-gantt/codebase/dhtmlxgantt.css';
-import { esc } from '../common/ui.js';
+import { esc, fmtDate } from '../common/ui.js';
 import { progressOf } from '../../src/scheduler/schedule.js';
 
 const TO_DHX = { FS: '0', SS: '1', FF: '2', SF: '3' }, FROM_DHX = { 0: 'FS', 1: 'SS', 2: 'FF', 3: 'SF' };
@@ -38,24 +38,24 @@ export function parsePredecessors(text, findTask, dayMinutes) {
 
 /** Grid columns users can show; `on` = shown by default. */
 export const COLUMNS = [
-  { name: 'wbs', label: 'WBS', width: 56, on: true },
-  { name: 'key', label: 'Key', width: 78, on: true },
-  { name: 'text', label: 'Task name', width: 220, on: true, tree: true },
-  { name: 'dur', label: 'Duration', width: 66, on: true, align: 'right' },
-  { name: 'start', label: 'Start', width: 96, on: true },
-  { name: 'finish', label: 'Finish', width: 96, on: true },
-  { name: 'preds', label: 'Predecessors', width: 120, on: true },
+  { name: 'wbs', label: 'WBS', width: 44, on: true },
+  { name: 'key', label: 'Key', width: 86, on: true },
+  { name: 'text', label: 'Task name', width: 216, on: true, tree: true },
+  { name: 'dur', label: 'Duration', width: 70, on: true, align: 'right' },
+  { name: 'start', label: 'Start', width: 84, on: true },
+  { name: 'finish', label: 'Finish', width: 84, on: true },
+  { name: 'preds', label: 'Predecessors', width: 116, on: true },
   { name: 'slack', label: 'Total slack', width: 70, on: false, align: 'right' },
   { name: 'free', label: 'Free slack', width: 70, on: false, align: 'right' },
   { name: 'mode', label: 'Mode', width: 64, on: false },
-  { name: 'deadline', label: 'Deadline', width: 96, on: false },
+  { name: 'deadline', label: 'Deadline', width: 84, on: false },
   { name: 'pct', label: '% done', width: 56, on: false, align: 'right' },
   { name: 'status', label: 'Status', width: 90, on: false },
   { name: 'assignee', label: 'Assignee', width: 110, on: false },
   { name: 'work', label: 'Estimate (h)', width: 76, on: false, align: 'right' },
   { name: 'actual', label: 'Logged (h)', width: 72, on: false, align: 'right' },
-  { name: 'bstart', label: 'Baseline start', width: 90, on: false },
-  { name: 'bfinish', label: 'Baseline finish', width: 90, on: false },
+  { name: 'bstart', label: 'Baseline start', width: 96, on: false },
+  { name: 'bfinish', label: 'Baseline finish', width: 96, on: false },
   { name: 'bvar', label: 'Finish variance', width: 80, on: false, align: 'right' },
   { name: 'resources', label: 'Resources', width: 140, on: false },
   { name: 'pwork', label: 'Work', width: 66, on: false, align: 'right' },
@@ -89,13 +89,13 @@ export function createChart(el, on) {
   Object.assign(gantt.config, {
     work_time: false, duration_unit: 'minute', duration_step: 1, round_dnd_dates: false, auto_types: false, open_tree_initially: true,
     details_on_dblclick: false, details_on_create: false, show_unscheduled: true, drag_project: false, drag_links: true, drag_progress: true, drag_resize: true, drag_move: true,
-    row_height: 30, bar_height: 18, scale_height: 44, grid_width: 660, min_column_width: 40, sort: true, keyboard_navigation_cells: true,
+    row_height: 30, bar_height: 18, scale_height: 44, grid_width: 712, min_column_width: 40, sort: true, keyboard_navigation_cells: true,
     show_errors: false, smart_rendering: true, order_branch: true, order_branch_free: true, fit_tasks: true, autoscroll: true, inline_editors_date_processing: 'keepDates', inherit_scale_class: true
   });
   gantt.config.layout = {
     css: 'gantt_container',
     cols: [
-      { width: 660, min_width: 280, rows: [{ view: 'grid', scrollX: 'gridScroll', scrollable: true, scrollY: 'scrollVer' }, { view: 'scrollbar', id: 'gridScroll', group: 'horizontal' }] },
+      { width: 712, min_width: 280, rows: [{ view: 'grid', scrollX: 'gridScroll', scrollable: true, scrollY: 'scrollVer' }, { view: 'scrollbar', id: 'gridScroll', group: 'horizontal' }] },
       { resizer: true, width: 1 },
       { rows: [{ view: 'timeline', scrollX: 'scrollHor', scrollY: 'scrollVer' }, { view: 'scrollbar', id: 'scrollHor', group: 'horizontal' }] },
       { view: 'scrollbar', id: 'scrollVer' }
@@ -106,29 +106,34 @@ export function createChart(el, on) {
   // ---- templates ----
   gantt.templates.task_class = (s, e, t) => {
     const r = rowOf(t.id), task = taskOf(t.id);
-    return [cur.critical && r?.critical ? 'crit' : '', task?.mode === 'manual' ? 'manual' : '', task?.done ? 'done' : '', task?.external ? 'external' : ''].join(' ');
+    // Red marks what can still delay the finish: open leaf tasks on the critical path, not finished work or summaries.
+    return [cur.critical && r?.critical && !r.summary && !task?.done ? 'crit' : '', task?.mode === 'manual' ? 'manual' : '', task?.done ? 'done' : '', task?.external ? 'external' : ''].join(' ');
   };
   gantt.templates.grid_row_class = (s, e, t) => {
     const r = rowOf(t.id), task = taskOf(t.id);
     return [r?.warnings.length ? 'has-warn' : '', r?.warnings.some(w => /^Overdue|after its deadline/.test(w)) ? 'late' : '', task?.excluded ? 'excluded' : '', String(t.id).startsWith('new:') ? 'new' : ''].join(' ');
   };
-  gantt.templates.link_class = l => (cur.critical && rowOf(l.source)?.critical && rowOf(l.target)?.critical ? 'crit' : '');
-  gantt.templates.task_text = (s, e, t) => (t.type === 'milestone' ? '' : esc(t.text));
-  gantt.templates.rightside_text = (s, e, t) => esc(t.type === 'milestone' ? t.text : t.assignee || '');
+  gantt.templates.link_class = l => (cur.critical && rowOf(l.source)?.critical && rowOf(l.target)?.critical && !taskOf(l.target)?.done ? 'crit' : '');
+  gantt.templates.task_row_class = (s, e, t) => (t.type === 'project' ? 'sum' : '');
+  // A name too long for its bar goes beside it instead of being cut off; summaries (slim brackets) and milestones always have it beside.
+  // shortcut: the text width is estimated (6.6px a letter at 12px), not measured; measure if fonts change.
+  const fits = (s, e, t) => t.type === 'task' && gantt.posFromDate(e) - gantt.posFromDate(s) >= t.text.length * 6.6 + 12;
+  gantt.templates.task_text = (s, e, t) => (fits(s, e, t) ? esc(t.text) : '');
+  gantt.templates.rightside_text = (s, e, t) => (fits(s, e, t) ? '' : esc(t.text) + ' ') + (t.type === 'milestone' || !t.assignee ? '' : '<span class="who">' + esc(t.assignee) + '</span>');
   const off = d => !cur || !cur.result.cal.isWorking(isoOf(d));
   gantt.templates.timeline_cell_class = (t, d) => (zoom === 'day' && off(d) ? 'off' : '');
   gantt.templates.scale_cell_class = d => (zoom === 'day' && off(d) ? 'off' : '');
   gantt.templates.tooltip_text = (s, e, t) => {
     const r = rowOf(t.id), task = taskOf(t.id);
     if (!r) return esc(t.text);
-    return '<b>' + esc((task.key ? task.key + ' ' : '') + task.name) + '</b><br>' + r.startDate + ' → ' + r.finishDate + ' · ' + formatDays(r.finish - r.start, per()) +
+    return '<b>' + esc((task.key ? task.key + ' ' : '') + task.name) + '</b><br>' + fmtDate(r.startDate) + ' → ' + fmtDate(r.finishDate) + ' · ' + formatDays(r.finish - r.start, per()) +
       '<br>Total slack ' + formatDays(r.ts, per()) + (r.critical ? ' · critical' : '') + r.warnings.map(w => '<br>⚠ ' + esc(w)).join('');
   };
 
   // ---- gestures → commands ----
   gantt.attachEvent('onBeforeTaskDisplay', id => !cur?.visible || String(id).startsWith('g:') || cur.visible.has(String(id)));
   gantt.attachEvent('onBeforeLightbox', () => false);
-  gantt.attachEvent('onTaskDblClick', id => { if (id) on.details(String(id)); return false; });
+  gantt.attachEvent('onTaskDblClick', id => { if (id) { gantt.selectTask(id); on.details(String(id)); } return false; });
   gantt.attachEvent('onTaskSelected', id => on.select(String(id)));
   gantt.attachEvent('onTaskOpened', id => { cur.open.set(String(id), true); return true; });
   gantt.attachEvent('onTaskClosed', id => { cur.open.set(String(id), false); return true; });
@@ -159,7 +164,11 @@ export function createChart(el, on) {
   gantt.attachEvent('onBeforeTaskDelete', () => false);
 
   const editors = gantt.ext.inlineEditors;
-  editors.attachEvent('onBeforeEditStart', s => { const r = rowOf(s.id); return !String(s.id).startsWith('g:') && !taskOf(s.id)?.external && (!!r || s.columnName === 'text'); });
+  editors.attachEvent('onBeforeEditStart', s => {
+    // A click that opens a cell editor does not select the row by itself; the toolbar's row tools need the selection.
+    if (gantt.getSelectedId() != s.id && gantt.isTaskExists(s.id)) gantt.selectTask(s.id);
+    const r = rowOf(s.id); return !String(s.id).startsWith('g:') && !taskOf(s.id)?.external && (!!r || s.columnName === 'text');
+  });
   editors.attachEvent('onBeforeSave', s => {
     const task = taskOf(s.id), r = rowOf(s.id), cal = cur.result.cal, v = s.newValue;
     try {
@@ -192,7 +201,7 @@ export function createChart(el, on) {
     if (!data || !cur) return;
     if (overlay.parentNode !== data) data.append(overlay);
     const h = data.scrollHeight, now = new Date();
-    let html = '<div class="pp-today" style="left:' + gantt.posFromDate(now) + 'px;height:' + h + 'px"></div>';
+    let html = '<div class="pp-today" style="left:' + gantt.posFromDate(now) + 'px;height:' + h + 'px"><span>Today</span></div>';
     if (cur.baseline) {
       const { y, inner_height } = gantt.getScrollState(), rh = gantt.config.row_height, from = Math.max(0, Math.floor(y / rh) - 2), to = Math.ceil((y + inner_height) / rh) + 2;
       const c = cur.plan.calendar;
@@ -263,10 +272,10 @@ export function createChart(el, on) {
     const p = () => per();
     const tpl = {
       wbs: t => esc(t.wbs), key: t => esc(t.key || (String(t.id).startsWith('new:') ? 'new' : '')), text: t => esc(t.text),
-      dur: t => (t.dur === '' ? '' : formatDays(t.dur, p())), start: t => (t.start_d ? isoOf(t.start_d) : ''), finish: t => (t.finish_d ? isoOf(t.finish_d) : ''),
+      dur: t => (t.dur === '' ? '' : formatDays(t.dur, p())), start: t => (t.start_d ? fmtDate(isoOf(t.start_d)) : ''), finish: t => (t.finish_d ? fmtDate(isoOf(t.finish_d)) : ''),
       preds: t => esc(t.preds), slack: t => (t.slack === '' ? '' : formatDays(t.slack, p())), free: t => (t.free === '' ? '' : formatDays(t.free, p())),
-      mode: t => (t.mode === 'manual' ? 'Manual' : 'Auto'), deadline: t => (t.deadline_d ? isoOf(t.deadline_d) : ''), pct: t => t.pct + '%',
-      status: t => esc(t.status), assignee: t => esc(t.assignee), work: t => t.work, actual: t => t.actual, bstart: t => t.bstart, bfinish: t => t.bfinish,
+      mode: t => (t.mode === 'manual' ? 'Manual' : 'Auto'), deadline: t => (t.deadline_d ? fmtDate(isoOf(t.deadline_d)) : ''), pct: t => t.pct + '%',
+      status: t => esc(t.status), assignee: t => esc(t.assignee), work: t => t.work, actual: t => t.actual, bstart: t => fmtDate(t.bstart), bfinish: t => fmtDate(t.bfinish),
       bvar: t => (t.bvar === '' ? '' : (t.bvar > 0 ? '+' : '') + t.bvar + 'd'), resources: t => esc(t.resources), pwork: t => t.pwork, constraint: t => esc(t.constraint),
       ttype: t => t.ttype, priority: t => (String(t.id).startsWith('g:') ? '' : t.priority), cost: t => (t.cost ? Math.round(t.cost).toLocaleString() : ''), components: t => esc(t.components), versions: t => esc(t.versions)
     };
@@ -296,7 +305,11 @@ export function createChart(el, on) {
       for (const r of rows) r.dur_text = r.dur === '' ? '' : formatDays(r.dur, state.plan.calendar.dayMinutes);
       const links = state.plan.links.filter(l => byId.has(l.from) && byId.has(l.to)).map(l => ({ id: l.from + '>' + l.to, source: l.from, target: l.to, type: TO_DHX[l.type] ?? '0' }));
       if (state.columns.join() !== columnNames) { columnNames = state.columns.join(); gantt.config.columns = columnsFor(state.columns); if (inited) gantt.render(); }
-      if (!inited) { el.innerHTML = ''; gantt.init(el); gantt.ext.zoom.setLevel(zoom); inited = true; }
+      if (!inited) {
+        el.innerHTML = ''; gantt.init(el); gantt.ext.zoom.setLevel(zoom); inited = true;
+        // The chart measures its box once; follow it when fonts load, the drawer opens or the window changes.
+        new ResizeObserver(() => { if (el.offsetHeight) gantt.setSizes(); }).observe(el);
+      }
       // Same rows and links: update in place (keeps scroll and selection). Otherwise reload the data.
       const shape = rows.map(r => r.id + ':' + r.parent + ':' + r.type).join('|') + '#' + links.map(l => l.id + l.type).join('|');
       const sel = gantt.getSelectedId();

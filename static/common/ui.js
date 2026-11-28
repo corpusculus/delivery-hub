@@ -7,7 +7,9 @@ export const options = (items, selected) => items.map(([v, label]) => '<option v
 export function dialog(title, html, buttons = [['close', 'Close']]) {
   const d = $('dialog');
   d.innerHTML = '<form method="dialog"><h2>' + esc(title) + '</h2><div class="dialog-body">' + html + '</div><footer>' +
-    buttons.map(([v, label, primary]) => '<button value="' + esc(v) + '"' + (primary ? ' class="primary"' : '') + '>' + esc(label) + '</button>').join('') + '</footer></form>';
+    // Last button first in the DOM (the footer shows them reversed): Enter in a field presses the form's first button, which must not be Cancel.
+    [...buttons].reverse().map(([v, label, primary]) => '<button value="' + esc(v) + '"' + (primary ? ' class="primary"' : '') + '>' + esc(label) + '</button>').join('') + '</footer></form>';
+  d.returnValue = ''; // or Escape would answer with the previous dialog's button
   d.showModal();
   return new Promise(resolve => d.addEventListener('close', () => resolve(d.returnValue || null), { once: true }));
 }
@@ -34,3 +36,21 @@ export function pickFile(accept, binary = false) {
     input.click();
   });
 }
+
+const DATE = [{ day: 'numeric', month: 'short' }, { day: 'numeric', month: 'short', year: '2-digit' }].map(o => new Intl.DateTimeFormat(undefined, o));
+/** '2026-11-24' → '24 Nov' in the reader's locale, for the screen (files keep ISO dates). The year shows when it is not this year. */
+export const fmtDate = iso => {
+  if (!iso) return '';
+  const [y, m, d] = String(iso).slice(0, 10).split('-').map(Number);
+  return DATE[+(y !== new Date().getFullYear())].format(new Date(y, m - 1, d));
+};
+
+/** Marks the active tab of a tab strip and keeps it in the URL hash, so a reload or a link returns to it. */
+export function markTab(nav, name) {
+  for (const b of nav.querySelectorAll('[data-tab]')) { const on = b.dataset.tab === name; b.classList.toggle('active', on); if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); }
+  history.replaceState(null, '', '#' + name);
+}
+
+// <details class="menu"> closes on a click outside, on picking an item, and on Escape.
+addEventListener('click', e => { for (const m of document.querySelectorAll('details.menu[open]')) if (!m.contains(e.target) || e.target.closest('.menu-pop button, .menu-pop a')) m.open = false; });
+addEventListener('keydown', e => { if (e.key === 'Escape') for (const m of document.querySelectorAll('details.menu[open]')) { m.open = false; m.querySelector('summary').focus(); } });

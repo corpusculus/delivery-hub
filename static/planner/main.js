@@ -1,6 +1,6 @@
 // Planner page: holds the plan, runs every edit as a command, recalculates with the engine and redraws.
 import { call, openIssue, isLocal } from '../common/backend.js';
-import { $, esc, options, dialog, toast, download, pickFile } from '../common/ui.js';
+import { $, esc, options, dialog, toast, download, pickFile, fmtDate, markTab } from '../common/ui.js';
 import { schedule, tree, LINK_TYPES } from '../../src/scheduler/schedule.js';
 import { history, apply, CONSTRAINTS } from '../../src/scheduler/commands.js';
 import { absenceMap } from '../../src/scheduler/resources.js';
@@ -56,6 +56,7 @@ async function load() {
   setNotice(notes.join(' '));
   drawBaselines();
   refresh();
+  if (VIEWS[location.hash.slice(1)]) setTab(location.hash.slice(1));
 }
 
 function refresh() {
@@ -72,11 +73,12 @@ function refresh() {
   $('save').disabled = S.saving;
   $('undo').disabled = !S.hist.canUndo || S.saving;
   $('redo').disabled = !S.hist.canRedo || S.saving;
+  $('viewMenu').classList.toggle('on', !!(S.view.groupBy || S.baselineId)); // the menu hides these, so it shows that one is on
   removeLabel();
   drawStatus();
   if (S.drawer) drawDrawer();
   if (S.tab !== 'gantt') drawTab();
-  if ($('scFinish')) $('scFinish').textContent = S.result.finishDate;
+  if ($('scFinish')) $('scFinish').textContent = fmtDate(S.result.finishDate);
 }
 
 const resName = id => S.resources.find(r => r.id === id)?.name ?? id ?? '';
@@ -93,10 +95,14 @@ function formulaRow(t, r) {
 
 function setTab(name) {
   S.tab = name;
-  for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('active', b.dataset.tab === name);
+  markTab($('tabs'), name);
+  document.body.dataset.tab = name; // the Gantt's tool row shows on its tab only
+  enter($('view'));
   $('gantt').hidden = name !== 'gantt'; $('view').hidden = name === 'gantt';
   if (name === 'gantt') refresh(); else drawTab();
 }
+/** Plays the entrance animation for what is drawn next (a tab change), not for the redraws after each edit. */
+function enter(el) { el.classList.add('enter'); clearTimeout(el.enterTimer); el.enterTimer = setTimeout(() => el.classList.remove('enter'), 900); }
 let tabTimer;
 function drawTab() {
   clearTimeout(tabTimer); // edits in a burst redraw once
@@ -132,6 +138,7 @@ const app = {
 function removeLabel() {
   const sel = chart.selected(), t = sel && task(sel);
   $('remove').textContent = t?.excluded ? 'Include' : String(sel ?? '').startsWith('new:') ? 'Remove' : 'Exclude';
+  for (const b of $('rowTools').children) b.disabled = !t; // these act on the selected task
 }
 
 /** Run one command; a refused edit is explained and the chart snaps back. */
@@ -145,11 +152,12 @@ function drawStatus(progress) {
   const n = changeCount(S.pending);
   $('status').innerHTML = [
     '<span><b>' + tasks.length + '</b> tasks</span>',
-    '<span>Start <b>' + esc(plan().projectStart) + '</b></span>',
-    '<span>Finish <b>' + esc(r.finishDate) + '</b></span>',
+    '<span>Start <b>' + fmtDate(plan().projectStart) + '</b></span>',
+    '<span>Finish <b>' + fmtDate(r.finishDate) + '</b></span>',
     '<span><b>' + [...r.byId.values()].filter(x => x.critical && !x.summary).length + '</b> critical</span>',
     warn ? '<span><b>' + warn + '</b> with warnings</span>' : '',
-    '<span>' + (progress ?? (S.scenario ? 'Scenario: <b>' + S.hist.log.length + '</b> edits, kept out of Jira' : n ? '<b>' + n + '</b> unsaved change' + (n === 1 ? '' : 's') + ' (Jira not updated yet)' : 'All changes are in Jira')) + '</span>'
+    '<span>' + (progress ?? (S.scenario ? 'Scenario: <b>' + S.hist.log.length + '</b> edits, kept out of Jira' : n ? '<b>' + n + '</b> unsaved change' + (n === 1 ? '' : 's') + ' (Jira not updated yet)' : 'All changes are in Jira')) + '</span>',
+    '<span class="keys" aria-label="Bar colors"><span><i style="background:#cfe1fd;border-color:#85b8ff"></i>planned</span><span><i style="background:#7fb2ff;border-color:#85b8ff"></i>progress</span><span><i style="background:#d3f1e0;border-color:#6dc797"></i>done</span><span><i style="border-color:#c9372c;box-shadow:inset 0 -3px 0 #c9372c"></i>critical</span></span>'
   ].join('');
 }
 
@@ -266,39 +274,44 @@ function drawDrawer() {
   const r = S.result.byId.get(t.id), p = per(), b = S.baseline?.get(t.id), summary = !!r?.summary;
   const row = (name, html) => '<div class="row"><span>' + name + '</span><div>' + html + '</div></div>';
   const preds = plan().links.filter(l => l.to === t.id), succs = plan().links.filter(l => l.from === t.id);
+  // Each part folds; what was open stays open while the drawer redraws.
+  const sec = (key, title, html, open) => '<details data-sec="' + key + '"' + ((S.ui.sec?.[key] ?? open) ? ' open' : '') + '><summary>' + title + '</summary>' + html + '</details>';
+  const facts = (r ? row('Planned', fmtDate(r.startDate) + ' → ' + fmtDate(r.finishDate)) + row('Slack', 'total ' + formatDays(r.ts, p) + ', free ' + formatDays(r.fs, p) + (r.critical && !t.done ? ' · <b>critical</b>' : '')) : '') +
+    (b ? row('Baseline', fmtDate(b[1]) + ' → ' + fmtDate(b[2])) : '') +
+    (t.estimate || t.spent ? row('Effort', (t.estimate ? round(t.estimate / 60) + ' h estimated' : '') + (t.spent ? (t.estimate ? ', ' : '') + round(t.spent / 60) + ' h logged' : '')) : '');
   el.innerHTML = '<button class="close" id="drawerClose" aria-label="Close details">×</button>' +
     '<h3>' + esc(t.name) + '</h3>' + (t.external ? '<p class="notice">From another project: shown with its published Jira dates and never changed from here.</p>' : '') + '<div class="muted">' + (t.key ? '<button class="link" id="openIssue">' + esc(t.key) + '</button> · ' : 'Created in Jira when you save · ') + esc([t.type, t.status, t.assignee].filter(Boolean).join(' · ')) + '</div>' +
-    '<h4>Schedule</h4>' +
-    row('Name', '<input type="text" data-f="name" value="' + esc(t.name) + '">') +
-    (summary ? row('Dates', esc(r.startDate + ' → ' + r.finishDate) + ' <span class="muted">(from subtasks)</span>') :
+    // What the schedule says about the task comes first; the fields to change it follow.
+    (facts ? '<div class="facts">' + facts + '</div>' : '') +
+    (r?.warnings.length ? r.warnings.map(w => '<div class="warn">⚠ ' + esc(w) + '</div>').join('') : '') +
+    sec('schedule', 'Schedule', row('Name', '<input type="text" data-f="name" value="' + esc(t.name) + '">') +
+      (summary ? '' :
       row('Mode', '<select data-f="mode">' + options([['auto', 'Automatic (from links)'], ['manual', 'Manual (fixed dates)']], t.mode) + '</select>') +
       row('Duration', '<input type="text" data-f="duration" value="' + (t.milestone ? '0d' : formatDays(t.duration, p)) + '">') +
       (t.mode === 'manual' ? row('Start', '<input type="date" data-f="start" value="' + esc(t.start ?? r?.startDate ?? '') + '">') : '') +
       row('Milestone', '<input type="checkbox" data-f="milestone"' + (t.milestone ? ' checked' : '') + '>') +
       row('Progress', '<input type="number" min="0" max="100" data-f="progress" value="' + (t.progress ?? 0) + '"' + (t.done ? ' disabled title="Done in Jira"' : '') + '>')) +
-    row('Deadline', '<input type="date" data-f="deadline" value="' + esc(t.deadline ?? '') + '">') +
-    (summary || t.external ? '' :
+      row('Deadline', '<input type="date" data-f="deadline" value="' + esc(t.deadline ?? '') + '">'), true) +
+    (summary || t.external ? '' : sec('rules', 'Constraints and priority',
       row('Constraint', '<select data-x="ctype">' + options(CONSTRAINTS.map(c => [c, { ASAP: 'As soon as possible', ALAP: 'As late as possible', SNET: 'Start no earlier than', SNLT: 'Start no later than', FNET: 'Finish no earlier than', FNLT: 'Finish no later than', MSO: 'Must start on', MFO: 'Must finish on' }[c]]), cType(t)) + '</select>' +
         (['ASAP', 'ALAP'].includes(cType(t)) ? '' : '<input type="date" data-x="cdate" value="' + esc(t.constraint?.date ?? t.snet ?? '') + '">')) +
       row('Priority', '<input type="number" min="0" max="1000" data-x="priority" value="' + (t.priority ?? 500) + '" title="Higher priority tasks keep their dates when leveling">') +
       row('Estimate range', '<input type="number" data-x="low" min="0" max="100" style="width:30%" value="' + (t.range?.low ?? '') + '" placeholder="90"> % to <input type="number" data-x="high" min="100" style="width:30%" value="' + (t.range?.high ?? '') + '" placeholder="130"> %') +
-      (t.milestone ? row('Stage gate', '<input type="checkbox" data-x="gate"' + (t.gate ? ' checked' : '') + '> ' + (t.gate ? esc(t.gate.status) : '')) : '') +
-      '<h4>Resources</h4>' + row('Task type', '<select data-x="ttype">' + options(TASK_TYPES.map(x => [x, x.replace('fixed-', 'Fixed ')]), t.taskType ?? 'fixed-units') + '</select> <label class="check"><input type="checkbox" data-x="effort"' + (t.effortDriven ? ' checked' : '') + '> Effort-driven</label>') +
+      (t.milestone ? row('Stage gate', '<input type="checkbox" data-x="gate"' + (t.gate ? ' checked' : '') + '> ' + (t.gate ? esc(t.gate.status) : '')) : '')) +
+      sec('people', 'Resources (' + (t.assignments?.length ?? 0) + ')', row('Task type', '<select data-x="ttype">' + options(TASK_TYPES.map(x => [x, x.replace('fixed-', 'Fixed ')]), t.taskType ?? 'fixed-units') + '</select> <label class="check"><input type="checkbox" data-x="effort"' + (t.effortDriven ? ' checked' : '') + '> Effort-driven</label>') +
       row('Work', '<input type="text" data-x="work" value="' + (t.work ? round(t.work / 60) + 'h' : '') + '" placeholder="e.g. 80h">') +
       '<table class="list">' + (t.assignments ?? []).map((a, i) => '<tr data-a="' + i + '"><td>' + esc(resName(a.resource)) + '</td><td><input type="number" data-a="units" min="0" max="1000" value="' + a.units + '" title="Units %"></td><td><select data-a="role">' + options(ROLES.map(x => [x, x]), a.role ?? 'contributor') + '</select></td><td><label class="check" title="Billable"><input type="checkbox" data-a="billable"' + (a.billable !== false ? ' checked' : '') + '>$</label></td><td><button class="icon" data-a="del" aria-label="Remove">×</button></td></tr>').join('') + '</table>' +
-      row('Assign', '<select data-x="assign">' + options([['', 'Add a person…'], ...S.resources.filter(x => !(t.assignments ?? []).some(a => a.resource === x.id)).map(x => [x.id, x.name + (x.role ? ' · ' + x.role : '')])]) + '</select>') +
-      '<h4>Split and costs</h4>' + (t.splits ?? []).map((g, i) => '<div class="row"><span>Pause</span><div>after ' + formatDays(g.at, p) + ' for ' + formatDays(g.gap, p) + ' <button class="link" data-split="' + i + '">remove</button></div></div>').join('') +
+      row('Assign', '<select data-x="assign">' + options([['', 'Add a person…'], ...S.resources.filter(x => !(t.assignments ?? []).some(a => a.resource === x.id)).map(x => [x.id, x.name + (x.role ? ' · ' + x.role : '')])]) + '</select>'), true)) +
+    sec('costs', 'Costs and pauses', (summary || t.external ? '' :
+      (t.splits ?? []).map((g, i) => '<div class="row"><span>Pause</span><div>after ' + formatDays(g.at, p) + ' for ' + formatDays(g.gap, p) + ' <button class="link" data-split="' + i + '">remove</button></div></div>').join('') +
       row('Add pause', '<input type="text" data-x="splitAt" placeholder="after (e.g. 3d)" style="width:45%"> <input type="text" data-x="splitGap" placeholder="for (e.g. 2d)" style="width:45%">') +
       (t.costs ?? []).map((c, i) => '<div class="row"><span>' + esc(c.kind) + '</span><div>' + esc(c.name) + ': ' + Math.round(c.amount).toLocaleString() + (c.date ? ' on ' + c.date : '') + ' <button class="link" data-cost="' + i + '">remove</button></div></div>').join('') +
       row('Add cost', '<input type="text" data-x="costName" placeholder="name" style="width:40%"> <input type="number" data-x="costAmount" placeholder="amount" style="width:30%"> <select data-x="costKind" style="width:25%"><option value="fixed">fixed</option><option value="material">material</option></select>')) +
-    row('Budget', '<input type="number" min="0" data-x="budget" value="' + (t.budget ?? '') + '">') +
-    (r ? row('Planned', esc(r.startDate + ' → ' + r.finishDate)) + row('Slack', 'total ' + formatDays(r.ts, p) + ', free ' + formatDays(r.fs, p) + (r.critical ? ' · <b>critical</b>' : '')) : '') +
-    (b ? row('Baseline', esc(b[1] + ' → ' + b[2])) : '') +
-    (t.estimate || t.spent ? row('Effort', (t.estimate ? round(t.estimate / 60) + ' h estimated' : '') + (t.spent ? (t.estimate ? ', ' : '') + round(t.spent / 60) + ' h logged' : '')) : '') +
-    (r?.warnings.length ? '<h4>Warnings</h4>' + r.warnings.map(w => '<div class="warn">⚠ ' + esc(w) + '</div>').join('') : '') +
-    (summary ? '' : '<h4>Predecessors</h4><table>' + preds.map(l => '<tr data-from="' + esc(l.from) + '"><td>' + esc(label(l.from)) + '</td><td><select data-l="type">' + options(LINK_TYPES.map(x => [x, x]), l.type) + '</select></td><td><input data-l="lag" type="number" step="0.25" title="Lag in days" value="' + Math.round(l.lag / p * 100) / 100 + '"></td><td><button class="icon" data-l="del" aria-label="Remove link">×</button></td></tr>').join('') + '</table>' +
+      row('Budget', '<input type="number" min="0" data-x="budget" value="' + (t.budget ?? '') + '">')) +
+    (summary && !succs.length ? '' : sec('links', 'Dependencies (' + (preds.length + succs.length) + ')', (summary ? '' : '<h4>Predecessors</h4><table>' + preds.map(l => '<tr data-from="' + esc(l.from) + '"><td>' + esc(label(l.from)) + '</td><td><select data-l="type">' + options(LINK_TYPES.map(x => [x, x]), l.type) + '</select></td><td><input data-l="lag" type="number" step="0.25" title="Lag in days" value="' + Math.round(l.lag / p * 100) / 100 + '"></td><td><button class="icon" data-l="del" aria-label="Remove link">×</button></td></tr>').join('') + '</table>' +
       '<div class="row"><span>Add</span><div><input type="text" id="addPred" list="taskKeys" placeholder="Key or #row, e.g. ADMS-3 SS+2d"></div></div><datalist id="taskKeys">' + plan().tasks.filter(x => x.key && x.id !== t.id).slice(0, 2000).map(x => '<option value="' + esc(x.key) + '">' + esc(x.name) + '</option>').join('') + '</datalist>') +
-    (succs.length ? '<h4>Successors</h4>' + succs.map(l => '<div>' + esc(linkText({ ...l, from: l.to }, label, p)) + '</div>').join('') : '');
+      (succs.length ? '<h4>Successors</h4>' + succs.map(l => '<div>' + esc(linkText({ ...l, from: l.to }, label, p)) + '</div>').join('') : ''), true));
+  for (const d of el.querySelectorAll('details[data-sec]')) d.ontoggle = () => (S.ui.sec = { ...S.ui.sec, [d.dataset.sec]: d.open });
 
   $('drawerClose').onclick = () => { S.drawer = null; el.hidden = true; };
   if ($('openIssue')) $('openIssue').onclick = () => openIssue(t.key);
@@ -444,13 +457,13 @@ function drawScenarioBar(failed = []) {
   bar.hidden = !S.scenario;
   if (!S.scenario) return;
   const live = schedule(S.liveHist.plan, { today: today(), absences: S.absences }).finishDate;
-  bar.innerHTML = '<b>Scenario: ' + esc(S.scenario.name) + '</b><span>' + esc(S.scenario.status) + ' · finish here <b id="scFinish"></b> vs live ' + live + '</span>' + (failed.length ? '<span class="warn">' + failed.length + ' edits no longer apply</span>' : '') +
+  bar.innerHTML = '<b>Scenario: ' + esc(S.scenario.name) + '</b><span>' + esc(S.scenario.status) + ' · finish here <b id="scFinish"></b> vs live ' + fmtDate(live) + '</span>' + (failed.length ? '<span class="warn">' + failed.length + ' edits no longer apply</span>' : '') +
     '<button id="scSave">Save scenario</button>' + (S.canAdmin ? '<button id="scPublish" class="primary">Publish into the plan…</button>' : S.scenario.status === 'draft' ? '<button id="scSubmit">Submit for approval</button>' : '') + '<button id="scExit">Back to the live plan</button>';
   $('scSave').onclick = saveScenario;
   $('scExit').onclick = exitScenario;
   if ($('scPublish')) $('scPublish').onclick = publishScenario;
   if ($('scSubmit')) $('scSubmit').onclick = () => saveScenario('submitted');
-  queueMicrotask(() => { if ($('scFinish')) $('scFinish').textContent = S.result.finishDate; });
+  queueMicrotask(() => { if ($('scFinish')) $('scFinish').textContent = fmtDate(S.result.finishDate); });
 }
 async function saveScenario(status) {
   try {
@@ -478,7 +491,7 @@ async function publishScenario() {
 // ---------------------------------------------------------------- baselines
 
 function drawBaselines() {
-  $('baseline').innerHTML = options([['', 'None'], ...S.baselines.map(b => [b.id, b.name + ' (' + b.at.slice(0, 10) + ')'])], S.baselineId);
+  $('baseline').innerHTML = options([['', 'None'], ...S.baselines.map(b => [b.id, b.name + ' (' + fmtDate(b.at) + ')'])], S.baselineId);
   $('deleteBaseline').hidden = !S.baselineId;
 }
 async function showBaseline(id) {
@@ -554,10 +567,10 @@ async function addRecurring() {
 
 function drawViewMenus() {
   const mine = S.view.saved ?? [], shared = S.sharedViews ?? [];
-  $('views').innerHTML = '<option value="">Views…</option>' + (mine.length ? '<optgroup label="My views">' + mine.map((v, i) => '<option value="m:' + i + '">' + esc(v.name) + '</option>').join('') + '</optgroup>' : '') +
-    (shared.length ? '<optgroup label="Shared views">' + shared.map((v, i) => '<option value="s:' + i + '">' + esc(v.name) + '</option>').join('') + '</optgroup>' : '') +
-    '<option value="save">Save current view…</option>' + (S.canAdmin ? '<option value="share">Share current view with the project…</option>' : '') + (mine.length ? '<option value="delete">Delete one of my views…</option>' : '');
-  $('groupBy').innerHTML = options([['', 'No grouping (WBS)'], ...Object.entries(GROUPS).map(([k, v]) => [k, 'Group by ' + v.toLowerCase()])], S.view.groupBy);
+  const item = (v, text) => '<button data-view="' + v + '">' + esc(text) + '</button>';
+  $('views').innerHTML = mine.map((v, i) => item('m:' + i, v.name)).join('') + shared.map((v, i) => item('s:' + i, v.name + ' (shared)')).join('') +
+    '<hr>' + item('save', 'Save current view…') + (S.canAdmin ? item('share', 'Share current view with the project…') : '') + (mine.length ? item('delete', 'Delete one of my views…') : '');
+  $('groupBy').innerHTML = options([['', 'None (WBS outline)'], ...Object.entries(GROUPS)], S.view.groupBy);
 }
 const viewNow = name => ({ name, columns: S.view.columns, zoom: S.view.zoom, groupBy: S.view.groupBy, formulas: S.view.formulas, filterText: $('filterText').value, quick: $('quick').value, critical: $('critical').checked });
 function useView(v) {
@@ -565,8 +578,9 @@ function useView(v) {
   $('filterText').value = v.filterText ?? ''; $('quick').value = v.quick ?? ''; $('critical').checked = v.critical !== false; $('zoom').value = v.zoom;
   chart.setZoom(v.zoom); drawViewMenus(); saveView(); refresh();
 }
-$('views').onchange = async e => {
-  const v = e.target.value; e.target.value = '';
+$('views').onclick = async e => {
+  const v = e.target.closest('[data-view]')?.dataset.view;
+  if (!v) return;
   if (v.startsWith('m:')) return useView(S.view.saved[Number(v.slice(2))]);
   if (v.startsWith('s:')) return useView(S.sharedViews[Number(v.slice(2))]);
   if (v === 'save' || v === 'share') {
@@ -708,8 +722,8 @@ $('baseline').onchange = e => showBaseline(e.target.value).catch(err => toast(er
 $('saveBaseline').onclick = saveBaseline;
 $('deleteBaseline').onclick = deleteBaseline;
 $('columns').onclick = chooseColumns;
-$('import').onchange = e => { const k = e.target.value; e.target.value = ''; if (k) importFrom(k); };
-$('export').onchange = e => { const k = e.target.value; e.target.value = ''; if (k) exportAs(k); };
+for (const b of document.querySelectorAll('[data-import]')) b.onclick = () => importFrom(b.dataset.import);
+for (const b of document.querySelectorAll('[data-export]')) b.onclick = () => exportAs(b.dataset.export);
 
 addEventListener('keydown', e => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || chart.isEditing() || $('dialog').open;

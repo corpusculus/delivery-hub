@@ -13,6 +13,8 @@
   },
   "license": "MIT",
   "dependencies": {
+    "@fontsource/ibm-plex-mono": "^5.3.0",
+    "@fontsource/ibm-plex-sans": "^5.3.0",
     "@forge/api": "^8.5.1",
     "@forge/bridge": "^7.4.0",
     "@forge/kvs": "^2.1.3",

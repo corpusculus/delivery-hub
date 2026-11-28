@@ -4,55 +4,61 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Project Planner</title>
 <link rel="stylesheet" href="../common/style.css">
+<link rel="stylesheet" href="../common/brand.css">
 <link rel="stylesheet" href="./planner.css">
 </head>
-<body>
-<header class="toolbar" aria-label="Planner toolbar">
+<body data-tab="gantt">
+<header class="bar">
+  <nav class="tabs" id="tabs" aria-label="Planner views"><button data-tab="gantt" data-icon="gantt" class="active">Gantt</button><button data-tab="network" data-icon="network">Network</button><button data-tab="resources" data-icon="people">Resources</button><button data-tab="costs" data-icon="coins">Costs</button><button data-tab="risks" data-icon="risk">Risks &amp; gates</button><button data-tab="reports" data-icon="chart">Reports</button><button data-tab="history" data-icon="clock">History &amp; approvals</button></nav>
   <div class="group">
+    <button id="undo" class="icon" data-icon="undo" title="Undo (Ctrl+Z)" aria-label="Undo"></button>
+    <button id="redo" class="icon" data-icon="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"></button>
     <button id="save" class="primary" title="Write changes to Jira (Ctrl+S)">Save</button>
-    <button id="undo" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
-    <button id="redo" class="icon" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">↷</button>
+    <details class="menu right"><summary class="button" data-icon="transfer">Import / Export</summary>
+      <div class="menu-pop"><div class="cols">
+        <div><h4>Import</h4><button data-import="xml">MS Project XML</button><button data-import="xlsx">Excel (.xlsx)</button><button data-import="csv">CSV</button><button data-import="json">Restore JSON backup</button><button data-import="template">From a template</button></div>
+        <div><h4>Export</h4><button data-export="xml">MS Project XML</button><button data-export="xlsx">Excel (.xlsx)</button><button data-export="csv">CSV</button><button data-export="json">JSON backup</button><button data-export="template">Save as template</button></div>
+      </div><a id="settingsLink" class="button" href="../settings/index.html" hidden>Settings</a></div>
+    </details>
   </div>
-  <div class="group">
-    <button id="addTask" title="Add a task below the selected one (Insert)">＋ Task</button>
-    <button id="addMilestone" title="Add a milestone below the selected one">◆ Milestone</button>
-    <button id="addRecurring" title="Add a recurring task (weekly or monthly meetings, reports…)">↻ Recurring</button>
-    <button id="outdent" class="icon" title="Outdent (Alt+Shift+←)" aria-label="Outdent">⇤</button>
-    <button id="indent" class="icon" title="Indent (Alt+Shift+→)" aria-label="Indent">⇥</button>
-    <button id="moveUp" class="icon" title="Move up (Alt+Shift+↑)" aria-label="Move up">↑</button>
-    <button id="moveDown" class="icon" title="Move down (Alt+Shift+↓)" aria-label="Move down">↓</button>
+</header>
+<div class="toolbar" id="toolbar" role="toolbar" aria-label="Gantt tools">
+  <details class="menu"><summary class="button" title="Add below the selected task (Insert adds a task)" data-icon="plus">Add</summary>
+    <div class="menu-pop"><button id="addTask">Task</button><button id="addMilestone">◆ Milestone</button><button id="addRecurring" title="Weekly or monthly meetings, reports…">↻ Recurring task…</button></div>
+  </details>
+  <div class="group" id="rowTools" aria-label="Selected task">
+    <button id="outdent" class="icon" data-icon="outdent" title="Outdent (Alt+Shift+←)" aria-label="Outdent"></button>
+    <button id="indent" class="icon" data-icon="indent" title="Indent (Alt+Shift+→)" aria-label="Indent"></button>
+    <button id="moveUp" class="icon" data-icon="up" title="Move up (Alt+Shift+↑)" aria-label="Move up"></button>
+    <button id="moveDown" class="icon" data-icon="down" title="Move down (Alt+Shift+↓)" aria-label="Move down"></button>
     <button id="remove" title="Remove a new task, or exclude a Jira issue from the plan (Delete)">Exclude</button>
     <button id="details" title="Task details (double-click a row)">Details</button>
   </div>
-  <div class="group">
-    <label class="field">Zoom <select id="zoom"><option value="day">Days</option><option value="week" selected>Weeks</option><option value="month">Months</option><option value="quarter">Quarters</option><option value="year">Years</option></select></label>
-    <button id="today">Today</button>
-    <label class="check"><input type="checkbox" id="critical" checked> Critical path</label>
-  </div>
-  <div class="group">
-    <label class="field">Baseline <select id="baseline"></select></label>
-    <button id="deleteBaseline" class="icon" title="Delete the shown baseline" aria-label="Delete baseline" hidden>×</button>
-    <button id="saveBaseline" title="Snapshot the current schedule">Save baseline</button>
-  </div>
   <div class="group grow">
-    <input id="filterText" type="search" placeholder="Filter: name, key, assignee, status" aria-label="Filter tasks">
+    <input id="filterText" type="search" placeholder="Filter by name, key, assignee or status…" aria-label="Filter tasks" autocomplete="off">
     <select id="quick" aria-label="Show"><option value="">All tasks</option><option value="critical">Critical</option><option value="warn">With warnings</option><option value="late">Overdue or late</option><option value="milestone">Milestones</option><option value="open">Not done</option><option value="excluded">Excluded issues</option></select>
   </div>
   <div class="group">
-    <select id="views" aria-label="Views"></select>
-    <select id="groupBy" aria-label="Group by"></select>
-    <button id="columns">Columns</button>
-    <select id="import" aria-label="Import"><option value="">Import…</option><option value="xml">MS Project XML</option><option value="xlsx">Excel (.xlsx)</option><option value="csv">CSV</option><option value="json">Restore JSON backup</option><option value="template">From a template</option></select>
-    <select id="export" aria-label="Export"><option value="">Export…</option><option value="xml">MS Project XML</option><option value="xlsx">Excel (.xlsx)</option><option value="csv">CSV</option><option value="json">JSON backup</option><option value="template">Save as template</option></select>
-    <a id="settingsLink" class="button" href="../settings/index.html" hidden>Settings</a>
+    <select id="zoom" aria-label="Zoom" title="Zoom"><option value="day">Days</option><option value="week" selected>Weeks</option><option value="month">Months</option><option value="quarter">Quarters</option><option value="year">Years</option></select>
+    <button id="today">Today</button>
+    <details class="menu right" id="viewMenu"><summary class="button" data-icon="sliders" title="Critical path, grouping, baseline, columns and saved views">View</summary>
+      <div class="menu-pop">
+        <label class="check"><input type="checkbox" id="critical" checked> Critical path</label>
+        <label>Group by <select id="groupBy"></select></label>
+        <label>Baseline <select id="baseline"></select></label>
+        <button id="saveBaseline" title="Snapshot the current schedule">Save baseline…</button>
+        <button id="deleteBaseline" hidden>Delete the shown baseline…</button>
+        <button id="columns">Columns…</button>
+        <hr><h4>Saved views</h4><div id="views"></div>
+      </div>
+    </details>
   </div>
-</header>
+</div>
 <div id="notice" class="notice" role="status" hidden></div>
 <div id="scenarioBar" class="scenario-bar" hidden></div>
-<nav class="tabs" id="tabs" aria-label="Planner views"><button data-tab="gantt" class="active">Gantt</button><button data-tab="network">Network</button><button data-tab="resources">Resources</button><button data-tab="costs">Costs</button><button data-tab="risks">Risks &amp; gates</button><button data-tab="reports">Reports</button><button data-tab="history">History &amp; approvals</button></nav>
 <main class="workspace">
   <div id="gantt" class="gantt-host"><p class="loading">Loading the plan from Jira…</p></div>
-  <div id="view" class="view-host" hidden></div>
+  <div id="view" class="view-host canvas" hidden></div>
   <aside id="drawer" class="drawer" hidden aria-label="Task details"></aside>
 </main>
 <footer class="status" id="status" aria-live="polite"></footer>
