@@ -37,13 +37,22 @@ npm run dev       # the real service in the browser with demo systems; "Preview 
 
 Local pages: `/static/inventory/`, `/static/settings/`, `/static/issue/`. *Reset demo* re-seeds.
 
-## Deploy
+## Install your own copy
+
+Every company deploys Census under its own Forge developer account. Forge bills platform usage (storage reads and
+writes, compute, logs) to whoever owns the app ID, not to the Jira site that installs it, so each copy pays only for itself.
+A small team usually stays inside the free monthly allowance ([Forge pricing](https://developer.atlassian.com/platform/forge/forge-platform-pricing/)).
 
 ```sh
-forge register    # once: writes the real app id into manifest.yml (the one there is a placeholder)
+npm install -g @forge/cli && forge login
+forge register    # once: gives your copy its own app ID (manifest.yml holds the maintainer's ID; deploying with it fails)
 npm run deploy    # builds dist/ and deploys to production
-forge install     # pick the Jira site
+forge install     # pick your Jira site
 ```
+
+- **Don't share your install link with other companies.** Their usage would be billed to you, and Forge has no spending cap.
+- **Running it for your employer?** Put the app in a developer space owned by the company, so the company's billing account pays.
+- **Where to see usage:** the developer console's *Usage and charges* page, with a breakdown per site.
 
 Then in **Jira settings → Apps → Census settings**: add tracked products, check the import profile against a real report
 (*Test with a file*), choose the System field, set editor groups, and create a web trigger token if the tool will send reports itself.
