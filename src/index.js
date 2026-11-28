@@ -1,6 +1,6 @@
 // Forge entry point: wires the planner service to Forge storage and the Jira REST API. Resolvers act as the signed-in user;
 // only the opt-in background sync (and the app's own custom fields) act as the app.
-import Resolver from '@forge/resolver';
+import resolverModule from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import { createService, UserError } from './service.js';
@@ -100,7 +100,8 @@ const store = {
 
 const jira = makeJira();
 const service = createService({ store, jira });
-const resolver = new Resolver();
+// This package is ESM, so the default import of the CommonJS @forge/resolver is the whole module, not the class.
+const resolver = new (resolverModule.default ?? resolverModule)();
 for (const name of service.names)
   resolver.define(name, ({ payload, context }) => {
     // The project comes from Forge's context, never from the browser (the portfolio and gadget read projects through getProjectsData).
