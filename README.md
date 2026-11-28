@@ -5,7 +5,6 @@ and which versions of the tracked products run on them. Versions come from the r
 An import replaces a system's picture and Census records what changed. People edit only what a report cannot know:
 customer, environment, notes.
 
-
 ## What is in it
 
 | Where | What |
@@ -70,7 +69,7 @@ Then in **Jira settings → Apps → Census settings**: add tracked products, ch
 | `src/shared/` | `csv.js` parser, `import.js` mapping + snapshot + diff, `version.js` comparison, `releases.js` release lists + marks, `validate.js` untrusted input |
 | `static/` | Vanilla JS Custom UI (Vite): `inventory`, `settings`, `issue`, shared `common` |
 
-## Where it differs from the design doc
+## Implementation notes
 
 - History is stored grouped by import (`log:<id>` = imports with their changes), newest 1,000 changes kept.
 - Product column order is the order of the list in settings; there is no separate *order* field.
@@ -80,5 +79,4 @@ Then in **Jira settings → Apps → Census settings**: add tracked products, ch
 
 ## Still open
 
-- The questions in section 11 of the design doc (need a sample report).
 - Forge limits not verified: resolver payload size for 5 MB uploads, web trigger body size and run time.

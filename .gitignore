@@ -1,4 +1,22 @@
+# dependencies and build output
 node_modules/
 dist/
-.env
+build/
+coverage/
 *.zip
+
+# secrets and local config
+.env
+.env.*
+*.pem
+*.key
+.forge/
+.forgerc*
+
+# logs and OS files
+*.log
+npm-debug.log*
+.DS_Store
+
+# internal planning notes (kept locally, not published)
+docs/plans/
