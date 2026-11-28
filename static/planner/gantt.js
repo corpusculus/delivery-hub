@@ -255,7 +255,7 @@ export function createChart(el, on) {
     const p = () => per();
     const tpl = {
       wbs: t => esc(t.wbs), key: t => esc(t.key || (String(t.id).startsWith('new:') ? 'new' : '')), text: t => esc(t.text),
-      dur: t => (t.dur === '' ? '' : formatDays(t.dur, p())), start: t => (t.unscheduled ? '' : isoOf(t.start_d)), finish: t => (t.unscheduled ? '' : isoOf(t.finish_d)),
+      dur: t => (t.dur === '' ? '' : formatDays(t.dur, p())), start: t => (t.start_d ? isoOf(t.start_d) : ''), finish: t => (t.finish_d ? isoOf(t.finish_d) : ''),
       preds: t => esc(t.preds), slack: t => (t.slack === '' ? '' : formatDays(t.slack, p())), free: t => (t.free === '' ? '' : formatDays(t.free, p())),
       mode: t => (t.mode === 'manual' ? 'Manual' : 'Auto'), deadline: t => (t.deadline_d ? isoOf(t.deadline_d) : ''), pct: t => t.pct + '%',
       status: t => esc(t.status), assignee: t => esc(t.assignee), work: t => t.work, actual: t => t.actual, bstart: t => t.bstart, bfinish: t => t.bfinish,

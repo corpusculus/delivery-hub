@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build --mode planner && vite build --mode settings && vite build --mode portfolio && vite build --mode gadget",
+    "build": "vite build --mode planner && vite build --mode settings && vite build --mode portfolio && vite build --mode gadget && vite build --mode issue",
     "test": "vitest run",
     "lint": "forge lint",
     "deploy": "npm run build && forge deploy"

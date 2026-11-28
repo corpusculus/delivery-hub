@@ -45,7 +45,7 @@ export function validateSettings(input, prev) {
   if (!(Number.isInteger(priority) && priority >= 0 && priority <= 1000)) fail('Project priority is a whole number from 0 to 1000.');
   if (budget !== null && !(Number.isFinite(budget) && budget >= 0)) fail('The budget must be zero or more.');
   const rules = s.healthRules ?? null;
-  if (rules !== null && !(Array.isArray(rules) && rules.length <= 30 && rules.every(r => r && /^\w+$/.test(r.metric) && ['<', '<=', '>', '>='].includes(r.op) && Number.isFinite(r.value) && ['amber', 'red'].includes(r.status)))) fail('Each health rule needs a metric, a comparison, a value and amber or red.');
+  if (rules !== null && !(Array.isArray(rules) && rules.length <= 30 && rules.every(r => r && /^\w+$/.test(r.metric) && ['<', '<=', '>', '>='].includes(r.op) && Number.isFinite(r.value) && ['amber', 'red'].includes(r.status) && String(r.label ?? '').length <= 100))) fail('Each health rule needs a metric, a comparison, a value and amber or red.');
   return { projectStart: s.projectStart, calendar: { week: cal.week, dayStart: cal.dayStart, dayMinutes: cal.dayMinutes, holidays: [...new Set(cal.holidays)].sort() }, jql: s.jql.trim(), linkType: s.linkType, startField: s.startField ?? null, taskType: s.taskType ?? null, milestoneType: s.milestoneType ?? null,
     scheduleFrom, projectFinish, priority, budget, requireApproval: s.requireApproval === true, healthRules: rules, costCode: String(s.costCode ?? '').slice(0, 60) };
 }

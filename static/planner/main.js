@@ -267,8 +267,7 @@ function drawDrawer() {
     (summary ? row('Dates', esc(r.startDate + ' → ' + r.finishDate) + ' <span class="muted">(from subtasks)</span>') :
       row('Mode', '<select data-f="mode">' + options([['auto', 'Automatic (from links)'], ['manual', 'Manual (fixed dates)']], t.mode) + '</select>') +
       row('Duration', '<input type="text" data-f="duration" value="' + (t.milestone ? '0d' : formatDays(t.duration, p)) + '">') +
-      (t.mode === 'manual' ? row('Start', '<input type="date" data-f="start" value="' + esc(t.start ?? r?.startDate ?? '') + '">')
-        : row('No earlier than', '<input type="date" data-f="snet" value="' + esc(t.snet ?? '') + '">')) +
+      (t.mode === 'manual' ? row('Start', '<input type="date" data-f="start" value="' + esc(t.start ?? r?.startDate ?? '') + '">') : '') +
       row('Milestone', '<input type="checkbox" data-f="milestone"' + (t.milestone ? ' checked' : '') + '>') +
       row('Progress', '<input type="number" min="0" max="100" data-f="progress" value="' + (t.progress ?? 0) + '"' + (t.done ? ' disabled title="Done in Jira"' : '') + '>')) +
     row('Deadline', '<input type="date" data-f="deadline" value="' + esc(t.deadline ?? '') + '">') +

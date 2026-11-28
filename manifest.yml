@@ -13,7 +13,14 @@ modules:
       layout: blank
       resource: portfolio
       resolver:
+        jira:issuePanel:
+    - key: pm-planner-issue
+      title: Plan
+      icon: resource:icons;planner.svg
+      resource: issue
+      resolver:
         function: resolver
+  function: resolver
   jira:dashboardGadget:
     - key: pm-planner-gadget
       title: Project Planner status
@@ -79,6 +86,8 @@ resources:
     path: dist/portfolio
   - key: gadget
     path: dist/gadget
+  - key: issue
+    path: dist/issue
   - key: icons
     path: static/icons
 permissions:

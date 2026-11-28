@@ -14,10 +14,18 @@ async function load() {
   $('form').innerHTML =
     '<fieldset><legend>Schedule</legend>' +
     field('Project start', '<input type="date" name="projectStart" value="' + esc(s.projectStart) + '" required>', 'Tasks without links start here.') +
+    field('Schedule from', '<select name="scheduleFrom">' + options([['start', 'Project start (as soon as possible)'], ['finish', 'Project finish (as late as possible)']], s.scheduleFrom) + '</select> <input type="date" name="projectFinish" value="' + esc(s.projectFinish ?? '') + '">', 'From a finish date, every automatic task is planned as late as that date allows.') +
     field('Working hours', '<div class="week">' + DAYS.map((d, i) => '<label>' + d + '<input type="number" min="0" max="24" step="0.5" name="week' + i + '" value="' + hours(c.week[i]) + '"></label>').join('') + '</div>') +
     field('Working day starts', '<input type="time" name="dayStart" value="' + hhmm(c.dayStart) + '">') +
     field('Hours per day', '<input type="number" min="1" max="24" step="0.5" name="dayMinutes" value="' + hours(c.dayMinutes) + '">', 'What "1 day" of duration means.') +
     field('Holidays', '<textarea name="holidays" placeholder="2026-12-25">' + esc(c.holidays.join('\n')) + '</textarea>', 'One date per line (YYYY-MM-DD). No work is planned on these days.') +
+    '</fieldset><fieldset><legend>Governance and money</legend>' +
+    field('Require approval', '<label><input type="checkbox" name="requireApproval"' + (s.requireApproval ? ' checked' : '') + '> Changes by people who are not project admins become change requests</label>') +
+    field('Project priority', '<input type="number" min="0" max="1000" name="priority" value="' + (s.priority ?? 500) + '">', 'Used when leveling resources across projects (higher keeps its dates).') +
+    field('Budget', '<input type="number" min="0" name="budget" value="' + (s.budget ?? '') + '">') +
+    field('Cost code', '<input type="text" name="costCode" value="' + esc(s.costCode ?? '') + '">', 'Written on every row of the financial export (e.g. your ERP project or cost-centre code).') +
+    field('Health rules', '<textarea name="healthRules" placeholder="spi < 0.95 amber Behind schedule">' + esc((s.healthRules ?? []).map(r => r.metric + ' ' + r.op + ' ' + r.value + ' ' + r.status + (r.label ? ' ' + r.label : '')).join('\n')) + '</textarea>',
+      'One rule per line: metric, comparison, value, amber or red, label. Metrics: spi, cpi, overdueTasks, negativeSlackTasks, lateMilestones, highRisks, finishVarianceDays, percentComplete. Empty = default rules.') +
     '</fieldset><fieldset><legend>Jira</legend>' +
     field('Scope (JQL)', '<input type="text" name="jql" value="' + esc(s.jql) + '" placeholder="issuetype != Bug" style="width:100%">', 'Added to "project = this project". Leave empty to plan every issue.') +
     field('Dependency link type', '<select name="linkType">' + options(o.linkTypes.map(t => [t.name, t.name + ' (' + t.outward + ')']), s.linkType) + '</select>', 'Predecessor "' + esc(o.linkTypes.find(t => t.name === s.linkType)?.outward ?? 'blocks') + '" successor.') +
@@ -31,6 +39,9 @@ async function load() {
     const next = {
       projectStart: f.get('projectStart'), jql: f.get('jql'), linkType: f.get('linkType'), startField: f.get('startField') || null,
       taskType: f.get('taskType') || null, milestoneType: f.get('milestoneType') || null,
+      scheduleFrom: f.get('scheduleFrom'), projectFinish: f.get('projectFinish') || null, requireApproval: f.get('requireApproval') === 'on', priority: Number(f.get('priority')) || 0,
+      budget: f.get('budget') === '' ? null : Number(f.get('budget')), costCode: f.get('costCode'),
+      healthRules: String(f.get('healthRules')).trim() ? String(f.get('healthRules')).trim().split('\n').map(line => { const [metric, op, value, status, ...label] = line.trim().split(/\s+/); return { metric, op, value: Number(value), status, label: label.join(' ') || metric + ' ' + op + ' ' + value }; }) : null,
       calendar: { week: DAYS.map((_, i) => min(f.get('week' + i))), dayStart: h * 60 + (m || 0), dayMinutes: min(f.get('dayMinutes')), holidays: String(f.get('holidays')).split(/\s+/).filter(Boolean) }
     };
     try { await call('saveSettings', { settings: next }); toast('Settings saved. Reopen the planner to see the new schedule.'); } catch (err) { toast(err.message, 'error'); }
