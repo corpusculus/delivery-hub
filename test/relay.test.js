@@ -39,6 +39,9 @@ describe('scheduler', () => {
     expect(next.tasks.map(t => t.rank).sort((a, b) => a - b)).toEqual(ids.map((_, i) => i)); // renumbered, whole numbers
     expect(order(M.applyOp(next, { kind: 'draft', v: { kind: 'rank', taskId: last, to: second, after: true } }, { person: 0 }).next).slice(0, 3)).toEqual([first, second, last]);
     expect(() => M.makeDraft(state, M.schedule(state), { kind: 'rank', taskId: first, to: first })).toThrow(/another task/);
+    // A move that changes no dates says why: b12 waits for a12.
+    expect(M.makeDraft(state, M.schedule(state), { kind: 'rank', taskId: 'b12', to: first }).summary).toMatch(/Its dates stay: it waits for Verify data feed to finish/);
+    expect(M.makeDraft(state, M.schedule(state), { kind: 'rank', taskId: 'a12', to: first }).summary).not.toMatch(/dates stay/);
   });
 
   it('applies a previewed change and records finished work as history', () => {

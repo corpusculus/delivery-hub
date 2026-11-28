@@ -366,6 +366,7 @@ export function createModel(settings, todayIso) {
       summary = projects[t.p].name + ' · ' + t.name + ' now needs ' + hrs(effectiveWork(t)) + ' with ' + hrs(duration(t) - effectiveWork(t)) + ' buffer remaining';
     } else throw new UserError('Unknown change.');
     const slots = schedule(next);
+    if (v.kind === 'rank') summary += rankNote(next, plan, slots, v.taskId);
     // A change may not push a prerequisite past an agreed start; one that already slipped stays at risk.
     const slipped = next.fixed.find(f => slots.get(f.taskId)?.late && !plan.get(f.taskId)?.late);
     if (slipped) throw new UserError('The prerequisite for ' + (projects[task(slipped.taskId).p]?.name ?? 'this task') + ' would finish after its fixed start date on ' + fmt(slipped.start) + '. Adjust the proposed change.');
@@ -374,6 +375,15 @@ export function createModel(settings, todayIso) {
       return b && (a.start !== b.start || a.end !== b.end || a.who !== b.who);
     });
     return { next, slots, moved, summary };
+  }
+
+  /** Why a priority move leaves the task's own dates as they were ('' when they moved), so a preview with no changes makes sense. */
+  function rankNote(next, before, after, id) {
+    const t = next.tasks.find(t => t.id === id), a = before.get(id), b = after.get(id);
+    if (a.start !== b.start || a.who !== b.who) return '';
+    const dep = next.tasks.find(x => t.deps?.includes(x.id) && x.actual == null);
+    return ' · Its dates stay: ' + (t.wait ? 'it is waiting for a blocker' : next.fixed.some(f => f.taskId === id) ? 'it has a fixed start'
+      : dep ? 'it waits for ' + dep.name + ' to finish' : t.ready > now ? 'it is not planned before ' + fmt(t.ready) : 'no other task needs the same person at that time') + '.';
   }
 
   /** Remove one time-off entry (a person's entries are told apart by their start) and return it. */
