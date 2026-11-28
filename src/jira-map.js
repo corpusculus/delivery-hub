@@ -27,7 +27,7 @@ export function toPlan(issues, settings) {
       progress: p?.progress ?? 0, excluded: p?.excluded ?? false,
       done: f.status?.statusCategory?.key === 'done', status: f.status?.name ?? '', assignee: f.assignee?.displayName ?? '',
       estimate: f.timeoriginalestimate > 0 ? Math.round(f.timeoriginalestimate / 60) : 0, spent: f.timespent > 0 ? Math.round(f.timespent / 60) : 0,
-      jira: { start, due }, saved: p
+      jira: { start, due, summary: f.summary ?? issue.key }, saved: p
     };
   });
   const preds = new Map(issues.map(i => [String(i.id), i.properties?.[PROPERTY]?.preds ?? {}]));
@@ -60,7 +60,7 @@ export function propertyOf(task, links) {
 /**
  * What a save must write to Jira, comparing the plan as loaded with the plan now and its schedule.
  * New tasks are created first (name only); once they have issue ids they show up as updates.
- * Returns { create: [{ tmp, name, milestone }], update: [{ id, key, start, due, property }], linkAdd: [{ from, to }], linkRemove: [{ jiraId }] }.
+ * Returns { create: [{ tmp, name, milestone }], update: [{ id, key, start, due, property, name? }], linkAdd: [{ from, to }], linkRemove: [{ jiraId }] }.
  */
 export function changes(loaded, plan, result) {
   const create = [], update = [];
@@ -68,8 +68,8 @@ export function changes(loaded, plan, result) {
     if (t.id.startsWith('new:')) { create.push({ tmp: t.id, name: t.name, milestone: !!t.milestone }); continue; }
     const property = propertyOf(t, plan.links), row = result.byId.get(t.id);
     const start = !t.excluded && row ? row.startDate : t.jira?.start ?? null, due = !t.excluded && row ? row.finishDate : t.jira?.due ?? null;
-    const datesChanged = start !== (t.jira?.start ?? null) || due !== (t.jira?.due ?? null);
-    if (datesChanged || JSON.stringify(property) !== JSON.stringify(t.saved)) update.push({ id: t.id, key: t.key, start, due, property });
+    const datesChanged = start !== (t.jira?.start ?? null) || due !== (t.jira?.due ?? null), renamed = t.name !== t.jira?.summary;
+    if (datesChanged || renamed || JSON.stringify(property) !== JSON.stringify(t.saved)) update.push({ id: t.id, key: t.key, start, due, property, ...(renamed ? { name: t.name } : {}) });
   }
   const now = new Set(plan.links.map(l => l.jiraId).filter(Boolean));
   return {
@@ -87,7 +87,7 @@ export function renameTasks(plan, ids) {
   const r = id => ids[id] ?? id;
   return {
     ...plan,
-    tasks: plan.tasks.map(t => (ids[t.id] || ids[t.parent] ? { ...t, id: r(t.id), key: t.key ?? ids[t.id + ':key'], parent: t.parent == null ? t.parent : r(t.parent), jira: t.jira ?? { start: null, due: null }, saved: t.saved ?? null } : t)),
+    tasks: plan.tasks.map(t => (ids[t.id] || ids[t.parent] ? { ...t, id: r(t.id), key: t.key ?? ids[t.id + ':key'], parent: t.parent == null ? t.parent : r(t.parent), jira: t.jira ?? { start: null, due: null, summary: t.name }, saved: t.saved ?? null } : t)),
     links: plan.links.map(l => (ids[l.from] || ids[l.to] ? { ...l, from: r(l.from), to: r(l.to) } : l))
   };
 }
@@ -97,7 +97,7 @@ export function markSaved(plan, updated, linksAdded) {
   const byId = new Map(updated.map(u => [u.id, u])), added = new Map(linksAdded.map(l => [l.from + '>' + l.to, l.jiraId]));
   return {
     ...plan,
-    tasks: plan.tasks.map(t => { const u = byId.get(t.id); return u ? { ...t, jira: { start: u.start, due: u.due }, saved: u.property } : t; }),
+    tasks: plan.tasks.map(t => { const u = byId.get(t.id); return u ? { ...t, jira: { start: u.start, due: u.due, summary: u.name ?? t.jira?.summary }, saved: u.property } : t; }),
     links: plan.links.map(l => (!l.jiraId && added.has(l.from + '>' + l.to) ? { ...l, jiraId: added.get(l.from + '>' + l.to) } : l))
   };
 }

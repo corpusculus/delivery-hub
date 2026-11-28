@@ -122,6 +122,7 @@ export function createService({ store, jira }) {
         for (const d of [item.start, item.due]) if (d != null && !isIso(d)) throw new UserError('Dates must be YYYY-MM-DD.');
         if (JSON.stringify(item.property ?? null).length > 30000) throw new UserError('Too much planning data on one issue.');
         const fields = { duedate: item.due ?? null };
+        if (item.name != null) { if (!String(item.name).trim()) throw new UserError('A task needs a name.'); fields.summary = String(item.name).slice(0, 255); }
         if (settings.startField) fields[settings.startField] = item.start ?? null;
         await jira.editIssue(item.id, { fields, properties: [{ key: PROPERTY, value: item.property }] });
       });

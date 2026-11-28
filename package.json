@@ -8,7 +8,6 @@
     "dev": "vite",
     "build": "vite build --mode planner && vite build --mode settings",
     "test": "vitest run",
-    
     "lint": "forge lint",
     "deploy": "npm run build && forge deploy"
   },
@@ -21,6 +20,7 @@
     "dhtmlx-gantt": "^10.1.0"
   },
   "devDependencies": {
+    "jsdom": "^31.0.1",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
   }
