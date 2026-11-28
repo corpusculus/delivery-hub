@@ -50,6 +50,9 @@ npm run deploy    # builds dist/ and deploys to production
 forge install     # pick your Jira site
 ```
 
+- **Only a browser?** Ask someone in your company with a terminal and Node.js (IT or a developer) to run the commands
+  once, ideally under a company developer space. They can then share the install link from the developer console
+  (*Distribution*) inside your company, and a Jira admin installs it from the browser.
 - **Don't share your install link with other companies.** Their usage would be billed to you, and Forge has no spending cap.
 - **Running it for your employer?** Put the app in a developer space owned by the company, so the company's billing account pays.
 - **Where to see usage:** the developer console's *Usage and charges* page, with a breakdown per site.
