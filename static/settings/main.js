@@ -7,7 +7,7 @@ const hours = m => Math.round(m / 6) / 10;
 const hhmm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
 
 async function load() {
-  const { settings: s, canAdmin } = await call('getSettings');
+  const { settings: s, canAdmin, sync } = await call('getSettings');
   if (!canAdmin) { $('form').innerHTML = '<p>Only administrators of this Jira project can change the planner settings.</p>'; return; }
   const o = await call('jiraOptions'), c = s.calendar;
   const field = (label, html, hint = '') => '<div class="field"><label>' + label + '</label><div>' + html + '</div>' + (hint ? '<small>' + hint + '</small>' : '') + '</div>';
@@ -20,6 +20,9 @@ async function load() {
     field('Hours per day', '<input type="number" min="1" max="24" step="0.5" name="dayMinutes" value="' + hours(c.dayMinutes) + '">', 'What "1 day" of duration means.') +
     field('Holidays', '<textarea name="holidays" placeholder="2026-12-25">' + esc(c.holidays.join('\n')) + '</textarea>', 'One date per line (YYYY-MM-DD). No work is planned on these days.') +
     '</fieldset><fieldset><legend>Governance and money</legend>' +
+    field('Background sync', '<label><input type="checkbox" name="autoSync"' + (s.autoSync ? ' checked' : '') + '> Republish the schedule to Jira when issues or links change (hourly, as the app)</label>',
+      (sync ? 'Last run ' + esc(sync.at.slice(0, 16).replace('T', ' ')) + (sync.error ? ': ' + esc(sync.error) : ': ' + sync.updated + ' issues updated' + (sync.failed?.length ? ', ' + sync.failed.length + ' refused' : '')) + '. ' : '') +
+      'New issues, new links and finished work move planned dates without anyone opening the planner. The planner owns Start and Due date of planned issues.') +
     field('Require approval', '<label><input type="checkbox" name="requireApproval"' + (s.requireApproval ? ' checked' : '') + '> Changes by people who are not project admins become change requests</label>') +
     field('Project priority', '<input type="number" min="0" max="1000" name="priority" value="' + (s.priority ?? 500) + '">', 'Used when leveling resources across projects (higher keeps its dates).') +
     field('Budget', '<input type="number" min="0" name="budget" value="' + (s.budget ?? '') + '">') +
@@ -39,7 +42,7 @@ async function load() {
     const next = {
       projectStart: f.get('projectStart'), jql: f.get('jql'), linkType: f.get('linkType'), startField: f.get('startField') || null,
       taskType: f.get('taskType') || null, milestoneType: f.get('milestoneType') || null,
-      scheduleFrom: f.get('scheduleFrom'), projectFinish: f.get('projectFinish') || null, requireApproval: f.get('requireApproval') === 'on', priority: Number(f.get('priority')) || 0,
+      autoSync: f.get('autoSync') === 'on', scheduleFrom: f.get('scheduleFrom'), projectFinish: f.get('projectFinish') || null, requireApproval: f.get('requireApproval') === 'on', priority: Number(f.get('priority')) || 0,
       budget: f.get('budget') === '' ? null : Number(f.get('budget')), costCode: f.get('costCode'),
       healthRules: String(f.get('healthRules')).trim() ? String(f.get('healthRules')).trim().split('\n').map(line => { const [metric, op, value, status, ...label] = line.trim().split(/\s+/); return { metric, op, value: Number(value), status, label: label.join(' ') || metric + ' ' + op + ' ' + value }; }) : null,
       calendar: { week: DAYS.map((_, i) => min(f.get('week' + i))), dayStart: h * 60 + (m || 0), dayMinutes: min(f.get('dayMinutes')), holidays: String(f.get('holidays')).split(/\s+/).filter(Boolean) }

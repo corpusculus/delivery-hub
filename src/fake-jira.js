@@ -69,6 +69,8 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
     users: async query => DEMO_USERS.filter(u => u.displayName.toLowerCase().includes(String(query).toLowerCase())),
     projects: async (query = '') => projects.filter(p => (p.name + p.key).toLowerCase().includes(query.toLowerCase())),
     isSiteAdmin: async () => true,
+    /** The app's custom fields (in Jira, set as the app). */
+    async setPlanFields(items) { for (const x of items) Object.assign(byId(x.id).fields, { 'pm-schedule-status': x.status, 'pm-total-slack': x.slack }); changed(); },
     canBrowseProject: async id => projects.some(p => p.id === String(id))
   };
 }

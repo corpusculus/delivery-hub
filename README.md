@@ -6,6 +6,9 @@ Microsoft Project–style planning inside Jira Cloud (Atlassian Forge app). The 
 - **Portfolio planner** (global page): health of every project, timeline and milestones, consolidated resources, capacity vs demand,
   prioritization, objectives (OKRs), portfolio scenarios, resource directory and access.
 - **Dashboard gadget**: one project's health, finish, progress, milestones and risks.
+- **Issue panel and issue action** ("Plan in Project Planner"): the issue's place in the plan, add an excluded issue back, open the Gantt.
+- **JQL fields** set on every saved issue: *Schedule status* (Critical, Late, On track, Done) and *Total slack (days)*, e.g. `"Schedule status" = Critical`.
+- **Background sync** (opt-in per project): Jira issue and link events mark a plan; an hourly job republishes its dates as the app.
 
 ## See it locally
 
@@ -83,11 +86,14 @@ Every Jira read and write runs as the signed-in user, so Jira's permissions and 
 ## Known limits
 
 - Every task is a Jira issue. Removing a task in the planner excludes the issue from the plan; it does not delete it.
+- Grid: copy a task (with its subtasks and links) with Ctrl/Cmd+C and paste it below another task, or paste rows from Excel
+  (a header row like the export's, or name / duration / start columns). Drag rows to reorder or re-parent them.
 - Edits stay in the browser until **Save**. Save writes only the changed issues, in chunks, and lists anything Jira refused. Undo history is cleared after a save.
 - If someone else saved after you loaded, your save is refused (export a JSON backup, reload, restore).
 - Resource calendars are the project calendar minus each person's absences; per-person working weeks are not modelled. Load is per day.
 - Leveling is a deterministic heuristic, not an optimizer. Portfolio leveling proposes delays; each project applies its own.
 - Split tasks are scheduled with their pauses but drawn as one bar.
 - Portfolio capacity per role assumes 21 working days × 8 h a month per person.
-- No native `.xlsx` or `.mpp` (use CSV and MS Project XML); no connectors outside Jira (Tempo, SAP, Teams); no AI.
+- Import/export: MS Project XML, Excel `.xlsx` (first sheet, plain cells), CSV, JSON. No native `.mpp`; no connectors outside Jira (Tempo, SAP, Teams); no AI.
+- With background sync on, the planner owns Start and Due date of planned issues: a date typed directly in Jira is replaced at the next sync.
 - Up to 5,000 issues per plan and 40 projects per portfolio load.

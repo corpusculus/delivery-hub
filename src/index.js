@@ -1,4 +1,5 @@
-// Forge entry point: wires the planner service to Forge storage and the Jira REST API, always as the signed-in user.
+// Forge entry point: wires the planner service to Forge storage and the Jira REST API. Resolvers act as the signed-in user;
+// only the opt-in background sync (and the app's own custom fields) act as the app.
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
@@ -15,10 +16,31 @@ async function jiraMessage(res) {
 
 const body = async res => { const text = await res.text(); return text ? JSON.parse(text) : null; };
 
-function makeJira() {
+/** The app's own custom fields, found by their manifest keys. Their values can only be written as the app. */
+const FIELD_KEYS = { status: 'pm-planner-status', slack: 'pm-planner-slack' };
+let appFields;
+async function planFieldIds() {
+  if (appFields) return appFields;
+  const res = await api.asApp().requestJira(route`/rest/api/3/field`, { headers: JSON_HEADERS });
+  const fields = res.ok ? await res.json() : [];
+  const find = key => fields.find(f => String(f.schema?.custom ?? '').endsWith('/static/' + key))?.id;
+  return (appFields = { status: find(FIELD_KEYS.status), slack: find(FIELD_KEYS.slack) });
+}
+/** Values of the app fields, one request for all issues (grouped by value), as the app. Only called for issues the user just edited. */
+async function setPlanFields(items) {
+  const ids = await planFieldIds(), updates = [];
+  const group = (field, valueOf) => { if (!field) return; const by = new Map(); for (const x of items) { const v = valueOf(x); by.set(v, [...(by.get(v) ?? []), Number(x.id)]); } for (const [value, issueIds] of by) updates.push({ customField: field, issueIds, value }); };
+  group(ids.status, x => x.status);
+  group(ids.slack, x => x.slack);
+  if (!updates.length) return;
+  const res = await api.asApp().requestJira(route`/rest/api/3/app/field/value?generateChangelog=false`, { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify({ updates }) });
+  if (!res.ok) throw new Error('Jira refused the plan fields (HTTP ' + res.status + ').');
+}
+
+function makeJira(as = () => api.asUser()) {
   async function request(path, init = {}, { allow = [] } = {}) {
     for (let attempt = 1; ; attempt++) {
-      const res = await api.asUser().requestJira(path, { headers: JSON_HEADERS, ...init });
+      const res = await as().requestJira(path, { headers: JSON_HEADERS, ...init });
       if (res.status === 429 && attempt < 4) {
         await new Promise(r => setTimeout(r, Math.min(Number(res.headers.get('Retry-After')) || 2 ** attempt, 10) * 1000));
         continue;
@@ -53,6 +75,7 @@ function makeJira() {
     worklogs: async id => { const out = []; for (let at = 0; ; at += 1000) { const r = await request(route`/rest/api/3/issue/${id}/worklog?startAt=${at}&maxResults=1000`); out.push(...(r.worklogs ?? [])); if (at + 1000 >= (r.total ?? 0)) return out; } },
     users: query => request(route`/rest/api/3/user/search?query=${query}&maxResults=20`),
     projects: async (query = '') => (await request(route`/rest/api/3/project/search?maxResults=100&orderBy=name&query=${query}`)).values ?? [],
+    setPlanFields,
     canBrowseProject: async projectId => (await request(route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=BROWSE_PROJECTS`)).permissions?.BROWSE_PROJECTS?.havePermission === true,
     canAdmin: async projectId => (await request(route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=ADMINISTER_PROJECTS`)).permissions?.ADMINISTER_PROJECTS?.havePermission === true,
     /** Issue ids (strings) the caller may browse. */
@@ -86,3 +109,22 @@ for (const name of service.names)
   });
 
 export const handler = resolver.getDefinitions();
+
+// ---- background sync: Jira events mark a plan as changed; an hourly job republishes the schedules of plans that opted in ----
+const appJira = makeJira(() => api.asApp());
+const appService = createService({ store, jira: appJira });
+
+/** Trigger on issue and issue-link events. Cheap and idempotent: it only notes which project changed. */
+export async function onJiraEvent(event) {
+  try {
+    let projectId = event.issue?.fields?.project?.id;
+    const linked = event.issueLink?.sourceIssueId ?? event.issueLink?.destinationIssueId;
+    if (!projectId && linked) projectId = (await appJira.search({ jql: 'id in (' + Number(linked) + ')', fields: ['project'], maxResults: 1 })).issues?.[0]?.fields?.project?.id;
+    if (projectId) await appService.noteChange(String(projectId));
+  } catch (e) { console.error('onJiraEvent', e); }
+}
+
+/** Scheduled trigger (hourly): plans changed in Jira, and every opted-in plan once a day, are rescheduled and published. */
+export async function syncPlans() {
+  try { return await appService.syncDue({ deadline: Date.now() + 240000 }); } catch (e) { console.error('syncPlans', e); return { error: true }; }
+}

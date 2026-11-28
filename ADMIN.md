@@ -19,4 +19,8 @@ All Jira calls run as the signed-in user: people only see issues they can browse
   project's task type, with a `raid-…` or `change-request` label. Users need *Create issues* for that.
 - Jira admins choose resource managers, finance viewers and portfolio managers on the Portfolio planner → Directory & access.
 - The dashboard gadget and portfolio read projects as the viewer; projects they cannot browse are left out.
+- The app adds two read-only custom fields, *Schedule status* and *Total slack (days)*. Add them to screens or filters as you like;
+  only the app writes them (when someone saves a plan, or during background sync).
+- Background sync is off by default. A project admin turns it on in the planner settings; it then runs hourly as the app
+  (the app needs permission to edit the project's issues) and records each run in the plan's change history.
 - Saves by project admins don't send notification emails; other users' saves notify watchers as normal Jira edits do.

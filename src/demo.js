@@ -1,6 +1,6 @@
 // Fictional ADMS implementation project for `npm run dev`. Jira dates are published from the engine so the demo opens with no pending changes.
 import { START_FIELD, DEMO_USERS } from './fake-jira.js';
-import { toPlan, propertyOf } from './jira-map.js';
+import { toPlan, propertyOf, publishedOf } from './jira-map.js';
 import { schedule } from './scheduler/schedule.js';
 import { DEFAULT_CALENDAR } from './scheduler/calendar.js';
 
@@ -96,7 +96,7 @@ function buildProject(state, project, rows, settings) {
   for (const t of plan.tasks) {
     const issue = issues.find(i => i.id === t.id), row = result.byId.get(t.id);
     issue.fields[START_FIELD] = row.startDate; issue.fields.duedate = row.finishDate;
-    issue.properties.pmplanner = propertyOf(t, plan.links);
+    issue.properties.pmplanner = { ...propertyOf(t, plan.links), pub: publishedOf(t, row, settings.calendar.dayMinutes) };
   }
   return { issues, links, idOf };
 }

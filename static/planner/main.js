@@ -373,7 +373,7 @@ async function save() {
   S.saving = true; refresh();
   try {
     const audit = auditOf(S.pending);
-    const out = await saveAll({ call, rev: S.rev, loaded: S.loaded, plan: plan(), onProgress: (done, total) => drawStatus('Saving to Jira… ' + done + ' / ' + total) });
+    const out = await saveAll({ call, rev: S.rev, loaded: S.loaded, plan: plan(), options: { absences: S.absences }, onProgress: (done, total) => drawStatus('Saving to Jira… ' + done + ' / ' + total) });
     S.rev = out.rev; S.loaded = out.loaded; S.hist.reset(out.plan);
     call('appendAudit', audit).catch(() => {});
     if (S.publishing) { call('decideScenario', { id: S.publishing, decision: 'published' }).then(r => (S.scenarios = r.scenarios)).catch(() => {}); S.publishing = null; }

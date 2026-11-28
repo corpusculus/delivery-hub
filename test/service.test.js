@@ -194,3 +194,52 @@ describe('phase 2 backend', () => {
     expect(await service.handle('saveResources', boss, { resources: [{ id: 'x', name: 'X', skills: [{ skill: 'A', level: 9 }] }] })).toMatchObject({ error: expect.stringMatching(/level/) });
   });
 });
+
+describe('issue action', () => {
+  it('adds an excluded issue back to the plan and keeps its other planning data', async () => {
+    const { call } = setup(), res = await call('getPlan'), t = res.plan.tasks.find(x => x.name === 'Hypercare');
+    await save(call, res.rev, res.plan, apply(res.plan, { kind: 'set', id: t.id, field: 'excluded', value: true }).plan);
+    expect((await call('getPlan')).plan.tasks.find(x => x.id === t.id).excluded).toBe(true);
+    await call('includeIssue', { id: t.id });
+    const back = (await call('getPlan')).plan.tasks.find(x => x.id === t.id);
+    expect(back).toMatchObject({ excluded: false, duration: t.duration, assignments: t.assignments });
+    expect(await call('includeIssue', { id: '99999' })).toMatchObject({ error: expect.stringMatching(/not in this project/) });
+  });
+});
+
+describe('JQL fields', () => {
+  it('publishes Schedule status and Total slack with each saved issue', async () => {
+    const { call, data } = setup(), res = await call('getPlan'), t = res.plan.tasks.find(x => x.name === 'Network model design');
+    await save(call, res.rev, res.plan, apply(res.plan, { kind: 'set', id: t.id, field: 'deadline', value: '2026-11-30' }).plan);
+    expect(data.issues.find(i => i.id === t.id).fields).toMatchObject({ 'pm-schedule-status': 'Late', 'pm-total-slack': expect.any(Number) });
+    const again = await call('getPlan');
+    expect(changeCount(changes(again.plan, again.plan, schedule(again.plan)))).toBe(0);
+  });
+});
+
+describe('background sync', () => {
+  it('republishes a plan after a change in Jira, only when the project opted in', async () => {
+    const { call, data, service } = setup(), res = await call('getPlan');
+    const design = res.plan.tasks.find(t => t.name === 'Network model design'), review = res.plan.tasks.find(t => t.name === 'Design review');
+    // Someone links a new predecessor in Jira: the 15-day configuration now waits for design review.
+    const cfg = res.plan.tasks.find(t => t.name === 'Configure outage management');
+    data.links.push({ id: '999', from: review.id, to: cfg.id, type: 'Blocks' });
+    await service.noteChange('10000');
+    expect((await service.syncDue()).synced).toEqual([]); // not opted in
+    await call('saveSettings', { settings: { autoSync: true } });
+    await service.noteChange('10000');
+    const { synced } = await service.syncDue();
+    expect(synced[0]).toMatchObject({ id: '10000', updated: 0 }); // the new link does not move it (already later)
+    // A change that moves dates: the design task becomes longer in its property (e.g. edited by another tool).
+    data.issues.find(i => i.id === design.id).properties.pmplanner.duration += 5 * 480;
+    await service.noteChange('10000');
+    const again = (await service.syncDue()).synced[0];
+    expect(again.updated).toBeGreaterThan(3);
+    const after = await call('getPlan');
+    expect(changeCount(changes(after.plan, after.plan, schedule(after.plan)))).toBe(0);
+    expect(after.rev).toBe(res.rev + 1);
+    expect((await call('getAudit', {})).entries[0]).toMatchObject({ by: 'app', summary: expect.stringMatching(/Background sync/) });
+    // Nothing changed since: the next hourly run skips it.
+    expect((await service.syncDue()).synced).toEqual([]);
+  });
+});

@@ -82,6 +82,16 @@ export function toExternal(issue, settings, cal) {
     done: f.status?.statusCategory?.key === 'done', status: f.status?.name ?? '', jira: { start, due, summary: f.summary } };
 }
 
+/**
+ * What the plan publishes to Jira for JQL besides Start/Due: the "Schedule status" and "Total slack (days)" fields.
+ * Independent of today's date, so a plan doesn't turn "changed" overnight (JQL already has due < now()).
+ */
+export function publishedOf(task, row, dayMinutes) {
+  if (!row) return null;
+  const late = row.warnings.some(w => /after its deadline|no later than|conflicts with/.test(w));
+  return { status: task.done ? 'Done' : late ? 'Late' : row.critical ? 'Critical' : 'On track', slack: Math.round(row.ts / dayMinutes * 10) / 10 };
+}
+
 /** The `pmplanner` property of a task: only what differs from the defaults, in a fixed key order. */
 export function propertyOf(task, links) {
   const p = { v: 1, parent: task.parent ?? null, order: task.order ?? 0, duration: task.duration ?? 0 };
@@ -108,7 +118,8 @@ export function changes(loaded, plan, result) {
   for (const t of plan.tasks) {
     if (t.external) continue; // other projects' issues are read, never written
     if (t.id.startsWith('new:')) { create.push({ tmp: t.id, name: t.name, milestone: !!t.milestone }); continue; }
-    const property = propertyOf(t, plan.links), row = result.byId.get(t.id);
+    const row = result.byId.get(t.id), pub = t.excluded ? null : publishedOf(t, row, plan.calendar.dayMinutes);
+    const property = { ...propertyOf(t, plan.links), ...(pub ? { pub } : {}) };
     const start = !t.excluded && row ? row.startDate : t.jira?.start ?? null, due = !t.excluded && row ? row.finishDate : t.jira?.due ?? null;
     const datesChanged = start !== (t.jira?.start ?? null) || due !== (t.jira?.due ?? null), renamed = t.name !== t.jira?.summary;
     if (datesChanged || renamed || JSON.stringify(property) !== JSON.stringify(t.saved)) update.push({ id: t.id, key: t.key, start, due, property, ...(renamed ? { name: t.name } : {}) });

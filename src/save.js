@@ -8,12 +8,13 @@ const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (
 /**
  * Returns { rev, plan, loaded, failed: [{ what, error }] }. Throws (code 'stale') only when someone else saved first;
  * a later failure is reported per chunk, so what did reach Jira is kept and never written twice.
+ * `options` are the schedule options the user saw (absences), so Jira gets exactly the dates on screen.
  */
-export async function saveAll({ call, rev, loaded, plan, onProgress = () => {} }) {
+export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, options = {} }) {
   const begin = await call('beginSave', { rev }), failed = [];
   /** Run one chunk; false when the call itself failed (its items stay pending). */
   const attempt = async (what, fn) => { try { await fn(); return true; } catch (e) { failed.push({ what, error: e.message }); return false; } };
-  let c = changes(loaded, plan, schedule(plan));
+  let c = changes(loaded, plan, schedule(plan, options));
   // New issues are written twice: created, then updated with their dates.
   const total = 2 * c.create.length + c.update.length + c.linkAdd.length + c.linkRemove.length;
   let done = 0;
@@ -28,7 +29,7 @@ export async function saveAll({ call, rev, loaded, plan, onProgress = () => {} }
     step(items.length);
   }
   // New issues now have ids; their dates and planning data are ordinary updates.
-  c = changes(loaded, plan, schedule(plan));
+  c = changes(loaded, plan, schedule(plan, options));
   for (const items of chunks(c.update, 25)) {
     await attempt(items.length + ' issue updates', async () => {
       const res = await call('updateIssues', { rev: begin.rev, items }), bad = new Set(res.failed.map(f => f.id));

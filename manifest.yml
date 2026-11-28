@@ -6,56 +6,13 @@ modules:
       layout: blank
       resource: planner
       resolver:
-        jira:globalPage:
-    - key: pm-planner-portfolio
-      title: Portfolio planner
-      icon: resource:icons;planner.svg
-      layout: blank
-      resource: portfolio
-      resolver:
-        jira:issuePanel:
-    - key: pm-planner-issue
-      title: Plan
-      icon: resource:icons;planner.svg
-      resource: issue
-      resolver:
         function: resolver
-  function: resolver
-  jira:dashboardGadget:
-    - key: pm-planner-gadget
-      title: Project Planner status
-      description: Health, finish date, progress, next milestones and risks of one project plan.
-      thumbnail: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
-      resource: gadget
-      resolver:
-        function: resolver
-      edit:
-        resource: gadget
-  function: resolver
   jira:projectSettingsPage:
     - key: pm-planner-settings
       title: Project Planner
       resource: settings
       resolver:
-        jira:globalPage:
-    - key: pm-planner-portfolio
-      title: Portfolio planner
-      icon: resource:icons;planner.svg
-      layout: blank
-      resource: portfolio
-      resolver:
         function: resolver
-  jira:dashboardGadget:
-    - key: pm-planner-gadget
-      title: Project Planner status
-      description: Health, finish date, progress, next milestones and risks of one project plan.
-      thumbnail: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
-      resource: gadget
-      resolver:
-        function: resolver
-      edit:
-        resource: gadget
-  function: resolver
   jira:globalPage:
     - key: pm-planner-portfolio
       title: Portfolio planner
@@ -74,9 +31,51 @@ modules:
         function: resolver
       edit:
         resource: gadget
+  jira:issuePanel:
+    - key: pm-planner-issue
+      title: Plan
+      icon: resource:icons;planner.svg
+      resource: issue
+      resolver:
+        function: resolver
+  jira:issueAction:
+    - key: pm-planner-action
+      title: Plan in Project Planner
+      resource: issue
+      resolver:
+        function: resolver
+  jira:customField:
+    - key: pm-planner-status
+      name: Schedule status
+      description: Set by Project Planner when a plan is saved — Critical, Late, On track or Done. Use it in JQL.
+      type: string
+      readOnly: true
+    - key: pm-planner-slack
+      name: Total slack (days)
+      description: Set by Project Planner when a plan is saved. Negative means the task threatens a deadline or the finish.
+      type: number
+      readOnly: true
+  trigger:
+    - key: pm-planner-events
+      function: on-jira-event
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+        - avi:jira:deleted:issue
+        - avi:jira:created:issuelink
+        - avi:jira:deleted:issuelink
+  scheduledTrigger:
+    - key: pm-planner-sync
+      function: sync-plans
+      interval: hour
   function:
     - key: resolver
       handler: index.handler
+    - key: on-jira-event
+      handler: index.onJiraEvent
+    - key: sync-plans
+      handler: index.syncPlans
+      timeoutSeconds: 300
 resources:
   - key: planner
     path: dist/planner
