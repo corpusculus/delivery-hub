@@ -42,7 +42,7 @@ Every company deploys Census under its own Forge developer account. Forge bills 
 writes, compute, logs) to whoever owns the app ID, not to the Jira site that installs it, so each copy pays only for itself.
 A small team usually stays inside the free monthly allowance ([Forge pricing](https://developer.atlassian.com/platform/forge/forge-platform-pricing/)).
 
-**For a Jira admin: three steps.**
+**For a Jira admin: three steps.** The full guide, with troubleshooting, is in [INSTALL.md](INSTALL.md).
 
 1. Install **Node.js 22 LTS** from [nodejs.org](https://nodejs.org).
 2. Get the code: `git clone <repository URL>`, or *Code → Download ZIP* and unzip it.
