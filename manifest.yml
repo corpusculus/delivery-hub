@@ -6,13 +6,67 @@ modules:
       layout: blank
       resource: planner
       resolver:
+        jira:globalPage:
+    - key: pm-planner-portfolio
+      title: Portfolio planner
+      icon: resource:icons;planner.svg
+      layout: blank
+      resource: portfolio
+      resolver:
         function: resolver
+  jira:dashboardGadget:
+    - key: pm-planner-gadget
+      title: Project Planner status
+      description: Health, finish date, progress, next milestones and risks of one project plan.
+      thumbnail: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: gadget
+      resolver:
+        function: resolver
+      edit:
+        resource: gadget
+  function: resolver
   jira:projectSettingsPage:
     - key: pm-planner-settings
       title: Project Planner
       resource: settings
       resolver:
+        jira:globalPage:
+    - key: pm-planner-portfolio
+      title: Portfolio planner
+      icon: resource:icons;planner.svg
+      layout: blank
+      resource: portfolio
+      resolver:
         function: resolver
+  jira:dashboardGadget:
+    - key: pm-planner-gadget
+      title: Project Planner status
+      description: Health, finish date, progress, next milestones and risks of one project plan.
+      thumbnail: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: gadget
+      resolver:
+        function: resolver
+      edit:
+        resource: gadget
+  function: resolver
+  jira:globalPage:
+    - key: pm-planner-portfolio
+      title: Portfolio planner
+      icon: resource:icons;planner.svg
+      layout: blank
+      resource: portfolio
+      resolver:
+        function: resolver
+  jira:dashboardGadget:
+    - key: pm-planner-gadget
+      title: Project Planner status
+      description: Health, finish date, progress, next milestones and risks of one project plan.
+      thumbnail: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: gadget
+      resolver:
+        function: resolver
+      edit:
+        resource: gadget
   function:
     - key: resolver
       handler: index.handler
@@ -21,6 +75,10 @@ resources:
     path: dist/planner
   - key: settings
     path: dist/settings
+  - key: portfolio
+    path: dist/portfolio
+  - key: gadget
+    path: dist/gadget
   - key: icons
     path: static/icons
 permissions:

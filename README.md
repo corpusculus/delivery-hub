@@ -1,17 +1,22 @@
 # Project Planner for Jira
 
-Microsoft Project–style planning inside a Jira Cloud project (Atlassian Forge app): WBS grid and Gantt chart, dependency-driven
-scheduling with critical path, baselines, and MS Project XML / CSV / JSON import and export. The plan lives on the Jira issues.
+Microsoft Project–style planning inside Jira Cloud (Atlassian Forge app). The plan lives on the Jira issues.
+
+- **Project planner** (project page): WBS grid and Gantt, network diagram, resources, costs, risks and gates, reports, history and approvals.
+- **Portfolio planner** (global page): health of every project, timeline and milestones, consolidated resources, capacity vs demand,
+  prioritization, objectives (OKRs), portfolio scenarios, resource directory and access.
+- **Dashboard gadget**: one project's health, finish, progress, milestones and risks.
 
 ## See it locally
 
 ```sh
 npm install
-npm run dev        # http://localhost:5173/static/planner/  and  /static/settings/
+npm run dev        # /static/planner/  /static/portfolio/  /static/settings/  /static/gadget/?project=10001
 npm test
 ```
 
-Local mode runs the real backend in the browser against an in-memory Jira (localStorage) holding a fictional ADMS project.
+Local mode runs the real backend in the browser against an in-memory Jira (localStorage) holding two fictional projects
+(ADMS Delivery, SCADA Upgrade) with people, worklogs, RAID items, a cross-project dependency and a portfolio.
 To start over: clear the site's localStorage.
 
 ## Put it in Jira
@@ -31,7 +36,11 @@ See [ADMIN.md](ADMIN.md) for what the app needs from Jira.
 | Dependencies | Jira issue links of one type (default *Blocks*: predecessor *blocks* successor) |
 | Duration, mode, dependency type and lag, WBS parent/order, deadline, progress | Issue property `pmplanner` (hidden, per issue) |
 | Calendar, holidays, scope, field mapping | Forge storage, per project |
-| Baselines (up to 11), saved columns and zoom | Forge storage |
+| Assignments (people, units, primary/backup/contributor, billable), task type, work, constraints, splits, costs, budget, priority, estimate range, stage gate | Issue property `pmplanner` |
+| Risks, assumptions, issues, dependencies, change requests | Jira issues labelled `raid-risk`, `raid-assumption`, `raid-issue`, `raid-dependency`, `change-request` (details in their `pmplanner` property) |
+| People, actual hours, completion dates | Jira users, worklogs, resolution dates |
+| Baselines (up to 11, with approval), scenarios and change requests, change history, saved and shared views | Forge storage, per project |
+| Resource directory (roles, skills, rates, absences), booking requests, templates, portfolio, objectives, demand | Forge storage, site-wide |
 
 Every Jira read and write runs as the signed-in user, so Jira's permissions and issue security decide what each person sees and changes.
 
@@ -39,7 +48,8 @@ Every Jira read and write runs as the signed-in user, so Jira's permissions and 
 
 | Path | Role |
 |---|---|
-| `src/scheduler/` | Engine, no dependencies: working-time calendar, CPM schedule (FS/SS/FF/SF, lag, slack, critical path, roll-ups, warnings), edit commands with undo |
+| `src/scheduler/` | Engine, no dependencies: calendar, CPM schedule (all 8 constraints, finish-date scheduling, splits, absences), commands with undo, `effort` (task types), `resources` (load, leveling, recommendations), `cost` (EVM), `quality` (checks, health, insights), `montecarlo`, `formula`, `recurrence`, `network` |
+| `src/org.js` | Site-wide data: directory, bookings, templates, portfolio, access roles |
 | `src/jira-map.js` | Jira issues ⇄ plan, and what a save must write |
 | `src/service.js` | Backend: settings, revision guard, chunked Jira writes, baselines |
 | `src/index.js` | Forge resolver and Jira REST client |
@@ -47,6 +57,8 @@ Every Jira read and write runs as the signed-in user, so Jira's permissions and 
 | `src/fake-jira.js`, `src/demo.js` | In-memory Jira and demo project for `npm run dev` and tests |
 | `static/planner/` | Planner page: DHTMLX Gantt (MIT) for drawing, `save.js` for the chunked save |
 | `static/settings/` | Project settings page |
+| `static/portfolio/`, `static/gadget/` | Portfolio page, dashboard gadget |
+| `static/common/charts.js` | SVG charts (validated palette, hover titles, table view) |
 
 ## Scheduling rules
 
@@ -57,10 +69,25 @@ Every Jira read and write runs as the signed-in user, so Jira's permissions and 
 - Summary tasks take their dates from their subtasks. Links to or from summary tasks are not allowed.
 - A dependency loop coming from Jira is reported and its closing link ignored; the planner refuses to create one.
 
-## Known limits (P0)
+## Who can do what
+
+| Right | Who |
+|---|---|
+| See and edit a plan | Anyone who can browse/edit the project's issues in Jira (all calls run as the user) |
+| Project settings, approve baselines, gates and change requests, share views, save templates | Project admins |
+| Require approval for plan changes | Project setting: other users' saves become change requests |
+| Resource directory, approve bookings | Resource managers (and Jira admins) |
+| See rates and costs | Finance viewers and resource managers |
+| Edit the portfolio | Portfolio managers |
+
+## Known limits
 
 - Every task is a Jira issue. Removing a task in the planner excludes the issue from the plan; it does not delete it.
-- Edits stay in the browser until **Save**. Save writes only the changed issues, in chunks of 25–50, and lists anything Jira refused. Undo history is cleared after a save.
+- Edits stay in the browser until **Save**. Save writes only the changed issues, in chunks, and lists anything Jira refused. Undo history is cleared after a save.
 - If someone else saved after you loaded, your save is refused (export a JSON backup, reload, restore).
-- No resources, scenarios, portfolio, constraints other than "start no earlier than", or native `.xlsx`/`.mpp` (use CSV and MS Project XML).
-- Up to 5,000 issues per plan.
+- Resource calendars are the project calendar minus each person's absences; per-person working weeks are not modelled. Load is per day.
+- Leveling is a deterministic heuristic, not an optimizer. Portfolio leveling proposes delays; each project applies its own.
+- Split tasks are scheduled with their pauses but drawn as one bar.
+- Portfolio capacity per role assumes 21 working days × 8 h a month per person.
+- No native `.xlsx` or `.mpp` (use CSV and MS Project XML); no connectors outside Jira (Tempo, SAP, Teams); no AI.
+- Up to 5,000 issues per plan and 40 projects per portfolio load.

@@ -1,0 +1,11 @@
+body{background:#fff}
+.top{display:flex;gap:12px;align-items:baseline;padding:12px 18px 4px}
+.top h1{margin:0;font-size:20px}
+.tabs{display:flex;gap:2px;padding:0 12px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:8px 12px;color:var(--muted)}
+.tabs button.active{color:var(--blue);border-bottom-color:var(--blue);font-weight:600}
+.notice{padding:7px 18px;background:#fff7d6}
+.data input,.data select{width:100%;min-width:60px}
+.tl{border:1px solid var(--line);border-radius:6px;overflow:auto}
+.tl text{font-size:11px;fill:#172b4d}.tl .axis{fill:#5e6c84}
+.group-row td{background:#f4f5f7;font-weight:600}
