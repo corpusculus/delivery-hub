@@ -47,11 +47,13 @@ export function findCycle(edges, start) {
 }
 
 /**
- * Schedule a plan. `today` (ISO) drives overdue warnings.
+ * Schedule a plan. Options: `today` (ISO) drives overdue warnings; `absences` (Map resource id → Set of ISO dates)
+ * stops work on days when every resource of a task is away.
  * Returns { byId: Map(id → row), start, finish, warnings, cal } where a row is
  * { start, finish (working minutes), startDate, finishDate, ts, fs (slack minutes), critical, summary, warnings[] }.
  */
-export function schedule(plan, { today } = {}) {
+export function schedule(plan, opts = {}) {
+  const { today } = opts;
   const tasks = plan.tasks.filter(t => !t.excluded), name = id => { const t = byTask.get(id); return t ? (t.key ? t.key + ' ' : '') + t.name : id; };
   const byTask = new Map(tasks.map(t => [t.id, t]));
   const cal = createCalendar(plan.calendar, plan.projectStart);
@@ -87,6 +89,20 @@ export function schedule(plan, { today } = {}) {
   const queue = leaves.filter(t => indeg.get(t.id) === 0).map(t => t.id);
   while (queue.length) { const id = queue.shift(); order.push(id); for (const l of succs.get(id) ?? []) { indeg.set(l.to, indeg.get(l.to) - 1); if (indeg.get(l.to) === 0) queue.push(l.to); } }
 
+  // ---- per-task inputs: constraint, blocked dates (all assigned resources absent), split gaps, leveling delay ----
+  const constraintOf = t => (t.constraint?.type && t.constraint.type !== 'ASAP' ? t.constraint : t.snet ? { type: 'SNET', date: t.snet } : null);
+  const absent = opts.absences ?? new Map(); // resource id → Set of ISO dates
+  const blockedOf = t => {
+    const res = (t.assignments ?? []).filter(a => a.units > 0).map(a => absent.get(a.resource) ?? new Set());
+    if (!res.length || res.some(r => !r.size)) return null;
+    return new Set([...res[0]].filter(d => res.every(r => r.has(d))));
+  };
+  const gaps = t => (t.splits ?? []).reduce((sum, g) => sum + Math.max(0, g.gap ?? 0), 0);
+  const blocked = new Map(leaves.map(t => [t.id, blockedOf(t)]));
+  const endOf = (t, es) => cal.advance(es, dur(t), blocked.get(t.id)) + gaps(t);
+  const startOf = (t, lf) => cal.retreat(lf - gaps(t), dur(t), blocked.get(t.id));
+  const pinned = t => (t.mode === 'manual' && t.start) || ['MSO', 'MFO'].includes(constraintOf(t)?.type) || t.external;
+
   // ---- forward pass: earliest dates ----
   const ES = new Map(), EF = new Map();
   /** Earliest start the links allow, for a task of duration d. */
@@ -99,43 +115,71 @@ export function schedule(plan, { today } = {}) {
     return es;
   };
   for (const id of order) {
-    const t = byTask.get(id), d = dur(t), byLinks = required(id, d, ES, EF);
+    const t = byTask.get(id), d = dur(t) + gaps(t), byLinks = required(id, d, ES, EF), c = constraintOf(t);
     let es;
-    if (t.mode === 'manual' && t.start) {
+    if (t.external) es = cal.toWork(t.start);
+    else if (t.mode === 'manual' && t.start) {
       es = cal.toWork(t.start);
       if (byLinks > es) warn(id, 'Manually scheduled before its predecessors allow (' + cal.dateOf(byLinks) + '). The date is kept.');
-    } else es = Math.max(projectStart, byLinks, t.snet ? cal.toWork(t.snet) : -Infinity);
-    ES.set(id, es); EF.set(id, es + d);
+    } else if (c?.type === 'MSO' || c?.type === 'MFO') {
+      // Hard constraints are kept even against links; the conflict is reported, never hidden.
+      es = c.type === 'MSO' ? cal.toWork(c.date) : cal.toWorkEnd(c.date) - d;
+      if (byLinks > es) warn(id, (c.type === 'MSO' ? 'Must start on ' : 'Must finish on ') + c.date + ' conflicts with its predecessors (earliest ' + cal.dateOf(byLinks) + ').');
+    } else {
+      es = Math.max(projectStart, byLinks);
+      if (c?.type === 'SNET') es = Math.max(es, cal.toWork(c.date));
+      if (c?.type === 'FNET') es = Math.max(es, cal.toWorkEnd(c.date) - d);
+      es += Math.max(0, t.levelDelay ?? 0);
+    }
+    if (dur(t) > 0 && blocked.get(id)) es = cal.advance(es, 0, blocked.get(id)); // don't start on a day nobody can work
+    ES.set(id, es); EF.set(id, endOf(t, es));
   }
-  const finish = Math.max(projectStart, ...order.map(id => EF.get(id)));
+  const earlyFinish = Math.max(projectStart, ...order.map(id => EF.get(id)));
+  // Scheduling from a finish date: everything is planned as late as that date allows.
+  const fromFinish = plan.scheduleFrom === 'finish' && plan.projectFinish;
+  const finish = fromFinish ? cal.toWorkEnd(plan.projectFinish) : earlyFinish;
+  if (fromFinish && earlyFinish > finish) warnings.push('The plan cannot finish by ' + plan.projectFinish + ': its earliest finish is ' + cal.finishDateOf(earlyFinish) + '.');
 
-  // ---- backward pass: latest dates (deadlines pull them in, so a missed deadline gives negative slack) ----
+  // ---- backward pass: latest dates (deadlines and "no later than" constraints pull them in → negative slack when missed) ----
   const LS = new Map(), LF = new Map();
   for (const id of [...order].reverse()) {
-    const t = byTask.get(id), d = dur(t);
+    const t = byTask.get(id), d = dur(t) + gaps(t), c = constraintOf(t);
     let lf = finish;
     if (t.deadline) lf = Math.min(lf, cal.toWorkEnd(t.deadline));
+    if (c?.type === 'FNLT' || c?.type === 'MFO') lf = Math.min(lf, cal.toWorkEnd(c.date));
+    if (c?.type === 'SNLT' || c?.type === 'MSO') lf = Math.min(lf, cal.toWork(c.date) + d);
     for (const l of succs.get(id) ?? []) {
       const v = l.type === 'FS' ? LS.get(l.to) - l.lag : l.type === 'SS' ? LS.get(l.to) - l.lag + d : l.type === 'FF' ? LF.get(l.to) - l.lag : LF.get(l.to) - l.lag + d;
       if (v < lf) lf = v;
     }
-    LF.set(id, lf); LS.set(id, lf - d);
+    LF.set(id, lf); LS.set(id, startOf(t, lf));
   }
 
   // ---- results for leaves ----
   const byId = new Map();
   for (const id of order) {
-    const t = byTask.get(id), es = ES.get(id), ef = EF.get(id), ts = LS.get(id) - es;
+    const t = byTask.get(id), c = constraintOf(t);
+    let es = ES.get(id), ef = EF.get(id);
+    const ts = LS.get(id) - es;
     let fs = finish - ef;
     for (const l of succs.get(id) ?? []) {
       const v = l.type === 'FS' ? ES.get(l.to) - (ef + l.lag) : l.type === 'SS' ? ES.get(l.to) - (es + l.lag) : l.type === 'FF' ? EF.get(l.to) - (ef + l.lag) : EF.get(l.to) - (es + l.lag);
       if (v < fs) fs = v;
     }
+    fs = Math.max(0, Math.min(fs, ts));
+    // As late as possible: use the free slack, so successors don't move. From a finish date: every automatic task goes late.
+    if (!pinned(t) && (c?.type === 'ALAP' || fromFinish)) {
+      const late = fromFinish ? LS.get(id) : es + fs;
+      if (late > es) { es = late; ef = fromFinish ? LF.get(id) : ef + fs; fs = 0; }
+    }
     // A milestone after a predecessor sits on the day the predecessor ends (Friday 17:00, not Monday 09:00), as in MS Project.
     const finishDate = ef > es || preds.has(id) ? cal.finishDateOf(ef) : cal.dateOf(es);
+    const startDate = ef > es || !preds.has(id) ? cal.dateOf(es) : finishDate;
     if (t.deadline && finishDate > t.deadline) warn(id, 'Finishes ' + finishDate + ', after its deadline ' + t.deadline + '.');
-    if (today && !t.done && finishDate < today) warn(id, 'Overdue: planned to finish ' + finishDate + ' and not done.');
-    byId.set(id, { start: es, finish: ef, startDate: ef > es || !preds.has(id) ? cal.dateOf(es) : finishDate, finishDate, ts, fs: Math.max(0, Math.min(fs, ts)), critical: ts <= 0, summary: false, warnings: rowWarn.get(id) ?? [] });
+    if (c?.type === 'SNLT' && startDate > c.date) warn(id, 'Starts ' + startDate + ', after its "start no later than" date ' + c.date + '.');
+    if (c?.type === 'FNLT' && finishDate > c.date) warn(id, 'Finishes ' + finishDate + ', after its "finish no later than" date ' + c.date + '.');
+    if (today && !t.done && !t.external && finishDate < today) warn(id, 'Overdue: planned to finish ' + finishDate + ' and not done.');
+    byId.set(id, { start: es, finish: ef, startDate, finishDate, ts, fs, critical: ts <= 0, summary: false, warnings: rowWarn.get(id) ?? [] });
   }
   // ---- summary roll-up, deepest first ----
   for (const r of [...rows].reverse()) {

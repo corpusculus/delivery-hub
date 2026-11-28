@@ -4,7 +4,10 @@ import { LINK_TYPES, findCycle, tree } from './schedule.js';
 
 export class CommandError extends Error {}
 
-const FIELDS = new Set(['name', 'duration', 'milestone', 'mode', 'start', 'snet', 'deadline', 'progress', 'excluded']);
+const FIELDS = new Set(['name', 'duration', 'milestone', 'mode', 'start', 'snet', 'deadline', 'progress', 'excluded',
+  'constraint', 'taskType', 'effortDriven', 'work', 'assignments', 'splits', 'levelDelay', 'costs', 'budget', 'priority', 'gate', 'range']);
+export const CONSTRAINTS = ['ASAP', 'ALAP', 'SNET', 'SNLT', 'FNET', 'FNLT', 'MSO', 'MFO'];
+const num = v => Number.isFinite(v);
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 function check(field, v) {
@@ -13,7 +16,18 @@ function check(field, v) {
   if (field === 'duration' && !(Number.isFinite(v) && v >= 0)) fail('Duration must be zero or more.');
   if (field === 'progress' && !(Number.isFinite(v) && v >= 0 && v <= 100)) fail('Progress is a percentage from 0 to 100.');
   if (field === 'mode' && !['auto', 'manual'].includes(v)) fail('Mode is automatic or manual.');
-  if (['start', 'snet', 'deadline'].includes(field) && v != null && !(ISO.test(v) && !Number.isNaN(Date.parse(v)))) fail('Enter a date as YYYY-MM-DD.');
+  const date = d => ISO.test(d ?? '') && !Number.isNaN(Date.parse(d));
+  if (['start', 'snet', 'deadline'].includes(field) && v != null && !date(v)) fail('Enter a date as YYYY-MM-DD.');
+  if (v == null) return;
+  if (field === 'constraint' && !(CONSTRAINTS.includes(v.type) && (['ASAP', 'ALAP'].includes(v.type) || date(v.date)))) fail('A constraint needs a type and, except for ASAP/ALAP, a date.');
+  if (field === 'taskType' && !['fixed-units', 'fixed-work', 'fixed-duration'].includes(v)) fail('Task type is fixed units, fixed work or fixed duration.');
+  if (['work', 'levelDelay', 'budget'].includes(field) && !(num(v) && v >= 0)) fail('Enter zero or more.');
+  if (field === 'priority' && !(Number.isInteger(v) && v >= 0 && v <= 1000)) fail('Priority is a whole number from 0 to 1000.');
+  if (field === 'assignments' && !(Array.isArray(v) && v.every(a => a && typeof a.resource === 'string' && num(a.units) && a.units >= 0 && a.units <= 1000 && ['primary', 'backup', 'contributor'].includes(a.role ?? 'contributor')))) fail('Each assignment needs a resource, units from 0 to 1000% and a role.');
+  if (field === 'assignments' && new Set(v.map(a => a.resource)).size !== v.length) fail('A resource is assigned once per task.');
+  if (field === 'splits' && !(Array.isArray(v) && v.every(g => num(g.at) && g.at > 0 && num(g.gap) && g.gap > 0))) fail('A split needs the work done before it and the length of the pause.');
+  if (field === 'costs' && !(Array.isArray(v) && v.every(c => c && String(c.name ?? '').trim() && num(c.amount) && ['fixed', 'material'].includes(c.kind) && (c.date == null || date(c.date))))) fail('Each cost needs a name, an amount and a kind (fixed or material).');
+  if (field === 'range' && !(num(v.low) && num(v.high) && v.low >= 0 && v.low <= 100 && v.high >= 100)) fail('The optimistic duration is up to 100% and the pessimistic at least 100%.');
 }
 
 const isAncestor = (tasks, a, b) => { // is a an ancestor of (or equal to) b?
@@ -38,6 +52,11 @@ export function apply(plan, cmd) {
       const old = task(cmd.id)[cmd.field];
       if (cmd.field === 'excluded' && cmd.value && plan.tasks.some(t => t.parent === cmd.id && !t.excluded)) throw new CommandError('Exclude or move its subtasks first.');
       return { plan: withTask(cmd.id, { [cmd.field]: cmd.value }), undo: { kind: 'set', id: cmd.id, field: cmd.field, value: old } };
+    }
+    case 'patch': { // several fields of one task as one edit (e.g. duration, work and units together)
+      const t = task(cmd.id), old = {};
+      for (const [f, v] of Object.entries(cmd.patch)) { if (!FIELDS.has(f)) throw new CommandError('Unknown field ' + f + '.'); check(f, v); old[f] = t[f]; }
+      return { plan: withTask(cmd.id, cmd.patch), undo: { kind: 'patch', id: cmd.id, patch: old } };
     }
     case 'add': {
       const t = cmd.task;

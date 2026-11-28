@@ -45,5 +45,40 @@ export function createCalendar(cal = DEFAULT_CALENDAR, epochIso) {
   /** Working minute of a wall-clock time (minutes outside the working day are clamped to it). */
   const fromTime = (d, minute) => { const day = dayOf(d), len = before(day + 1) - before(day); return before(day) + Math.max(0, Math.min(len, minute - cal.dayStart)); };
   const isWorking = d => minutesOn(dayOf(d)) > 0;
-  return { toWork, toWorkEnd, dateOf, finishDateOf, timeOf, fromTime, isWorking, dayMinutes: cal.dayMinutes };
+  /**
+   * End of `d` working minutes of work starting at w, skipping `blocked` dates (e.g. days every assigned resource is absent).
+   * Without blocked dates this is w + d.
+   */
+  function advance(w, d, blocked) {
+    if (!blocked?.size) return w + d;
+    let day = dayAt(w, false);
+    for (let guard = 0; guard < 20000; guard++, day++) {
+      const from = Math.max(w, before(day)), to = before(day + 1);
+      if (to <= from || blocked.has(iso(epoch + day * DAY_MS))) continue;
+      if (d <= to - from) return from + d;
+      d -= to - from;
+    }
+    throw new Error('Blocked dates leave no working time.');
+  }
+  /** Start of `d` working minutes of work that must end at w, skipping `blocked` dates. */
+  function retreat(w, d, blocked) {
+    if (!blocked?.size) return w - d;
+    let day = dayAt(w, true);
+    for (let guard = 0; guard < 20000; guard++, day--) {
+      const from = before(day), to = Math.min(w, before(day + 1));
+      if (to <= from || blocked.has(iso(epoch + day * DAY_MS))) continue;
+      if (d <= to - from) return to - d;
+      d -= to - from;
+    }
+    throw new Error('Blocked dates leave no working time.');
+  }
+  /** Working minutes on each date from `from` to `to` (inclusive): [[iso, minutes], …]. */
+  function days(fromIso, toIso) {
+    const out = [];
+    for (let day = dayOf(fromIso), end = dayOf(toIso); day <= end; day++) out.push([iso(epoch + day * DAY_MS), before(day + 1) - before(day)]);
+    return out;
+  }
+  /** First working minute of a date and the minute after its last. */
+  const bounds = d => [before(dayOf(d)), before(dayOf(d) + 1)];
+  return { toWork, toWorkEnd, dateOf, finishDateOf, timeOf, fromTime, isWorking, advance, retreat, days, bounds, dayMinutes: cal.dayMinutes };
 }
