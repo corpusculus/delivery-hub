@@ -10,7 +10,7 @@ export class UserError extends Error {
 /** Reasons a person can give for time off. Only the team manager and the person themselves see them. */
 export const LEAVE_REASONS = ['Vacation', 'Sick leave', 'Personal', 'Training', 'Other'];
 /** Changes a what-if scenario may hold: planning choices, not facts such as a finish or a blocker. */
-export const SCENARIO_KINDS = ['urgent', 'queued', 'timing', 'estimate', 'revise', 'extend', 'leave', 'private'];
+export const SCENARIO_KINDS = ['urgent', 'queued', 'rank', 'timing', 'estimate', 'revise', 'extend', 'leave', 'private'];
 /**
  * Utilization counts from a person's slot labels ('work:<p>', 'buffer:<p>', 'protected', 'free', 'away', 'off').
  * Planned, private and open time count from slot `from` on: the plan does not keep finished work, so the past would look free.
@@ -308,6 +308,14 @@ export function createModel(settings, todayIso) {
         if (t.type != null) next.completed.push({ id: t.id, type: t.type, p: t.p, s: t.s, hours: n * slotH, mult: multiplier(settings, t.p, t.s, t.factors).value, at: todayIso, source: 'relay', est: t.work * slotH, who: t.started.who });
       }
       summary = projects[t.p].name + ' · ' + t.name + ' · ' + (v.kind === 'finish' ? 'Finished in ' + hrs(n) : hrs(effectiveWork(t)) + ' expected + ' + hrs(duration(t) - effectiveWork(t)) + ' buffer');
+    } else if (v.kind === 'rank') {
+      // Priority: the task moves just before (or after) another one. Ranks are renumbered so they stay whole numbers however often tasks move.
+      const t = task(v.taskId), to = task(v.to);
+      if (t === to || t.actual != null) throw new UserError('Drop the task on another task in the queue.');
+      const order = next.tasks.filter(x => x !== t).sort((a, b) => a.rank - b.rank);
+      order.splice(order.indexOf(to) + (v.after ? 1 : 0), 0, t);
+      order.forEach((x, i) => { x.rank = i; });
+      summary = projects[t.p].name + ' · ' + t.name + ' · Priority ' + (order.indexOf(t) + 1) + ' of ' + order.length;
     } else if (v.kind === 'urgent' || v.kind === 'queued') {
       const p = Number(v.p), s = Number(v.s), type = Number(v.type), name = text(v.name, 70);
       if (!projects[p] || projects[p].archived) throw new UserError('Choose a project.');

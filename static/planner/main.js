@@ -284,11 +284,11 @@ function queueView() {
     return '<section class="lane-panel ' + cls + '"><h2><i></i>' + label + ' <span>' + list.length + '</span></h2>' + list.slice(0, 2).map(tile).join('') + (list.length > 2 ? '<details><summary class="more-summary">Show ' + (list.length - 2) + ' more</summary>' + list.slice(2).map(tile).join('') + '</details>' : '') + (list.length ? '' : '<p class="lane-empty">' + empty + '</p>') + '</section>';
   }
   function row(t) {
-    const x = plan.get(t.id);
-    return '<tr><td><button class="link" data-task="' + t.id + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + keyTag(t) + '</small></td><td>' + esc(who(x.who).name) + (assigneeNote(t, x) ? '<small class="meta-line">⚠ ' + esc(assigneeNote(t, x)) + '</small>' : '') + '</td><td>' + span(x.start, x.end - 1) + '</td><td>' + pill(statusOf(t)) + '</td></tr>';
+    const x = plan.get(t.id), drag = role === 'team' && !t.started && t.actual == null ? ' draggable="true" data-drag="' + t.id + '" title="Drag to change its priority (or Alt+↑/↓)"' : '';
+    return '<tr data-row="' + t.id + '"' + drag + '><td><button class="link" data-task="' + t.id + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + keyTag(t) + '</small></td><td>' + esc(who(x.who).name) + (assigneeNote(t, x) ? '<small class="meta-line">⚠ ' + esc(assigneeNote(t, x)) + '</small>' : '') + '</td><td>' + span(x.start, x.end - 1) + '</td><td>' + pill(statusOf(t)) + '</td></tr>';
   }
   const table = group => '<div class="scroll"><table class="data"><thead><tr><th>Task and system</th><th>Owner</th><th>Work window</th><th>State</th></tr></thead><tbody>' + group.map(row).join('') + '</tbody></table></div>';
-  return '<div class="queue-tools"><label>Team member <select id="personFilter">' + options([['all', 'Everyone'], ...active(people).map(([p, i]) => [i, p.name])], personFilter) + '</select></label></div><div class="swimlanes">' + lane('In progress', 'running', running, 'No active work for this selection.') + lane('Next to start', 'ready', ready, 'Upcoming work is waiting for capacity or a prerequisite.') + lane('Waiting', 'waiting', waiting, 'No external blockers recorded.') + '</div><section class="panel"><div class="section-head"><div><h2>Portfolio queue</h2><p>Tasks in priority order, including dependent work.</p></div><span class="sub">' + items.length + ' tasks</span></div>' + (items.length ? table(items.slice(0, 5)) : '<p class="empty">No tasks yet. ' + (me.demo ? '' : 'Use Refresh from Jira, or add a task.') + '</p>') + (items.length > 5 ? '<details><summary class="more-summary">Show remaining ' + (items.length - 5) + ' tasks</summary>' + table(items.slice(5)) + '</details>' : '') + '</section>';
+  return '<div class="queue-tools"><label>Team member <select id="personFilter">' + options([['all', 'Everyone'], ...active(people).map(([p, i]) => [i, p.name])], personFilter) + '</select></label></div><div class="swimlanes">' + lane('In progress', 'running', running, 'No active work for this selection.') + lane('Next to start', 'ready', ready, 'Upcoming work is waiting for capacity or a prerequisite.') + lane('Waiting', 'waiting', waiting, 'No external blockers recorded.') + '</div><section class="panel"><div class="section-head"><div><h2>Portfolio queue</h2><p>Tasks in priority order, including dependent work.' + (role === 'team' ? ' Drag a task to change its priority.' : '') + '</p></div><span class="sub">' + items.length + ' tasks</span></div>' + (items.length ? table(items.slice(0, 5)) : '<p class="empty">No tasks yet. ' + (me.demo ? '' : 'Use Refresh from Jira, or add a task.') + '</p>') + (items.length > 5 ? '<details><summary class="more-summary">Show remaining ' + (items.length - 5) + ' tasks</summary>' + table(items.slice(5)) + '</details>' : '') + '</section>';
 }
 
 function taskDetail(id) {
@@ -944,8 +944,20 @@ document.addEventListener('dragstart', e => {
   const id = e.target.closest?.('[data-drag]')?.dataset.drag;
   if (id) { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move'; }
 });
-const clearDrop = () => document.querySelectorAll('.drop-here').forEach(x => x.classList.remove('drop-here'));
+const clearDrop = () => document.querySelectorAll('.drop-here, .drop-after').forEach(x => x.classList.remove('drop-here', 'drop-after'));
+/** Work queue: a row dropped on the lower half of another row goes after it, else before it. */
+const below = (row, e) => { const r = row.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
+const rankTo = (id, row, after) => {
+  try { preview({ kind: 'rank', taskId: id, to: row.dataset.row, after }); }
+  catch (err) { modal('Priority not changed', '<p>' + esc(err.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>'); }
+};
 document.addEventListener('dragover', e => {
+  const row = role === 'team' && e.target.closest?.('tr[data-row]');
+  if (row) {
+    e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+    clearDrop(); row.classList.add(below(row, e) ? 'drop-after' : 'drop-here');
+    return;
+  }
   const lane = role === 'team' && e.target.closest?.('.lane[data-who]');
   if (!lane) return;
   e.preventDefault(); e.dataTransfer.dropEffect = 'move';
@@ -953,14 +965,27 @@ document.addEventListener('dragover', e => {
 });
 document.addEventListener('dragend', clearDrop);
 document.addEventListener('drop', e => {
-  const lane = e.target.closest?.('.lane[data-who]'), id = e.dataTransfer.getData('text/plain');
+  const lane = e.target.closest?.('.lane[data-who]'), row = e.target.closest?.('tr[data-row]'), id = e.dataTransfer.getData('text/plain');
   clearDrop();
+  if (role === 'team' && row && state.tasks.some(t => t.id === id)) {
+    e.preventDefault();
+    if (row.dataset.row !== id) rankTo(id, row, below(row, e));
+    return;
+  }
   if (role !== 'team' || !lane || !state.tasks.some(t => t.id === id)) return;
   e.preventDefault();
   const r = lane.getBoundingClientRect(), slot = Number(lane.dataset.start) + Math.floor((e.clientX - r.left) / r.width * Number(lane.dataset.cols)), day = Math.floor(slot / spd);
   if (day * spd + spd <= M.now) return announce('Drop the task on today or a later day.');
   try { preview({ kind: 'timing', taskId: id, stamp: M.cal.isoOfDay(day), prefer: lane.dataset.who }); }
   catch (err) { modal('Task not moved', '<p>' + esc(err.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>'); }
+});
+// Keyboard alternative to dragging in the work queue: Alt+Up / Alt+Down on a task moves it one place.
+document.addEventListener('keydown', e => {
+  const row = role === 'team' && e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key) && e.target.closest?.('tr[data-drag]');
+  if (!row) return;
+  const rows = [...document.querySelectorAll('tr[data-row]')], i = rows.indexOf(row), to = rows[e.key === 'ArrowUp' ? i - 1 : i + 1];
+  e.preventDefault();
+  if (to) rankTo(row.dataset.drag, to, e.key === 'ArrowDown');
 });
 
 load();

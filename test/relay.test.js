@@ -31,6 +31,16 @@ describe('scheduler', () => {
     for (const t of state.tasks) if (!t.started && Number.isFinite(plan.get(t.id).start)) expect(plan.get(t.id).start).toBeGreaterThanOrEqual(now);
   });
 
+  it('moves a task before or after another in the priority order', () => {
+    const settings = sampleSettings(), M = createModel(settings, TODAY), state = sampleState(settings);
+    const order = s => s.tasks.slice().sort((a, b) => a.rank - b.rank).map(t => t.id), ids = order(state), [first, second] = ids, last = ids.at(-1);
+    const { next } = M.applyOp(state, { kind: 'draft', v: { kind: 'rank', taskId: last, to: first } }, { person: 0 });
+    expect(order(next).slice(0, 2)).toEqual([last, first]);
+    expect(next.tasks.map(t => t.rank).sort((a, b) => a - b)).toEqual(ids.map((_, i) => i)); // renumbered, whole numbers
+    expect(order(M.applyOp(next, { kind: 'draft', v: { kind: 'rank', taskId: last, to: second, after: true } }, { person: 0 }).next).slice(0, 3)).toEqual([first, second, last]);
+    expect(() => M.makeDraft(state, M.schedule(state), { kind: 'rank', taskId: first, to: first })).toThrow(/another task/);
+  });
+
   it('applies a previewed change and records finished work as history', () => {
     const settings = sampleSettings(), M = createModel(settings, TODAY), state = sampleState(settings);
     const { next } = M.applyOp(state, { kind: 'draft', v: { kind: 'finish', taskId: 'a2', hours: 12 } }, { person: 2 });
