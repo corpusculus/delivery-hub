@@ -7,10 +7,25 @@ const keyNumber = key => Number(String(key ?? '').split('-').pop()) || 0;
 const isoOrNull = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
 
 /** Jira fields the planner reads. */
-export const issueFields = settings => ['summary', 'status', 'assignee', 'parent', 'duedate', 'issuetype', 'timeoriginalestimate', 'timespent', 'issuelinks', ...(settings.startField ? [settings.startField] : [])];
+export const issueFields = settings => ['summary', 'status', 'assignee', 'parent', 'duedate', 'issuetype', 'timeoriginalestimate', 'timespent', 'issuelinks', 'labels', 'resolutiondate', 'components', 'fixVersions', 'priority', 'created', ...(settings.startField ? [settings.startField] : [])];
+/** Planning fields kept in the issue property besides the basics. */
+const EXTRA = ['constraint', 'taskType', 'effortDriven', 'work', 'assignments', 'splits', 'levelDelay', 'costs', 'budget', 'priority', 'gate', 'range'];
+/** Labels that make an issue a RAID item or change request instead of a scheduled task. */
+export const RAID_LABELS = { 'raid-risk': 'risk', 'raid-assumption': 'assumption', 'raid-issue': 'issue', 'raid-dependency': 'dependency', 'change-request': 'change' };
+export const raidKind = issue => { for (const l of issue.fields?.labels ?? []) if (RAID_LABELS[l]) return RAID_LABELS[l]; return /^(risk|change request)$/i.test(issue.fields?.issuetype?.name ?? '') ? (/^risk$/i.test(issue.fields.issuetype.name) ? 'risk' : 'change') : null; };
+
+/** RAID items and change requests (Jira issues) → [{ id, key, kind, name, status, done, assignee, created, probability, impact, mitigation, tasks }]. */
+export function toRaid(issues) {
+  return issues.filter(raidKind).map(i => {
+    const f = i.fields ?? {}, p = i.properties?.[PROPERTY]?.raid ?? {};
+    return { id: String(i.id), key: i.key, kind: raidKind(i), name: f.summary ?? i.key, status: f.status?.name ?? '', done: f.status?.statusCategory?.key === 'done', assignee: f.assignee?.displayName ?? '', created: String(f.created ?? '').slice(0, 10), duedate: f.duedate ?? null,
+      probability: p.probability ?? null, impact: p.impact ?? null, mitigation: p.mitigation ?? '', tasks: p.tasks ?? [], cost: p.cost ?? null, days: p.days ?? null, saved: i.properties?.[PROPERTY] ?? null };
+  });
+}
 
 /** Search issues (as returned by /search/jql with properties) → plan { tasks, links }. */
 export function toPlan(issues, settings) {
+  issues = issues.filter(i => !raidKind(i));
   const cal = createCalendar(settings.calendar, settings.projectStart), ids = new Set(issues.map(i => String(i.id)));
   const tasks = issues.map(issue => {
     const f = issue.fields ?? {}, p = issue.properties?.[PROPERTY] ?? null;
@@ -25,8 +40,11 @@ export function toPlan(issues, settings) {
       duration: p?.duration ?? guess, milestone: p?.milestone ?? false, mode: p?.mode ?? 'auto',
       start: p?.start ?? undefined, snet: p ? p.snet ?? undefined : start ?? undefined, deadline: p?.deadline ?? undefined,
       progress: p?.progress ?? 0, excluded: p?.excluded ?? false,
-      done: f.status?.statusCategory?.key === 'done', status: f.status?.name ?? '', assignee: f.assignee?.displayName ?? '',
+      done: f.status?.statusCategory?.key === 'done', statusCategory: f.status?.statusCategory?.key ?? 'new', status: f.status?.name ?? '', assignee: f.assignee?.displayName ?? '',
       estimate: f.timeoriginalestimate > 0 ? Math.round(f.timeoriginalestimate / 60) : 0, spent: f.timespent > 0 ? Math.round(f.timespent / 60) : 0,
+      labels: f.labels ?? [], components: (f.components ?? []).map(c => c.name), versions: (f.fixVersions ?? []).map(v => v.name), jiraPriority: f.priority?.name ?? '',
+      resolved: f.resolutiondate ? String(f.resolutiondate).slice(0, 10) : null, created: f.created ? String(f.created).slice(0, 10) : null,
+      ...Object.fromEntries(EXTRA.filter(k => p?.[k] !== undefined).map(k => [k, p[k]])),
       jira: { start, due, summary: f.summary ?? issue.key }, saved: p
     };
   });
@@ -42,6 +60,28 @@ export function toPlan(issues, settings) {
   return { tasks, links };
 }
 
+/**
+ * Predecessors in other projects (cross-project dependencies): links of the dependency type whose source issue is not in the plan.
+ * Returns [{ from (external issue id), to, type, lag, jiraId }].
+ */
+export function externalLinks(issues, settings) {
+  const ids = new Set(issues.map(i => String(i.id))), out = [];
+  for (const issue of issues.filter(i => !raidKind(i)))
+    for (const l of issue.fields?.issuelinks ?? []) {
+      if (l.type?.name !== settings.linkType || !l.inwardIssue || ids.has(String(l.inwardIssue.id))) continue;
+      const extra = issue.properties?.[PROPERTY]?.preds?.[l.inwardIssue.id] ?? {};
+      out.push({ from: String(l.inwardIssue.id), to: String(issue.id), type: extra.type ?? 'FS', lag: extra.lag ?? 0, jiraId: String(l.id) });
+    }
+  return out;
+}
+
+/** An issue of another project as a fixed, read-only task, placed by its published Jira dates. */
+export function toExternal(issue, settings, cal) {
+  const f = issue.fields ?? {}, start = isoOrNull(f[settings.startField]) ?? isoOrNull(f.duedate) ?? settings.projectStart, due = isoOrNull(f.duedate) ?? start;
+  return { id: String(issue.id), key: issue.key, name: f.summary ?? issue.key, external: true, parent: null, order: 1e9, mode: 'manual', start, duration: due >= start ? cal.toWorkEnd(due) - cal.toWork(start) : 0,
+    done: f.status?.statusCategory?.key === 'done', status: f.status?.name ?? '', jira: { start, due, summary: f.summary } };
+}
+
 /** The `pmplanner` property of a task: only what differs from the defaults, in a fixed key order. */
 export function propertyOf(task, links) {
   const p = { v: 1, parent: task.parent ?? null, order: task.order ?? 0, duration: task.duration ?? 0 };
@@ -51,6 +91,7 @@ export function propertyOf(task, links) {
   if (task.deadline) p.deadline = task.deadline;
   if (task.progress) p.progress = task.progress;
   if (task.excluded) p.excluded = true;
+  for (const k of EXTRA) if (task[k] !== undefined && task[k] !== null && task[k] !== false && !(Array.isArray(task[k]) && !task[k].length) && !(k === 'constraint' && task[k].type === 'ASAP')) p[k] = task[k];
   const preds = {};
   for (const l of links) if (l.to === task.id && (l.type !== 'FS' || l.lag)) preds[l.from] = { type: l.type, lag: l.lag };
   if (Object.keys(preds).length) p.preds = preds;
@@ -65,6 +106,7 @@ export function propertyOf(task, links) {
 export function changes(loaded, plan, result) {
   const create = [], update = [];
   for (const t of plan.tasks) {
+    if (t.external) continue; // other projects' issues are read, never written
     if (t.id.startsWith('new:')) { create.push({ tmp: t.id, name: t.name, milestone: !!t.milestone }); continue; }
     const property = propertyOf(t, plan.links), row = result.byId.get(t.id);
     const start = !t.excluded && row ? row.startDate : t.jira?.start ?? null, due = !t.excluded && row ? row.finishDate : t.jira?.due ?? null;

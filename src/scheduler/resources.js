@@ -18,7 +18,7 @@ export function absenceMap(resources) {
 }
 
 /** Working minutes of [start, finish) that fall on each date: [[iso, minutes], …]. */
-function spread(cal, start, finish, startDate, finishDate) {
+export function spread(cal, start, finish, startDate, finishDate) {
   if (finish <= start) return [];
   return cal.days(startDate, finishDate).map(([d]) => { const [a, b] = cal.bounds(d); return [d, Math.max(0, Math.min(b, finish) - Math.max(a, start))]; }).filter(x => x[1] > 0);
 }

@@ -1,10 +1,15 @@
 // In-memory Jira with the same interface as the Forge client (src/index.js), for `npm run dev` and tests.
-// `data` = { issues: [{ id, key, fields, properties }], links: [{ id, from, to, type }], next }. `save` is called after each change.
+// `data` = { issues: [{ id, key, fields, properties, worklogs? }], links: [{ id, from, to, type }], projects?, users?, next }.
+// `save` is called after each change. Issues without fields.project belong to the first project.
 export const START_FIELD = 'customfield_10015';
 const LINK_TYPES = [{ name: 'Blocks', inward: 'is blocked by', outward: 'blocks' }, { name: 'Relates', inward: 'relates to', outward: 'relates to' }];
 const ISSUE_TYPES = [{ id: '10001', name: 'Task' }, { id: '10002', name: 'Epic' }, { id: '10003', name: 'Milestone' }, { id: '10004', name: 'Sub-task', subtask: true }];
 
+export const DEMO_USERS = ['Ana Horvat', 'Marko Babić', 'Ivana Kovač', 'Luka Novak', 'Petra Jurić', 'Tomislav Perić'].map((n, i) => ({ accountId: 'u' + (i + 1), displayName: n }));
+
 export function createFakeJira(data, { save = () => {}, fail = new Set(), projectKey = 'ADMS' } = {}) {
+  const projects = data.projects ?? [{ id: '10000', key: projectKey, name: 'ADMS Delivery' }];
+  const projectOf = i => i.fields.project?.id ?? projects[0].id;
   const byId = id => data.issues.find(i => i.id === String(id)) ?? (() => { throw new Error('Issue does not exist or you do not have permission to see it.'); })();
   const view = issue => ({
     ...issue,
@@ -18,11 +23,12 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
   });
   const changed = () => save(data);
   return {
-    async search({ jql, maxResults = 50, nextPageToken }) {
-      const ids = /id in \(([^)]*)\)/.exec(jql)?.[1].split(',').map(s => s.trim());
-      const all = data.issues.filter(i => !ids || ids.includes(i.id)), from = Number(nextPageToken ?? 0), page = all.slice(from, from + maxResults);
+    async search({ jql, maxResults = 50, nextPageToken, fields }) {
+      const ids = /id in \(([^)]*)\)/.exec(jql)?.[1].split(',').map(s => s.trim()), project = /project = (\d+)/.exec(jql)?.[1];
+      const all = data.issues.filter(i => (!ids || ids.includes(i.id)) && (!project || projectOf(i) === project) && (!/timespent > 0/.test(jql) || i.fields.timespent > 0)), from = Number(nextPageToken ?? 0), page = all.slice(from, from + maxResults);
       const more = from + maxResults < all.length;
-      return { issues: structuredClone(page.map(view)), isLast: !more, ...(more ? { nextPageToken: String(from + maxResults) } : {}) };
+      const shown = page.map(i => { const v = view(i), w = i.worklogs ?? []; if (fields?.includes('worklog')) v.fields.worklog = { total: w.length, maxResults: 20, worklogs: w.slice(0, 20) }; return v; });
+      return { issues: structuredClone(shown), isLast: !more, ...(more ? { nextPageToken: String(from + maxResults) } : {}) };
     },
     async editIssue(id, { fields = {}, properties = [] }) {
       const issue = byId(id);
@@ -36,10 +42,11 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
       const issues = [], errors = [];
       updates.forEach((u, n) => {
         if (!u.fields.summary) return errors.push({ failedElementNumber: n, elementErrors: { errors: { summary: 'You must specify a summary of the issue.' } } });
-        const id = String(data.next++), key = projectKey + '-' + (Math.max(0, ...data.issues.map(i => Number(i.key.split('-')[1]))) + 1);
+        const id = String(data.next++);
         const type = ISSUE_TYPES.find(t => t.id === u.fields.issuetype?.id) ?? ISSUE_TYPES[0];
-        data.issues.push({ id, key, fields: { summary: u.fields.summary, issuetype: { name: type.name }, status: { name: 'To Do', statusCategory: { key: 'new' } }, duedate: null, [START_FIELD]: null }, properties: {} });
-        issues.push({ id, key });
+        const project = projects.find(p => p.id === u.fields.project?.id) ?? projects[0];
+        data.issues.push({ id, key: project.key + '-' + (Math.max(0, ...data.issues.filter(i => projectOf(i) === project.id).map(i => Number(i.key.split('-')[1]))) + 1), fields: { project: { id: project.id }, summary: u.fields.summary, labels: u.fields.labels ?? [], issuetype: { name: type.name }, status: { name: 'To Do', statusCategory: { key: 'new' } }, duedate: u.fields.duedate ?? null, [START_FIELD]: null, created: new Date().toISOString() }, properties: Object.fromEntries((u.properties ?? []).map(p => [p.key, p.value])) });
+        issues.push({ id, key: data.issues.at(-1).key });
       });
       changed();
       return { issues, errors };
@@ -57,6 +64,11 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
     fields: async () => [{ id: START_FIELD, name: 'Start date', schema: { type: 'date' } }, { id: 'duedate', name: 'Due date', schema: { type: 'date' } }, { id: 'customfield_10020', name: 'Target end', schema: { type: 'date' } }],
     linkTypes: async () => LINK_TYPES,
     issueTypes: async () => ISSUE_TYPES,
-    canBrowse: async ids => new Set(ids.map(String))
+    canBrowse: async ids => new Set(ids.map(String)),
+    worklogs: async id => byId(id).worklogs ?? [],
+    users: async query => DEMO_USERS.filter(u => u.displayName.toLowerCase().includes(String(query).toLowerCase())),
+    projects: async (query = '') => projects.filter(p => (p.name + p.key).toLowerCase().includes(query.toLowerCase())),
+    isSiteAdmin: async () => true,
+    canBrowseProject: async id => projects.some(p => p.id === String(id))
   };
 }

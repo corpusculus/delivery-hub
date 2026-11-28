@@ -1,5 +1,5 @@
 // Fictional ADMS implementation project for `npm run dev`. Jira dates are published from the engine so the demo opens with no pending changes.
-import { START_FIELD } from './fake-jira.js';
+import { START_FIELD, DEMO_USERS } from './fake-jira.js';
 import { toPlan, propertyOf } from './jira-map.js';
 import { schedule } from './scheduler/schedule.js';
 import { DEFAULT_CALENDAR } from './scheduler/calendar.js';
@@ -38,33 +38,59 @@ const ROWS = [
   ['5.4', 1, 'Hypercare', 10, 'To Do', 'Ivana Kovač', '5.3']
 ];
 
-export function demoJira() {
-  const settings = demoSettings(), issues = [], links = [], idOf = new Map();
-  let next = 10100;
-  ROWS.forEach(([ref, level, name, days, status = 'To Do', assignee = '', , extra = {}], i) => {
-    const id = String(next++), parentRef = level ? ref.split('.').slice(0, -1).join('.') : null;
+const SCU_ROWS = [
+  ['1', 0, 'SCADA upgrade'],
+  ['1.1', 1, 'Hardware delivery', 10, 'In Progress', 'Tomislav Perić', '', { spent: 20 }],
+  ['1.2', 1, 'RTU firmware update', 8, 'To Do', 'Luka Novak', '1.1'],
+  ['1.3', 1, 'Front-end migration', 12, 'To Do', 'Luka Novak', '1.2'],
+  ['1.4', 1, 'Integration test with ADMS', 5, 'To Do', 'Marko Babić', '1.3'],
+  ['1.5', 1, 'Upgrade complete', 0, 'To Do', 'Tomislav Perić', '1.4', { deadline: '2027-03-15' }]
+];
+const RAID = [
+  ['raid-risk', 'Vendor SCADA interface specification late', 'Ivana Kovač', { probability: 4, impact: 4, mitigation: 'Weekly vendor call; build against draft spec.', cost: 15000, days: 10, tasks: ['3.2'] }],
+  ['raid-risk', 'Key network engineer unavailable in January', 'Ana Horvat', { probability: 2, impact: 5, mitigation: 'Cross-train backup engineer.', days: 5, tasks: ['3.1'] }],
+  ['raid-risk', 'GIS data quality below expectation', 'Ivana Kovač', { probability: 3, impact: 3, mitigation: 'Data quality sprint before configuration.', cost: 8000, tasks: ['3.1'] }],
+  ['raid-assumption', 'Customer provides test environment by December', 'Ana Horvat', {}],
+  ['raid-issue', 'Firewall rules for SCADA link not approved', 'Luka Novak', { probability: 5, impact: 3, tasks: ['3.2'] }],
+  ['change-request', 'Add DER hosting capacity module', 'Ana Horvat', { cost: 42000, days: 15 }]
+];
+
+const userId = name => DEMO_USERS.find(u => u.displayName === name)?.accountId;
+const isoAdd = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+
+/** One demo project's issues and links (ids from `state.next`). */
+function buildProject(state, project, rows, settings) {
+  const issues = [], links = [], idOf = new Map();
+  rows.forEach(([ref, level, name, days, status = 'To Do', assignee = '', , extra = {}], i) => {
+    const id = String(state.next++), parentRef = level ? ref.split('.').slice(0, -1).join('.') : null, who = userId(assignee);
     idOf.set(ref, id);
+    const worklogs = extra.spent ? Array.from({ length: Math.ceil(extra.spent / 8) }, (_, k) => ({ author: { accountId: who }, started: isoAdd(settings.projectStart, k + i) + 'T09:00:00.000+0000', timeSpentSeconds: Math.min(8, extra.spent - k * 8) * 3600 })) : [];
+    const backup = ['Ivana Kovač', 'Luka Novak'].includes(assignee) && days > 5 ? [{ resource: assignee === 'Luka Novak' ? 'u6' : 'u1', units: 0, role: 'backup' }] : [];
     issues.push({
-      id, key: 'ADMS-' + (i + 1),
+      id, key: project.key + '-' + (i + 1), worklogs,
       fields: {
-        summary: name, issuetype: { name: level ? (days === 0 ? 'Milestone' : 'Task') : 'Epic' },
+        project: { id: project.id }, summary: name, issuetype: { name: level ? (days === 0 ? 'Milestone' : 'Task') : 'Epic' }, labels: [],
         status: { name: status, statusCategory: { key: status === 'Done' ? 'done' : status === 'In Progress' ? 'indeterminate' : 'new' } },
-        assignee: assignee ? { displayName: assignee } : null, duedate: null, [START_FIELD]: null,
+        assignee: assignee ? { displayName: assignee, accountId: who } : null, duedate: null, [START_FIELD]: null, created: settings.projectStart + 'T08:00:00.000+0000',
+        resolutiondate: status === 'Done' ? isoAdd(settings.projectStart, i + days) + 'T16:00:00.000+0000' : null,
         timeoriginalestimate: days ? days * 8 * 3600 : null, timespent: extra.spent ? extra.spent * 3600 : null
       },
-      properties: { pmplanner: { v: 1, parent: parentRef ? idOf.get(parentRef) : null, order: i, duration: (days ?? 0) * D, ...(days === 0 ? { milestone: true } : {}), ...(extra.deadline ? { deadline: extra.deadline } : {}), ...(status === 'In Progress' ? { progress: 40 } : {}) } }
+      properties: { pmplanner: { v: 1, parent: parentRef ? idOf.get(parentRef) : null, order: i, duration: (days ?? 0) * D, ...(days === 0 ? { milestone: true } : {}), ...(extra.deadline ? { deadline: extra.deadline } : {}), ...(status === 'In Progress' ? { progress: 40 } : {}),
+        ...(who && days ? { assignments: [{ resource: who, units: 100, role: 'primary' }, ...backup], work: days * D } : {}),
+        ...(name === 'Factory acceptance test' ? { costs: [{ name: 'FAT venue and travel', amount: 6500, kind: 'fixed' }] } : {}),
+        ...(name === 'Hardware delivery' ? { costs: [{ name: 'RTU hardware', amount: 48000, kind: 'material' }] } : {}),
+        ...(name === 'Design approved' || name === 'Site acceptance passed' ? { gate: { status: name === 'Design approved' ? 'pending' : 'pending' } } : {}) } }
     });
   });
-  ROWS.forEach(([ref, , , , , , deps = '']) => {
+  rows.forEach(([ref, , , , , , deps = '']) => {
     for (const d of deps.split(',').filter(Boolean)) {
       const [, pred, type = 'FS', lag = '0'] = /^([\d.]+)(FS|SS|FF|SF)?([+-]\d+)?$/.exec(d);
       const from = idOf.get(pred), to = idOf.get(ref);
-      links.push({ id: String(next++), from, to, type: 'Blocks' });
+      links.push({ id: String(state.next++), from, to, type: 'Blocks' });
       if (type !== 'FS' || Number(lag)) issues.find(i => i.id === to).properties.pmplanner.preds = { ...issues.find(i => i.id === to).properties.pmplanner.preds, [from]: { type, lag: Number(lag) * D } };
     }
   });
   // Publish the schedule into the Jira date fields.
-  const data = { issues, links, next };
   const plan = { projectStart: settings.projectStart, calendar: settings.calendar, ...toPlan(issues.map(i => ({ ...i, fields: { ...i.fields, issuelinks: links.filter(l => l.from === i.id).map(l => ({ id: l.id, type: { name: 'Blocks' }, outwardIssue: { id: l.to } })) } })), settings) };
   const result = schedule(plan);
   for (const t of plan.tasks) {
@@ -72,5 +98,39 @@ export function demoJira() {
     issue.fields[START_FIELD] = row.startDate; issue.fields.duedate = row.finishDate;
     issue.properties.pmplanner = propertyOf(t, plan.links);
   }
-  return data;
+  return { issues, links, idOf };
+}
+
+export const DEMO_PROJECTS = [{ id: DEMO_PROJECT, key: 'ADMS', name: 'ADMS Delivery' }, { id: '10001', key: 'SCU', name: 'SCADA Upgrade' }];
+export const demoSettings2 = () => ({ ...demoSettings(), projectStart: '2026-12-01', priority: 700, budget: 90000 });
+
+export function demoJira() {
+  const state = { next: 10100 };
+  const adms = buildProject(state, DEMO_PROJECTS[0], ROWS, demoSettings()), scu = buildProject(state, DEMO_PROJECTS[1], SCU_ROWS, demoSettings2());
+  // RAID log and change requests: Jira issues with a label in the ADMS project.
+  const raid = RAID.map(([label, name, owner, r], i) => ({ id: String(state.next++), key: 'ADMS-' + (ROWS.length + i + 1), worklogs: [],
+    fields: { project: { id: DEMO_PROJECT }, summary: name, labels: [label], issuetype: { name: label === 'change-request' ? 'Task' : 'Task' }, status: { name: 'Open', statusCategory: { key: 'new' } }, assignee: { displayName: owner, accountId: userId(owner) }, created: '2026-11-20T09:00:00.000+0000', duedate: null },
+    properties: { pmplanner: { v: 1, raid: { probability: r.probability ?? null, impact: r.impact ?? null, mitigation: r.mitigation ?? '', cost: r.cost ?? null, days: r.days ?? null, tasks: (r.tasks ?? []).map(ref => adms.idOf.get(ref)) } } } }));
+  // Cross-project dependency: the SCADA integration test waits for the ADMS SCADA interface.
+  const links = [...adms.links, ...scu.links, { id: String(state.next++), from: adms.idOf.get('3.2'), to: scu.idOf.get('1.4'), type: 'Blocks' }];
+  return { issues: [...adms.issues, ...scu.issues, ...raid], links, next: state.next, projects: DEMO_PROJECTS };
+}
+
+/** Resource directory and portfolio for the local preview. */
+export function demoOrg() {
+  const role = { 'Ana Horvat': 'Project manager', 'Marko Babić': 'Test engineer', 'Ivana Kovač': 'Network engineer', 'Luka Novak': 'SCADA engineer', 'Petra Jurić': 'OMS consultant', 'Tomislav Perić': 'SCADA engineer' };
+  const skills = { 'Ivana Kovač': [['Network model', 5], ['GIS', 4]], 'Luka Novak': [['SCADA', 5], ['ICCP', 4]], 'Tomislav Perić': [['SCADA', 3], ['RTU', 5]], 'Petra Jurić': [['OMS', 5]], 'Marko Babić': [['Testing', 4], ['SCADA', 2]], 'Ana Horvat': [['Planning', 5]] };
+  const resources = DEMO_USERS.map((u, i) => ({ id: u.accountId, accountId: u.accountId, name: u.displayName, generic: false, role: role[u.displayName], team: i < 3 ? 'Delivery' : 'Integration', units: 100,
+    skills: (skills[u.displayName] ?? []).map(([skill, level]) => ({ skill, level })), rates: [{ from: '2026-01-01', rate: 70 + i * 5 }, { from: '2027-01-01', rate: 75 + i * 5 }],
+    absences: u.displayName === 'Ivana Kovač' ? [{ from: '2027-01-11', to: '2027-01-15', reason: 'Vacation' }] : [], billable: true }));
+  resources.push({ id: 'g:protection', accountId: null, name: 'Protection engineer (to hire)', generic: true, role: 'Protection engineer', team: 'Delivery', units: 100, skills: [{ skill: 'Protection', level: 4 }], rates: [{ from: '2026-01-01', rate: 90 }], absences: [], billable: true });
+  const portfolio = {
+    nodes: [{ id: 'grid', name: 'Grid modernisation', kind: 'portfolio', parent: null, projects: [], priority: 800 }, { id: 'ot', name: 'OT systems', kind: 'program', parent: 'grid', projects: DEMO_PROJECTS.map(p => p.id), priority: 700 }],
+    objectives: [{ id: 'o1', name: 'Cut outage minutes by 20% in 2027', keyResults: [{ name: 'ADMS live in two regions', target: 2, current: 0 }], projects: [DEMO_PROJECT] }, { id: 'o2', name: 'Retire legacy SCADA front-ends', keyResults: [{ name: 'Front-ends migrated', target: 12, current: 3 }], projects: ['10001'] }],
+    criteria: [{ id: 'value', name: 'Business value', weight: 40, higherIsBetter: true }, { id: 'fit', name: 'Strategic fit', weight: 30, higherIsBetter: true }, { id: 'risk', name: 'Delivery risk', weight: 30, higherIsBetter: false }],
+    scores: { [DEMO_PROJECT]: { value: 9, fit: 9, risk: 6 }, 10001: { value: 6, fit: 7, risk: 3 } },
+    demand: [{ id: 'd1', name: 'DER management pilot', status: 'proposed', start: '2027-03-01', months: 6, value: 400000, cost: 250000, risk: 3, roles: [{ role: 'SCADA engineer', fte: 1 }, { role: 'Network engineer', fte: 0.5 }] }],
+    scenarios: []
+  };
+  return { resources, portfolio, settings: { managers: ['u1'], finance: ['u1'], portfolio: ['u1'] } };
 }

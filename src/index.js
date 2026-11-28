@@ -49,6 +49,11 @@ function makeJira() {
     fields: () => request(route`/rest/api/3/field`),
     linkTypes: async () => (await request(route`/rest/api/3/issueLinkType`)).issueLinkTypes ?? [],
     issueTypes: projectId => request(route`/rest/api/3/issuetype/project?projectId=${projectId}`),
+    isSiteAdmin: async () => (await request(route`/rest/api/3/mypermissions?permissions=ADMINISTER`)).permissions?.ADMINISTER?.havePermission === true,
+    worklogs: async id => { const out = []; for (let at = 0; ; at += 1000) { const r = await request(route`/rest/api/3/issue/${id}/worklog?startAt=${at}&maxResults=1000`); out.push(...(r.worklogs ?? [])); if (at + 1000 >= (r.total ?? 0)) return out; } },
+    users: query => request(route`/rest/api/3/user/search?query=${query}&maxResults=20`),
+    projects: async (query = '') => (await request(route`/rest/api/3/project/search?maxResults=100&orderBy=name&query=${query}`)).values ?? [],
+    canBrowseProject: async projectId => (await request(route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=BROWSE_PROJECTS`)).permissions?.BROWSE_PROJECTS?.havePermission === true,
     canAdmin: async projectId => (await request(route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=ADMINISTER_PROJECTS`)).permissions?.ADMINISTER_PROJECTS?.havePermission === true,
     /** Issue ids (strings) the caller may browse. */
     async canBrowse(ids) {
@@ -73,11 +78,11 @@ const store = {
 const jira = makeJira();
 const service = createService({ store, jira });
 const resolver = new Resolver();
-for (const name of ['getPlan', 'beginSave', 'createIssues', 'updateIssues', 'linkIssues', 'getSettings', 'saveSettings', 'jiraOptions', 'saveBaseline', 'getBaseline', 'deleteBaseline', 'saveView'])
-  // The project comes from Forge's context, never from the browser.
+for (const name of service.names)
   resolver.define(name, ({ payload, context }) => {
+    // The project comes from Forge's context, never from the browser (the portfolio and gadget read projects through getProjectsData).
     const projectId = context.extension?.project?.id;
-    return service.handle(name, { accountId: context.accountId, projectId, canAdmin: () => jira.canAdmin(projectId) }, payload);
+    return service.handle(name, { accountId: context.accountId, projectId, canAdmin: () => jira.canAdmin(projectId), isSiteAdmin: () => jira.isSiteAdmin() }, payload);
   });
 
 export const handler = resolver.getDefinitions();

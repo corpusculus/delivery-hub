@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createService } from '../src/service.js';
 import { createFakeJira, START_FIELD } from '../src/fake-jira.js';
-import { demoJira, demoSettings, DEMO_PROJECT } from '../src/demo.js';
+import { demoJira, demoSettings, demoSettings2, DEMO_PROJECT } from '../src/demo.js';
 import { changes, changeCount, renameTasks, markSaved, toPlan, propertyOf } from '../src/jira-map.js';
 import { schedule } from '../src/scheduler/schedule.js';
 import { apply, history } from '../src/scheduler/commands.js';
@@ -10,9 +10,9 @@ import { saveAll } from '../static/planner/save.js';
 const memStore = (init = {}) => { const m = new Map(Object.entries(init)); return { get: async k => structuredClone(m.get(k)), set: async (k, v) => void m.set(k, structuredClone(v)), delete: async k => void m.delete(k), claim: async k => !m.has(k) && !!m.set(k, 1), m }; };
 const setup = ({ admin = true, fail } = {}) => {
   const data = demoJira(), jira = createFakeJira(data, { fail });
-  const store = memStore({ ['p:' + DEMO_PROJECT + ':settings']: demoSettings() });
+  const store = memStore({ ['p:' + DEMO_PROJECT + ':settings']: demoSettings(), 'p:10001:settings': demoSettings2() });
   const service = createService({ store, jira });
-  const ctx = { projectId: DEMO_PROJECT, accountId: 'me', canAdmin: async () => admin };
+  const ctx = { projectId: DEMO_PROJECT, accountId: 'me', canAdmin: async () => admin, isSiteAdmin: async () => admin };
   return { data, jira, store, service, ctx, call: (name, p) => service.handle(name, ctx, p) };
 };
 
@@ -141,6 +141,56 @@ describe('settings and baselines', () => {
   });
   it('needs a Jira project', async () => {
     const { service } = setup();
-    expect(await service.handle('getPlan', { accountId: 'x', canAdmin: async () => true }, {})).toMatchObject({ error: expect.stringMatching(/project/) });
+    expect(await service.handle('getPlan', { accountId: 'x', canAdmin: async () => true, isSiteAdmin: async () => true }, {})).toMatchObject({ error: expect.stringMatching(/project/) });
+  });
+});
+
+describe('phase 2 backend', () => {
+  it('reads RAID items apart from the schedule and creates new ones as labelled Jira issues', async () => {
+    const { call, data } = setup(), res = await call('getPlan');
+    expect(res.raid.map(r => r.kind).sort()).toEqual(['assumption', 'change', 'issue', 'risk', 'risk', 'risk']);
+    expect(res.plan.tasks.some(t => /Vendor SCADA/.test(t.name))).toBe(false);
+    const made = await call('createRaid', { kind: 'risk', name: 'Cyber audit finds gaps', raid: { probability: 3, impact: 4 } });
+    expect(data.issues.find(i => i.id === made.id).fields.labels).toEqual(['raid-risk']);
+    expect(await call('createRaid', { kind: 'risk', name: 'x', raid: { probability: 9 } })).toMatchObject({ error: expect.stringMatching(/1 to 5/) });
+    await call('updateRaid', { id: made.id, raid: { probability: 5, impact: 5, mitigation: 'Pentest early' } });
+    expect((await call('getPlan')).raid.find(r => r.id === made.id)).toMatchObject({ probability: 5, mitigation: 'Pentest early' });
+  });
+  it('shows predecessors from other projects as fixed tasks and never writes them', async () => {
+    const { service, ctx } = setup(), res = await service.handle('getPlan', { ...ctx, projectId: '10001' });
+    const ext = res.plan.tasks.find(t => t.external);
+    expect(ext).toMatchObject({ key: 'ADMS-12', mode: 'manual' });
+    expect(changeCount(changes(res.plan, res.plan, schedule(res.plan)))).toBe(0);
+  });
+  it('keeps scenarios, approvals and the audit log', async () => {
+    const { call, service, ctx } = setup();
+    const { scenario } = await call('saveScenario', { scenario: { name: 'Two more testers', cmds: [{ kind: 'set', id: '10101', field: 'duration', value: 960 }], status: 'submitted' } });
+    expect((await call('getScenario', { id: scenario.id })).scenario.cmds).toHaveLength(1);
+    expect(await service.handle('decideScenario', { ...ctx, canAdmin: async () => false }, { id: scenario.id, decision: 'approved' })).toMatchObject({ error: expect.any(String) });
+    expect((await call('decideScenario', { id: scenario.id, decision: 'approved' })).scenarios[0].status).toBe('approved');
+    await call('appendAudit', { summary: 'Saved 2 issues', changes: [{ key: 'ADMS-6', field: 'finish', from: '2026-12-08', to: '2026-12-14' }] });
+    expect((await call('getAudit', {})).entries[0]).toMatchObject({ by: 'me', changes: [{ key: 'ADMS-6' }] });
+  });
+  it('returns worklogs, records gate decisions and reads several projects', async () => {
+    const { call } = setup();
+    const { actuals } = await call('getActuals');
+    expect(actuals.length).toBeGreaterThan(5);
+    expect(actuals[0]).toMatchObject({ accountId: expect.stringMatching(/^u\d$/), minutes: expect.any(Number) });
+    const gate = (await call('getPlan')).plan.tasks.find(t => t.name === 'Design approved');
+    expect((await call('decideGate', { id: gate.id, decision: 'approved' })).gate.status).toBe('approved');
+    expect((await call('getPlan')).plan.tasks.find(t => t.id === gate.id).gate.status).toBe('approved');
+    const { projects } = await call('getProjectsData', { ids: ['10000', '10001', '99999'] });
+    expect(projects.map(p => p.id)).toEqual(['10000', '10001']);
+  });
+  it('limits the resource directory and rates by role', async () => {
+    const { store, service, ctx } = setup();
+    const { demoOrg } = await import('../src/demo.js'), org = demoOrg();
+    await store.set('org:settings', { managers: ['boss'], finance: [], portfolio: [] });
+    const user = { ...ctx, isSiteAdmin: async () => false };
+    expect(await service.handle('saveResources', user, { resources: org.resources })).toMatchObject({ error: expect.stringMatching(/resource managers/) });
+    const boss = { ...user, accountId: 'boss' };
+    expect((await service.handle('saveResources', boss, { resources: org.resources })).resources[0].rates.length).toBe(2);
+    expect((await service.handle('getOrg', user, {})).resources[0].rates).toEqual([]);
+    expect(await service.handle('saveResources', boss, { resources: [{ id: 'x', name: 'X', skills: [{ skill: 'A', level: 9 }] }] })).toMatchObject({ error: expect.stringMatching(/level/) });
   });
 });
