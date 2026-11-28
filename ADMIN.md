@@ -47,15 +47,20 @@ Pick one:
 **A. Install from the author's link.** The author deploys Relay under their Atlassian developer account and sends an installation link.
 Open the link, choose the site, review the permissions above, and confirm.
 
-**B. Deploy it under the company's own account.** This is useful if apps must be owned by the company. Needs Node.js 22 and a terminal.
-```sh
-npm install
-npm install -g @forge/cli
-forge login                      # an Atlassian account with an API token
-forge register                   # creates the app under that account
-npm run build && forge deploy -e production
-forge install -e production --product jira --site <your-site>.atlassian.net
-```
+**B. Deploy it under the company's own account.** This is useful if apps must be owned by the company.
+
+You need: [Node.js](https://nodejs.org) 22 or newer, and an Atlassian API token ([create one](https://id.atlassian.com/manage-profile/security/api-tokens)).
+
+1. Download this repository (GitHub → *Code* → *Download ZIP*) and unzip it.
+2. Open a terminal in that folder and run, with your own site name:
+   ```sh
+   npm run setup -- your-site.atlassian.net
+   ```
+3. Answer its questions: your Atlassian email and API token (first time only), the Developer Space (if asked),
+   the terms, and the permissions listed above.
+
+If a step fails, fix what it says and run the same command again. To update later, download the new version,
+copy `relay-app-id.txt` from the old folder into the new one, and run the same command. That file holds your app's id.
 
 A sandbox or test site is a good first stop.
 

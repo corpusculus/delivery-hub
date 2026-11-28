@@ -20,6 +20,7 @@ It is eligible for Atlassian's *Runs on Atlassian* program: no data leaves Atlas
 
 - **Deploy a new version:** `forge login` once, then `npm run deploy`. Admins accept new permissions with `forge install --upgrade` or from the app page in Jira.
 - **Install on a site you administer:** `forge install -e production --product jira --site <site>.atlassian.net`
+- **A company deploys it under its own account:** `npm run setup -- <site>.atlassian.net` (see [ADMIN.md](ADMIN.md), option B). Not for this copy: it registers a new app.
 - **Install on someone else's site:** developer console → [Distribution](https://developer.atlassian.com/console/myapps/d480a29e-d346-449b-b4d8-8019c22c5279/manage/distribution) → enable sharing → copy the installation link → send it to that site's admin with [ADMIN.md](ADMIN.md).
 
 In Jira: Apps → **Team Planner Relay**. Admins: Jira settings → Apps → **Team Planner Relay settings**. Team managers of a live team: **Settings** in the planner header (their own team; switching demo/live, adding teams, and choosing which Jira projects, filters and issues Relay reads stay with Jira admins).

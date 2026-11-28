@@ -846,3 +846,15 @@ describe('monthly capacity', () => {
     expect(() => validateSettings({ ...s, general: { ...s.general, loadProjects: 'not a key' } }, s)).toThrow(/not a project key/);
   });
 });
+
+describe('setup script', () => {
+  it('refuses anything but a plain Jira Cloud site, before running any command', async () => {
+    const { spawnSync } = await import('node:child_process');
+    for (const arg of [undefined, 'example.com', 'x.atlassian.net; echo hacked', '$(id).atlassian.net', '-s.atlassian.net']) {
+      const r = spawnSync('node', ['scripts/setup.mjs', ...(arg ? [arg] : [])], { encoding: 'utf8' });
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('Usage: npm run setup');
+      expect(r.stdout).toBe('');
+    }
+  });
+});

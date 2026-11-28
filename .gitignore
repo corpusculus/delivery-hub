@@ -15,3 +15,6 @@ coverage/
 
 # local planning notes, never published
 docs/plans/
+
+# the installing admin's own Forge app id (written by npm run setup)
+relay-app-id.txt
