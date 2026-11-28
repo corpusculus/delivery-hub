@@ -2,16 +2,23 @@
 import { call, openIssue, isLocal } from '../common/backend.js';
 import { $, esc, options, dialog, toast, download, pickFile } from '../common/ui.js';
 import { schedule, tree, LINK_TYPES } from '../../src/scheduler/schedule.js';
-import { history } from '../../src/scheduler/commands.js';
+import { history, apply, CONSTRAINTS } from '../../src/scheduler/commands.js';
+import { absenceMap } from '../../src/scheduler/resources.js';
+import { effortPatch, TASK_TYPES, ROLES } from '../../src/scheduler/effort.js';
+import { taskCosts } from '../../src/scheduler/cost.js';
+import { compile } from '../../src/scheduler/formula.js';
+import { occurrences, recurringCommand } from '../../src/scheduler/recurrence.js';
+import { VIEWS, evmMetrics } from './views.js';
 import { changes, changeCount } from '../../src/jira-map.js';
 import { parseMspdi, toMspdi } from '../../src/io/mspdi.js';
 import { parseCsv, toCsv } from '../../src/io/csv.js';
 import { importCommand, backupOf, restoreCommand } from '../../src/io/outline.js';
-import { createChart, COLUMNS, parsePredecessors, parseDuration, formatDays, linkText, isoOf } from './gantt.js';
+import { createChart, COLUMNS, GROUPS, parsePredecessors, parseDuration, formatDays, linkText, isoOf } from './gantt.js';
 import { saveAll } from './save.js';
 
 const today = () => isoOf(new Date());
-const S = { rev: 0, settings: null, loaded: null, hist: null, result: null, pending: null, baselines: [], baseline: null, baselineId: '', view: null, canAdmin: false, drawer: null, saving: false };
+const S = { rev: 0, settings: null, loaded: null, hist: null, result: null, pending: null, baselines: [], baseline: null, baselineId: '', view: null, canAdmin: false, drawer: null, saving: false,
+  raid: [], resources: [], roles: {}, bookings: [], scenarios: [], sharedViews: [], absences: new Map(), actuals: null, scenario: null, liveHist: null, tab: 'gantt', ui: {} };
 const plan = () => S.hist.plan;
 const per = () => plan().calendar.dayMinutes;
 const task = id => plan().tasks.find(t => t.id === id);
@@ -29,8 +36,11 @@ const chart = createChart($('gantt'), {
 
 async function load() {
   const res = await call('getPlan');
-  Object.assign(S, { rev: res.rev, settings: res.settings, loaded: res.plan, hist: history(res.plan), baselines: res.baselines, canAdmin: res.canAdmin, baseline: null, baselineId: '' });
-  S.view = { columns: COLUMNS.filter(c => c.on).map(c => c.name), zoom: 'week', ...res.view };
+  Object.assign(S, { rev: res.rev, settings: res.settings, loaded: res.plan, hist: history(res.plan), baselines: res.baselines, canAdmin: res.canAdmin, baseline: null, baselineId: '',
+    raid: res.raid, resources: res.resources, roles: res.roles, scenarios: res.scenarios, sharedViews: res.sharedViews, absences: absenceMap(res.resources), actuals: null, scenario: null, liveHist: null });
+  S.view = { columns: COLUMNS.filter(c => c.on).map(c => c.name), zoom: 'week', groupBy: '', formulas: [], saved: [], ...res.view };
+  reloadOrg().catch(() => {});
+  drawViewMenus();
   $('zoom').value = S.view.zoom;
   chart.setZoom(S.view.zoom);
   $('settingsLink').hidden = !isLocal;
@@ -43,10 +53,14 @@ async function load() {
 }
 
 function refresh() {
-  S.result = schedule(plan(), { today: today() });
-  S.pending = changes(S.loaded, plan(), S.result);
-  const n = changeCount(S.pending), cols = [...S.view.columns, ...(S.baseline && !S.view.columns.includes('bvar') ? ['bvar'] : [])];
-  chart.render({ plan: plan(), result: S.result, baseline: S.baseline, critical: $('critical').checked, visible: visibleSet(), columns: cols });
+  S.result = schedule(plan(), { today: today(), absences: S.absences });
+  S.pending = S.scenario ? { create: [], update: [], linkAdd: [], linkRemove: [] } : changes(S.loaded, plan(), S.result);
+  const n = S.scenario ? S.hist.log.length : changeCount(S.pending), cols = [...S.view.columns, ...(S.baseline && !S.view.columns.includes('bvar') ? ['bvar'] : []), ...S.view.formulas.map(f => 'f:' + f.name)];
+  const costs = S.roles.seeCosts && cols.includes('cost') ? taskCosts(plan(), S.result, S.resources) : null;
+  const formulas = S.view.formulas.map(f => { try { return { name: f.name, fn: compile(f.expr) }; } catch { return { name: f.name, fn: { evaluate: () => '#ERR' } }; } });
+  chart.render({ plan: plan(), result: S.result, baseline: S.baseline, critical: $('critical').checked, visible: visibleSet(), columns: cols,
+    extra: { resName, cost: id => costs?.get(id)?.total ?? 0, formulas, formulaRow, groupBy: S.view.groupBy } });
+  $('save').textContent = S.scenario ? 'Save scenario' : needsApproval() ? 'Submit for approval' : 'Save';
   $('save').toggleAttribute('data-count', n > 0);
   if (n) $('save').dataset.count = n;
   $('save').disabled = S.saving;
@@ -55,7 +69,59 @@ function refresh() {
   removeLabel();
   drawStatus();
   if (S.drawer) drawDrawer();
+  if (S.tab !== 'gantt') drawTab();
+  if ($('scFinish')) $('scFinish').textContent = S.result.finishDate;
 }
+
+const resName = id => S.resources.find(r => r.id === id)?.name ?? id ?? '';
+const needsApproval = () => S.settings?.requireApproval && !S.canAdmin;
+/** What a formula column can read about a task. */
+function formulaRow(t, r) {
+  const d = m => (m == null ? null : Math.round(m / per() * 100) / 100);
+  return { name: t.name, key: t.key ?? '', status: t.status ?? '', assignee: t.assignee ?? '', priority: t.priority ?? 500, progress: t.done ? 100 : t.progress ?? 0, milestone: !!t.milestone,
+    duration: r ? d(r.finish - r.start) : null, start: r?.startDate ?? null, finish: r?.finishDate ?? null, slack: r ? d(r.ts) : null, critical: !!r?.critical, deadline: t.deadline ?? null,
+    estimate: t.estimate ? t.estimate / 60 : 0, spent: t.spent ? t.spent / 60 : 0, work: t.work ? t.work / 60 : 0, budget: t.budget ?? null, done: !!t.done };
+}
+
+// ---------------------------------------------------------------- tabs
+
+function setTab(name) {
+  S.tab = name;
+  for (const b of $('tabs').querySelectorAll('button')) b.classList.toggle('active', b.dataset.tab === name);
+  $('gantt').hidden = name !== 'gantt'; $('view').hidden = name === 'gantt';
+  if (name === 'gantt') refresh(); else drawTab();
+}
+let tabTimer;
+function drawTab() {
+  clearTimeout(tabTimer); // edits in a burst redraw once
+  tabTimer = setTimeout(async () => {
+    try { if (S.tab === 'reports') S.ui.evm = await evmMetrics(app); await VIEWS[S.tab]($('view'), app); } catch (e) { $('view').innerHTML = '<div class="section notice error">' + esc(e.message) + '</div>'; }
+  }, 0);
+}
+$('tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) setTab(b.dataset.tab); };
+
+async function reloadOrg() { const o = await call('getOrg'); S.bookings = o.bookings; S.roles = o.roles; }
+/** Write values Jira already holds (e.g. a gate decision) into both the loaded and the edited plan, outside undo. */
+function patchLocal(id, patch) {
+  const fix = p => ({ ...p, tasks: p.tasks.map(t => (t.id === id ? { ...t, ...patch, saved: t.saved ? { ...t.saved, ...patch } : t.saved } : t)) });
+  S.loaded = fix(S.loaded);
+  const log = S.hist.log;
+  S.hist.reset(fix(S.hist.plan));
+  // Keep pending edits: replay them on the patched plan.
+  for (const c of log) try { S.hist.run(c); } catch { /* an edit that no longer applies is dropped */ }
+  refresh();
+}
+const app = {
+  S, ui: S.ui, plan, result: () => S.result, run, refresh, call, task, label, per, today, openIssue, patchLocal, reloadOrg,
+  resources: () => S.resources, resName, roles: () => S.roles, bookings: () => S.bookings, absences: () => S.absences, raid: () => S.raid,
+  settings: () => S.settings, canAdmin: () => S.canAdmin, baseline: () => S.baseline, baselines: () => S.baselines, scenarios: () => S.scenarios,
+  setScenarios: v => (S.scenarios = v), setBaselines: v => { S.baselines = v; drawBaselines(); }, selected: () => chart.selected(), fileBase: () => fileBase(),
+  projectKey: () => plan().tasks.find(t => t.key && !t.external)?.key.split('-')[0] ?? 'Project',
+  actuals: async () => (S.actuals ??= (await call('getActuals')).actuals),
+  reloadRaid: async () => { S.raid = (await call('getPlan')).raid; },
+  goTo: id => { setTab('gantt'); chart.select(id); },
+  newScenario: () => newScenario(), openScenario: id => openScenario(id)
+};
 
 function removeLabel() {
   const sel = chart.selected(), t = sel && task(sel);
@@ -77,7 +143,7 @@ function drawStatus(progress) {
     '<span>Finish <b>' + esc(r.finishDate) + '</b></span>',
     '<span><b>' + [...r.byId.values()].filter(x => x.critical && !x.summary).length + '</b> critical</span>',
     warn ? '<span><b>' + warn + '</b> with warnings</span>' : '',
-    '<span>' + (progress ?? (n ? '<b>' + n + '</b> unsaved change' + (n === 1 ? '' : 's') + ' (Jira not updated yet)' : 'All changes are in Jira')) + '</span>'
+    '<span>' + (progress ?? (S.scenario ? 'Scenario: <b>' + S.hist.log.length + '</b> edits, kept out of Jira' : n ? '<b>' + n + '</b> unsaved change' + (n === 1 ? '' : 's') + ' (Jira not updated yet)' : 'All changes are in Jira')) + '</span>'
   ].join('');
 }
 
@@ -195,7 +261,7 @@ function drawDrawer() {
   const row = (name, html) => '<div class="row"><span>' + name + '</span><div>' + html + '</div></div>';
   const preds = plan().links.filter(l => l.to === t.id), succs = plan().links.filter(l => l.from === t.id);
   el.innerHTML = '<button class="close" id="drawerClose" aria-label="Close details">×</button>' +
-    '<h3>' + esc(t.name) + '</h3><div class="muted">' + (t.key ? '<button class="link" id="openIssue">' + esc(t.key) + '</button> · ' : 'Created in Jira when you save · ') + esc([t.type, t.status, t.assignee].filter(Boolean).join(' · ')) + '</div>' +
+    '<h3>' + esc(t.name) + '</h3>' + (t.external ? '<p class="notice">From another project: shown with its published Jira dates and never changed from here.</p>' : '') + '<div class="muted">' + (t.key ? '<button class="link" id="openIssue">' + esc(t.key) + '</button> · ' : 'Created in Jira when you save · ') + esc([t.type, t.status, t.assignee].filter(Boolean).join(' · ')) + '</div>' +
     '<h4>Schedule</h4>' +
     row('Name', '<input type="text" data-f="name" value="' + esc(t.name) + '">') +
     (summary ? row('Dates', esc(r.startDate + ' → ' + r.finishDate) + ' <span class="muted">(from subtasks)</span>') :
@@ -206,6 +272,21 @@ function drawDrawer() {
       row('Milestone', '<input type="checkbox" data-f="milestone"' + (t.milestone ? ' checked' : '') + '>') +
       row('Progress', '<input type="number" min="0" max="100" data-f="progress" value="' + (t.progress ?? 0) + '"' + (t.done ? ' disabled title="Done in Jira"' : '') + '>')) +
     row('Deadline', '<input type="date" data-f="deadline" value="' + esc(t.deadline ?? '') + '">') +
+    (summary || t.external ? '' :
+      row('Constraint', '<select data-x="ctype">' + options(CONSTRAINTS.map(c => [c, { ASAP: 'As soon as possible', ALAP: 'As late as possible', SNET: 'Start no earlier than', SNLT: 'Start no later than', FNET: 'Finish no earlier than', FNLT: 'Finish no later than', MSO: 'Must start on', MFO: 'Must finish on' }[c]]), cType(t)) + '</select>' +
+        (['ASAP', 'ALAP'].includes(cType(t)) ? '' : '<input type="date" data-x="cdate" value="' + esc(t.constraint?.date ?? t.snet ?? '') + '">')) +
+      row('Priority', '<input type="number" min="0" max="1000" data-x="priority" value="' + (t.priority ?? 500) + '" title="Higher priority tasks keep their dates when leveling">') +
+      row('Estimate range', '<input type="number" data-x="low" min="0" max="100" style="width:30%" value="' + (t.range?.low ?? '') + '" placeholder="90"> % to <input type="number" data-x="high" min="100" style="width:30%" value="' + (t.range?.high ?? '') + '" placeholder="130"> %') +
+      (t.milestone ? row('Stage gate', '<input type="checkbox" data-x="gate"' + (t.gate ? ' checked' : '') + '> ' + (t.gate ? esc(t.gate.status) : '')) : '') +
+      '<h4>Resources</h4>' + row('Task type', '<select data-x="ttype">' + options(TASK_TYPES.map(x => [x, x.replace('fixed-', 'Fixed ')]), t.taskType ?? 'fixed-units') + '</select> <label class="check"><input type="checkbox" data-x="effort"' + (t.effortDriven ? ' checked' : '') + '> Effort-driven</label>') +
+      row('Work', '<input type="text" data-x="work" value="' + (t.work ? round(t.work / 60) + 'h' : '') + '" placeholder="e.g. 80h">') +
+      '<table class="list">' + (t.assignments ?? []).map((a, i) => '<tr data-a="' + i + '"><td>' + esc(resName(a.resource)) + '</td><td><input type="number" data-a="units" min="0" max="1000" value="' + a.units + '" title="Units %"></td><td><select data-a="role">' + options(ROLES.map(x => [x, x]), a.role ?? 'contributor') + '</select></td><td><label class="check" title="Billable"><input type="checkbox" data-a="billable"' + (a.billable !== false ? ' checked' : '') + '>$</label></td><td><button class="icon" data-a="del" aria-label="Remove">×</button></td></tr>').join('') + '</table>' +
+      row('Assign', '<select data-x="assign">' + options([['', 'Add a person…'], ...S.resources.filter(x => !(t.assignments ?? []).some(a => a.resource === x.id)).map(x => [x.id, x.name + (x.role ? ' · ' + x.role : '')])]) + '</select>') +
+      '<h4>Split and costs</h4>' + (t.splits ?? []).map((g, i) => '<div class="row"><span>Pause</span><div>after ' + formatDays(g.at, p) + ' for ' + formatDays(g.gap, p) + ' <button class="link" data-split="' + i + '">remove</button></div></div>').join('') +
+      row('Add pause', '<input type="text" data-x="splitAt" placeholder="after (e.g. 3d)" style="width:45%"> <input type="text" data-x="splitGap" placeholder="for (e.g. 2d)" style="width:45%">') +
+      (t.costs ?? []).map((c, i) => '<div class="row"><span>' + esc(c.kind) + '</span><div>' + esc(c.name) + ': ' + Math.round(c.amount).toLocaleString() + (c.date ? ' on ' + c.date : '') + ' <button class="link" data-cost="' + i + '">remove</button></div></div>').join('') +
+      row('Add cost', '<input type="text" data-x="costName" placeholder="name" style="width:40%"> <input type="number" data-x="costAmount" placeholder="amount" style="width:30%"> <select data-x="costKind" style="width:25%"><option value="fixed">fixed</option><option value="material">material</option></select>')) +
+    row('Budget', '<input type="number" min="0" data-x="budget" value="' + (t.budget ?? '') + '">') +
     (r ? row('Planned', esc(r.startDate + ' → ' + r.finishDate)) + row('Slack', 'total ' + formatDays(r.ts, p) + ', free ' + formatDays(r.fs, p) + (r.critical ? ' · <b>critical</b>' : '')) : '') +
     (b ? row('Baseline', esc(b[1] + ' → ' + b[2])) : '') +
     (t.estimate || t.spent ? row('Effort', (t.estimate ? round(t.estimate / 60) + ' h estimated' : '') + (t.spent ? (t.estimate ? ', ' : '') + round(t.spent / 60) + ' h logged' : '')) : '') +
@@ -234,21 +315,63 @@ function drawDrawer() {
     tr.querySelector('[data-l=lag]').onchange = e => run({ kind: 'link', from, to: t.id, type: l.type, lag: Math.round(Number(e.target.value) * p) || 0 });
     tr.querySelector('[data-l=del]').onclick = () => run({ kind: 'unlink', from, to: t.id });
   }
+  const x = name => el.querySelector('[data-x="' + name + '"]'), setP = patch => run({ kind: 'patch', id: t.id, patch });
+  if (x('ctype')) x('ctype').onchange = e => setConstraint(t, e.target.value, x('cdate')?.value || t.constraint?.date || t.snet || r?.startDate);
+  if (x('cdate')) x('cdate').onchange = e => setConstraint(t, cType(t), e.target.value);
+  if (x('priority')) x('priority').onchange = e => setP({ priority: Math.max(0, Math.min(1000, Math.round(Number(e.target.value) || 0))) });
+  for (const k of ['low', 'high']) if (x(k)) x(k).onchange = () => { const low = Number(x('low').value), high = Number(x('high').value); setP({ range: x('low').value === '' && x('high').value === '' ? undefined : { low: low || 90, high: high || 130 } }); };
+  if (x('gate')) x('gate').onchange = e => setP({ gate: e.target.checked ? { status: 'pending' } : undefined });
+  if (x('ttype')) x('ttype').onchange = e => setP({ taskType: e.target.value });
+  if (x('effort')) x('effort').onchange = e => setP({ effortDriven: e.target.checked });
+  if (x('work')) x('work').onchange = e => { const m = parseDuration(String(e.target.value).replace(/h$/i, '') + 'h', p); if (!Number.isFinite(m)) return toast('Write work in hours, e.g. 80h.', 'error'); setP(effortPatch(t, 'work', m)); };
+  const assign = list => setP(effortPatch(t, 'assignments', list));
+  if (x('assign')) x('assign').onchange = e => e.target.value && assign([...(t.assignments ?? []), { resource: e.target.value, units: 100, role: t.assignments?.length ? 'contributor' : 'primary' }]);
+  for (const tr of el.querySelectorAll('tr[data-a]')) {
+    const i = Number(tr.dataset.a), upd = patch => assign((t.assignments ?? []).map((a, j) => (j === i ? { ...a, ...patch } : a)));
+    tr.querySelector('[data-a=units]').onchange = e => upd({ units: Math.max(0, Number(e.target.value) || 0) });
+    tr.querySelector('[data-a=role]').onchange = e => setP({ assignments: t.assignments.map((a, j) => (j === i ? { ...a, role: e.target.value } : a)) });
+    tr.querySelector('[data-a=billable]').onchange = e => setP({ assignments: t.assignments.map((a, j) => (j === i ? { ...a, billable: e.target.checked } : a)) });
+    tr.querySelector('[data-a=del]').onclick = () => assign(t.assignments.filter((_, j) => j !== i));
+  }
+  if (x('splitGap')) x('splitGap').onchange = () => {
+    const at = parseDuration(x('splitAt').value, p), gap = parseDuration(x('splitGap').value, p);
+    if (!(at > 0 && at < t.duration && gap > 0)) return toast('A pause comes after some of the work (less than the duration) and lasts more than zero.', 'error');
+    setP({ splits: [...(t.splits ?? []), { at, gap }].sort((a, b) => a.at - b.at) });
+  };
+  el.querySelectorAll('[data-split]').forEach(b => (b.onclick = () => setP({ splits: t.splits.filter((_, j) => j !== Number(b.dataset.split)) })));
+  if (x('costAmount')) x('costAmount').onchange = () => {
+    const name = x('costName').value.trim(), amount = Number(x('costAmount').value);
+    if (!name || !Number.isFinite(amount)) return toast('A cost needs a name and an amount.', 'error');
+    setP({ costs: [...(t.costs ?? []), { name, amount, kind: x('costKind').value }] });
+  };
+  el.querySelectorAll('[data-cost]').forEach(b => (b.onclick = () => setP({ costs: t.costs.filter((_, j) => j !== Number(b.dataset.cost)) })));
+  if (x('budget')) x('budget').onchange = e => setP({ budget: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0) });
   if ($('addPred')) $('addPred').onchange = e => {
     try { setPredecessors(t.id, [...preds.map(l => linkText(l, label, p)), e.target.value].join(', ')); } catch (err) { toast(err.message, 'error'); }
   };
 }
 const round = v => Math.round(v * 10) / 10;
+const cType = t => t.constraint?.type ?? (t.snet ? 'SNET' : 'ASAP');
+/** "Start no earlier than" stays in snet (as set by dragging); the other types live in constraint. */
+function setConstraint(t, type, date) {
+  if (!['ASAP', 'ALAP'].includes(type) && !date) return toast('Choose the constraint date.', 'error');
+  run({ kind: 'patch', id: t.id, patch: type === 'SNET' ? { snet: date, constraint: undefined } : type === 'ASAP' ? { snet: undefined, constraint: undefined } : { snet: undefined, constraint: type === 'ALAP' ? { type } : { type, date } } });
+}
 
 // ---------------------------------------------------------------- save
 
 async function save() {
   if (S.saving) return;
+  if (S.scenario) return saveScenario();
   if (!changeCount(S.pending)) return toast('Nothing to save: Jira already has this plan.');
+  if (needsApproval()) return submitForApproval();
   S.saving = true; refresh();
   try {
+    const audit = auditOf(S.pending);
     const out = await saveAll({ call, rev: S.rev, loaded: S.loaded, plan: plan(), onProgress: (done, total) => drawStatus('Saving to Jira… ' + done + ' / ' + total) });
     S.rev = out.rev; S.loaded = out.loaded; S.hist.reset(out.plan);
+    call('appendAudit', audit).catch(() => {});
+    if (S.publishing) { call('decideScenario', { id: S.publishing, decision: 'published' }).then(r => (S.scenarios = r.scenarios)).catch(() => {}); S.publishing = null; }
     if (out.failed.length) {
       await dialog('Some changes were not saved', '<p>Jira refused these. They stay as unsaved changes; fix the cause and save again.</p><ul>' +
         out.failed.slice(0, 50).map(f => '<li><b>' + esc(f.what) + '</b>: ' + esc(f.error) + '</li>').join('') + '</ul>' + (out.failed.length > 50 ? '<p>…and ' + (out.failed.length - 50) + ' more.</p>' : ''));
@@ -260,6 +383,91 @@ async function save() {
       else if (c === 'reload') { S.saving = false; return load(); }
     } else toast(e.message, 'error');
   } finally { S.saving = false; refresh(); }
+}
+
+/** What a save changes, for the change history. */
+function auditOf(c) {
+  const byId = new Map(S.loaded.tasks.map(t => [t.id, t])), entries = [];
+  for (const u of c.update) {
+    const was = byId.get(u.id);
+    if (!was) continue;
+    if (u.start !== (was.jira?.start ?? null)) entries.push({ key: u.key, field: 'start', from: was.jira?.start ?? '', to: u.start ?? '' });
+    if (u.due !== (was.jira?.due ?? null)) entries.push({ key: u.key, field: 'finish', from: was.jira?.due ?? '', to: u.due ?? '' });
+    if (u.name) entries.push({ key: u.key, field: 'name', from: was.jira?.summary ?? '', to: u.name });
+  }
+  const summary = [c.create.length && c.create.length + ' new', c.update.length && c.update.length + ' issues updated', c.linkAdd.length && c.linkAdd.length + ' links added', c.linkRemove.length && c.linkRemove.length + ' links removed'].filter(Boolean).join(', ');
+  return { summary: 'Saved: ' + summary, changes: entries };
+}
+
+// ---------------------------------------------------------------- scenarios and approvals
+
+const FIELDS3 = ['name', 'duration', 'mode', 'start', 'snet', 'constraint', 'deadline', 'parent', 'order', 'assignments', 'milestone', 'excluded', 'levelDelay'];
+const touched = cmds => [...new Set(cmds.flatMap(c => (c.kind === 'batch' ? touched(c.cmds) : [c.id, c.task?.id, c.to].filter(Boolean))))];
+/** The fields of the tasks a list of edits touches, as Jira holds them now: the base of a three-way merge. */
+const baseOf = cmds => Object.fromEntries(touched(cmds).map(id => S.loaded.tasks.find(t => t.id === id)).filter(Boolean).map(t => [t.id, Object.fromEntries(FIELDS3.map(f => [f, t[f] ?? null]).concat([['links', S.loaded.links.filter(l => l.to === t.id).map(l => l.from + l.type + l.lag).sort().join()]]))]));
+
+async function submitForApproval() {
+  const c = await dialog('Submit for approval', '<p>Changes to this plan need a project admin\'s approval. Your ' + S.hist.log.length + ' edits are kept as a change request until approved; Jira is not changed yet.</p><label>Name <input id="crName" value="Change ' + today() + '"></label><label>Why <textarea id="crNote"></textarea></label>', [['cancel', 'Cancel'], ['ok', 'Submit', true]]);
+  if (c !== 'ok') return;
+  try {
+    const cmds = S.hist.log, r = await call('saveScenario', { scenario: { name: $('crName').value, note: $('crNote').value, cmds, base: baseOf(cmds), status: 'submitted', baseRev: S.rev } });
+    S.scenarios = r.scenarios; S.hist.reset(S.loaded); refresh();
+    toast('Submitted for approval. Find it under History & approvals.');
+  } catch (e) { toast(e.message, 'error'); }
+}
+async function newScenario() {
+  const c = await dialog('New scenario', '<p>Edits in a scenario stay out of Jira. Compare it with the live plan, keep it for later, or have a project admin publish it.</p><label>Name <input id="scName" value="What-if ' + today() + '"></label>', [['cancel', 'Cancel'], ['ok', 'Start', true]]);
+  if (c !== 'ok') return;
+  enterScenario({ id: null, name: $('scName').value, status: 'draft' }, []);
+}
+async function openScenario(id) {
+  const { scenario } = await call('getScenario', { id });
+  enterScenario(scenario, scenario.cmds, scenario.base);
+}
+function enterScenario(meta, cmds, base) {
+  if (!S.scenario) S.liveHist = S.hist;
+  S.hist = history(S.liveHist.plan);
+  const failed = [];
+  for (const c of cmds) try { S.hist.run(c); } catch (e) { failed.push(e.message); }
+  S.scenario = { ...meta, base: base ?? baseOf(cmds) };
+  drawScenarioBar(failed);
+  setTab('gantt');
+}
+function exitScenario() { S.hist = S.liveHist; S.liveHist = null; S.scenario = null; drawScenarioBar(); refresh(); }
+function drawScenarioBar(failed = []) {
+  const bar = $('scenarioBar');
+  bar.hidden = !S.scenario;
+  if (!S.scenario) return;
+  const live = schedule(S.liveHist.plan, { today: today(), absences: S.absences }).finishDate;
+  bar.innerHTML = '<b>Scenario: ' + esc(S.scenario.name) + '</b><span>' + esc(S.scenario.status) + ' · finish here <b id="scFinish"></b> vs live ' + live + '</span>' + (failed.length ? '<span class="warn">' + failed.length + ' edits no longer apply</span>' : '') +
+    '<button id="scSave">Save scenario</button>' + (S.canAdmin ? '<button id="scPublish" class="primary">Publish into the plan…</button>' : S.scenario.status === 'draft' ? '<button id="scSubmit">Submit for approval</button>' : '') + '<button id="scExit">Back to the live plan</button>';
+  $('scSave').onclick = saveScenario;
+  $('scExit').onclick = exitScenario;
+  if ($('scPublish')) $('scPublish').onclick = publishScenario;
+  if ($('scSubmit')) $('scSubmit').onclick = () => saveScenario('submitted');
+  queueMicrotask(() => { if ($('scFinish')) $('scFinish').textContent = S.result.finishDate; });
+}
+async function saveScenario(status) {
+  try {
+    const cmds = S.hist.log, r = await call('saveScenario', { scenario: { id: S.scenario.id, name: S.scenario.name, cmds, base: S.scenario.base && Object.keys(S.scenario.base).length ? { ...baseOf(cmds), ...S.scenario.base } : baseOf(cmds), status: typeof status === 'string' ? status : S.scenario.status, baseRev: S.rev } });
+    S.scenarios = r.scenarios; S.scenario = { ...S.scenario, ...r.scenario }; drawScenarioBar(); toast('Scenario saved (not in Jira).');
+  } catch (e) { toast(e.message, 'error'); }
+}
+/** Three-way merge: tasks Jira changed since the scenario's base are conflicts; the admin decides whether the scenario wins. */
+async function publishScenario() {
+  const cmds = S.hist.log, base = S.scenario.base ?? {}, now = baseOf(cmds);
+  const conflicts = Object.keys(base).filter(id => JSON.stringify(base[id]) !== JSON.stringify(now[id]));
+  const c = await dialog('Publish scenario', '<p>' + cmds.length + ' edits will be applied to the live plan. You then review them and Save to write them to Jira.</p>' +
+    (conflicts.length ? '<p><b>' + conflicts.length + ' tasks changed in the live plan since this scenario started:</b> ' + esc(conflicts.map(label).join(', ')) + '. Choose whether the scenario\'s edits to them win.</p>' : '<p>No conflicts: nothing it touches changed in the live plan.</p>'),
+    conflicts.length ? [['cancel', 'Cancel'], ['skip', 'Keep live values for those'], ['ok', 'Scenario wins', true]] : [['cancel', 'Cancel'], ['ok', 'Apply', true]]);
+  if (c !== 'ok' && c !== 'skip') return;
+  const skip = new Set(c === 'skip' ? conflicts : []), id = S.scenario.id;
+  exitScenario();
+  const failed = [];
+  for (const cmd of cmds) { if (touched([cmd]).some(x => skip.has(x))) continue; try { S.hist.run(cmd); } catch (e) { failed.push(e.message); } }
+  S.publishing = id;
+  refresh();
+  toast('Applied ' + (cmds.length - failed.length) + ' edits' + (failed.length ? ' (' + failed.length + ' no longer apply)' : '') + '. Review, then Save to publish to Jira.');
 }
 
 // ---------------------------------------------------------------- baselines
@@ -277,7 +485,8 @@ async function saveBaseline() {
   if (S.pending.create.length) return toast('Save the new tasks to Jira first, so the baseline can refer to their issues.', 'error');
   const c = await dialog('Save baseline', '<p>A baseline is a snapshot of today\'s planned dates, kept to compare against later.</p><label>Name <input id="baselineName" value="Baseline ' + (S.baselines.length + 1) + '"></label>', [['cancel', 'Cancel'], ['ok', 'Save baseline', true]]);
   if (c !== 'ok') return;
-  const rows = [...S.result.byId.entries()].filter(([id]) => !id.startsWith('new:')).map(([id, r]) => [id, r.startDate, r.finishDate, r.finish - r.start]);
+  const costs = taskCosts(plan(), S.result, S.resources);
+  const rows = [...S.result.byId.entries()].filter(([id]) => !id.startsWith('new:') && !task(id)?.external).map(([id, r]) => [id, r.startDate, r.finishDate, r.finish - r.start, Math.round(costs.get(id)?.total ?? 0), costs.get(id)?.work ?? 0]);
   try {
     const { baseline } = await call('saveBaseline', { name: $('baselineName').value, rows });
     S.baselines.push(baseline);
@@ -298,8 +507,76 @@ function exportAs(kind) {
   if (kind === 'xml') download(fileBase() + '.xml', toMspdi(plan(), S.result, fileBase()), 'application/xml');
   if (kind === 'csv') download(fileBase() + '.csv', toCsv(plan(), S.result), 'text/csv');
   if (kind === 'json') download(fileBase() + '.json', JSON.stringify(backupOf(plan(), S.settings), null, 1), 'application/json');
+  if (kind === 'template') saveTemplate();
 }
+/** The plan as a reusable outline (no Jira ids): the same shape the importers produce. */
+function outlineOf() {
+  const rows = S.result.rows.filter(o => !o.task.external);
+  return { tasks: rows.map(o => ({ ref: o.task.id, level: o.depth + 1, name: o.task.name, duration: o.task.duration, milestone: !!o.task.milestone, mode: o.task.mode, deadline: undefined })),
+    links: plan().links.filter(l => !task(l.from)?.external).map(({ from, to, type, lag }) => ({ from, to, type, lag })) };
+}
+async function saveTemplate() {
+  if (!S.canAdmin) return toast('Project admins save templates.', 'error');
+  const c = await dialog('Save as template', '<p>Saves the outline, durations and dependencies (not dates, people or Jira issues) for new projects to start from.</p><label>Name <input id="tplName" value="' + esc(app.projectKey()) + ' template"></label>', [['cancel', 'Cancel'], ['ok', 'Save template', true]]);
+  if (c !== 'ok') return;
+  try { await call('saveTemplate', { name: $('tplName').value, outline: outlineOf() }); toast('Template saved.'); } catch (e) { toast(e.message, 'error'); }
+}
+async function fromTemplate() {
+  const { templates } = await call('listTemplates');
+  if (!templates.length) return toast('No templates yet. A project admin can save one from Export.');
+  const c = await dialog('New tasks from a template', '<label>Template <select id="tplPick">' + options(templates.map(t => [t.id, t.name + ' (' + t.count + ' tasks)'])) + '</select></label><p class="muted">The tasks are added at the end of the plan and become Jira issues when you save.</p>', [['cancel', 'Cancel'], ['ok', 'Add tasks', true]]);
+  if (c !== 'ok') return;
+  const { template } = await call('getTemplate', { id: $('tplPick').value }), { cmd, count } = importCommand(template.outline, plan());
+  run(cmd); toast('Added ' + count + ' tasks from the template.');
+}
+async function addRecurring() {
+  const c = await dialog('Recurring task', '<label>Name <input id="recName" value="Weekly progress meeting"></label><label>Duration <input id="recDur" value="2h"></label>' +
+    '<label>Repeats <select id="recEvery"><option value="week">Weekly</option><option value="month">Monthly</option><option value="day">Daily</option></select></label><label>Every <input id="recInt" type="number" min="1" value="1"> (weeks, months or days)</label>' +
+    '<label>From <input type="date" id="recStart" value="' + (today() > plan().projectStart ? today() : plan().projectStart) + '"></label><label>Until <input type="date" id="recUntil" value="' + S.result.finishDate + '"></label>', [['cancel', 'Cancel'], ['ok', 'Add', true]]);
+  if (c !== 'ok') return;
+  try {
+    const dates = occurrences({ start: $('recStart').value, every: $('recEvery').value, interval: Number($('recInt').value) || 1, until: $('recUntil').value });
+    const duration = parseDuration($('recDur').value, per());
+    if (!dates.length || !Number.isFinite(duration)) throw new Error('Check the dates and the duration.');
+    const top = Math.max(0, ...plan().tasks.filter(t => t.parent == null).map(t => t.order ?? 0)) + 1;
+    run(recurringCommand({ name: $('recName').value, duration, dates, parent: null, order: top }, 'new:r' + Date.now().toString(36)));
+    toast('Added ' + dates.length + ' occurrences under one summary task.');
+  } catch (e) { toast(e.message, 'error'); }
+}
+
+// ---------------------------------------------------------------- saved views and grouping
+
+function drawViewMenus() {
+  const mine = S.view.saved ?? [], shared = S.sharedViews ?? [];
+  $('views').innerHTML = '<option value="">Views…</option>' + (mine.length ? '<optgroup label="My views">' + mine.map((v, i) => '<option value="m:' + i + '">' + esc(v.name) + '</option>').join('') + '</optgroup>' : '') +
+    (shared.length ? '<optgroup label="Shared views">' + shared.map((v, i) => '<option value="s:' + i + '">' + esc(v.name) + '</option>').join('') + '</optgroup>' : '') +
+    '<option value="save">Save current view…</option>' + (S.canAdmin ? '<option value="share">Share current view with the project…</option>' : '') + (mine.length ? '<option value="delete">Delete one of my views…</option>' : '');
+  $('groupBy').innerHTML = options([['', 'No grouping (WBS)'], ...Object.entries(GROUPS).map(([k, v]) => [k, 'Group by ' + v.toLowerCase()])], S.view.groupBy);
+}
+const viewNow = name => ({ name, columns: S.view.columns, zoom: S.view.zoom, groupBy: S.view.groupBy, formulas: S.view.formulas, filterText: $('filterText').value, quick: $('quick').value, critical: $('critical').checked });
+function useView(v) {
+  Object.assign(S.view, { columns: v.columns, zoom: v.zoom, groupBy: v.groupBy ?? '', formulas: v.formulas ?? [] });
+  $('filterText').value = v.filterText ?? ''; $('quick').value = v.quick ?? ''; $('critical').checked = v.critical !== false; $('zoom').value = v.zoom;
+  chart.setZoom(v.zoom); drawViewMenus(); saveView(); refresh();
+}
+$('views').onchange = async e => {
+  const v = e.target.value; e.target.value = '';
+  if (v.startsWith('m:')) return useView(S.view.saved[Number(v.slice(2))]);
+  if (v.startsWith('s:')) return useView(S.sharedViews[Number(v.slice(2))]);
+  if (v === 'save' || v === 'share') {
+    if ((await dialog(v === 'share' ? 'Share view' : 'Save view', '<label>Name <input id="viewName" value="View ' + ((S.view.saved?.length ?? 0) + 1) + '"></label>', [['cancel', 'Cancel'], ['ok', 'Save', true]])) !== 'ok') return;
+    if (v === 'save') { S.view.saved = [...(S.view.saved ?? []), viewNow($('viewName').value)].slice(-20); saveView(); }
+    else try { S.sharedViews = (await call('saveSharedViews', { views: [...S.sharedViews, viewNow($('viewName').value)] })).sharedViews; } catch (err) { return toast(err.message, 'error'); }
+    drawViewMenus(); toast('View saved.');
+  }
+  if (v === 'delete') {
+    if ((await dialog('Delete a view', '<label>View <select id="viewDel">' + options(S.view.saved.map((x, i) => [i, x.name])) + '</select></label>', [['cancel', 'Cancel'], ['ok', 'Delete', true]])) !== 'ok') return;
+    S.view.saved = S.view.saved.filter((_, i) => i !== Number($('viewDel').value)); saveView(); drawViewMenus();
+  }
+};
+$('groupBy').onchange = e => { S.view.groupBy = e.target.value; saveView(); refresh(); };
 async function importFrom(kind) {
+  if (kind === 'template') return fromTemplate().catch(e => toast(e.message, 'error'));
   const text = await pickFile(kind === 'xml' ? '.xml' : kind === 'csv' ? '.csv,.txt' : '.json');
   if (text == null) return;
   try {
@@ -329,9 +606,20 @@ async function importFrom(kind) {
 }
 
 async function chooseColumns() {
-  const c = await dialog('Columns', COLUMNS.map(col => '<label class="check"><input type="checkbox" name="col" value="' + col.name + '"' + (S.view.columns.includes(col.name) ? ' checked' : '') + (col.name === 'text' ? ' disabled' : '') + '> ' + esc(col.label) + '</label>').join(''), [['cancel', 'Cancel'], ['ok', 'Apply', true]]);
+  const c = await dialog('Columns', '<div style="columns:2">' + COLUMNS.map(col => '<label class="check"><input type="checkbox" name="col" value="' + col.name + '"' + (S.view.columns.includes(col.name) ? ' checked' : '') + (col.name === 'text' ? ' disabled' : '') + '> ' + esc(col.label) + '</label>').join('') + '</div>' +
+    '<h3>Formula columns</h3><p class="muted">For example <code>IF(slack &lt; 2, "tight", "ok")</code> or <code>ROUND(spent / estimate * 100)</code>. Fields: name, key, status, assignee, duration, start, finish, slack, critical, progress, priority, estimate, spent, work, budget, deadline, milestone, done.</p>' +
+    S.view.formulas.map((f, i) => '<label class="check"><input type="checkbox" name="keepf" value="' + i + '" checked> ' + esc(f.name) + ': <code>' + esc(f.expr) + '</code></label>').join('') +
+    '<label>New column name <input id="fName"></label><label>Formula <input id="fExpr"></label>', [['cancel', 'Cancel'], ['ok', 'Apply', true]]);
   if (c !== 'ok') return;
+  const keep = [...document.querySelectorAll('#dialog input[name=keepf]')].filter(x => x.checked).map(x => S.view.formulas[Number(x.value)]);
+  const name = $('fName').value.trim(), expr = $('fExpr').value.trim();
+  if (name || expr) {
+    try { compile(expr); } catch (e) { return toast(e.message, 'error'); }
+    if (!/^[\w ]{1,30}$/.test(name)) return toast('Name the formula column (letters, digits, spaces).', 'error');
+    keep.push({ name, expr });
+  }
   S.view.columns = COLUMNS.map(x => x.name).filter(n => n === 'text' || document.querySelector('#dialog input[value="' + n + '"]').checked);
+  S.view.formulas = keep;
   saveView();
   refresh();
 }
@@ -344,6 +632,7 @@ $('undo').onclick = () => { S.hist.undo(); refresh(); };
 $('redo').onclick = () => { S.hist.redo(); refresh(); };
 $('addTask').onclick = () => addTask(false);
 $('addMilestone').onclick = () => addTask(true);
+$('addRecurring').onclick = addRecurring;
 $('indent').onclick = indent;
 $('outdent').onclick = outdent;
 $('moveUp').onclick = () => moveBy(-1);

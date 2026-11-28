@@ -49,3 +49,20 @@ body{display:flex;flex-direction:column;overflow:hidden}
 .pp-today{position:absolute;top:0;width:0;border-left:2px dashed #e2483d;opacity:.8}
 .pp-base{position:absolute;height:4px;background:#8590a2;border-radius:2px}
 .pp-base.ms{width:8px;height:8px;transform:rotate(45deg);border-radius:0;margin-left:-4px}
+.gantt_task_line.external{background:#dcdfe4;border-color:#8590a2;color:#44546f}
+.gantt_row .gantt_cell{}
+
+.tabs{display:flex;gap:2px;padding:0 12px;border-bottom:1px solid var(--line);background:#fff}
+.tabs button{border:0;border-bottom:2px solid transparent;border-radius:0;background:none;padding:8px 12px;color:var(--muted)}
+.tabs button.active{color:var(--blue);border-bottom-color:var(--blue);font-weight:600}
+.view-host{flex:1;min-width:0;overflow:auto}
+.scenario-bar{display:flex;gap:10px;align-items:center;padding:7px 12px;background:#f3f0ff;border-bottom:1px solid #dfd8fd}
+.net{overflow:auto;border:1px solid var(--line);border-radius:6px;max-height:75vh}
+.net .node rect{fill:#fff;stroke:#8590a2;stroke-width:1.5}
+.net .node.crit rect{stroke:#c9372c;stroke-width:2}
+.net .node.ms rect{fill:#f4f5f7}
+.net .node{cursor:pointer}
+.net .node .k{font-size:11px;fill:#5e6c84}.net .node .n{font-size:12px;font-weight:600;fill:#172b4d}.net .node .d{font-size:11px;fill:#5e6c84}
+.net .edge{fill:none;stroke:#8590a2;stroke-width:1.5}.net .edge.crit{stroke:#c9372c;stroke-width:2}
+.drawer .list td{font-size:12px}
+.report h1{font-size:18px}.report h2{font-size:14px;margin:14px 0 4px}

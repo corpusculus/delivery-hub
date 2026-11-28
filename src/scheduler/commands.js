@@ -122,6 +122,8 @@ export function history(initial) {
     undo() { const e = done.pop(); if (!e) return plan; plan = apply(plan, e.undo).plan; undone.push(e); return plan; },
     redo() { const e = undone.pop(); if (!e) return plan; const r = apply(plan, e.cmd); plan = r.plan; done.push({ cmd: e.cmd, undo: r.undo }); return plan; },
     /** Replace the plan (after a save or reload); the history is cleared. */
-    reset(p) { plan = p; done.length = 0; undone.length = 0; return plan; }
+    reset(p) { plan = p; done.length = 0; undone.length = 0; return plan; },
+    /** The commands applied since the last reset, in order (a scenario or a change request is this list). */
+    get log() { return done.map(e => e.cmd); }
   };
 }

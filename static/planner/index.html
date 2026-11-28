@@ -16,6 +16,7 @@
   <div class="group">
     <button id="addTask" title="Add a task below the selected one (Insert)">＋ Task</button>
     <button id="addMilestone" title="Add a milestone below the selected one">◆ Milestone</button>
+    <button id="addRecurring" title="Add a recurring task (weekly or monthly meetings, reports…)">↻ Recurring</button>
     <button id="outdent" class="icon" title="Outdent (Alt+Shift+←)" aria-label="Outdent">⇤</button>
     <button id="indent" class="icon" title="Indent (Alt+Shift+→)" aria-label="Indent">⇥</button>
     <button id="moveUp" class="icon" title="Move up (Alt+Shift+↑)" aria-label="Move up">↑</button>
@@ -38,15 +39,20 @@
     <select id="quick" aria-label="Show"><option value="">All tasks</option><option value="critical">Critical</option><option value="warn">With warnings</option><option value="late">Overdue or late</option><option value="milestone">Milestones</option><option value="open">Not done</option><option value="excluded">Excluded issues</option></select>
   </div>
   <div class="group">
+    <select id="views" aria-label="Views"></select>
+    <select id="groupBy" aria-label="Group by"></select>
     <button id="columns">Columns</button>
-    <select id="import" aria-label="Import"><option value="">Import…</option><option value="xml">MS Project XML</option><option value="csv">CSV</option><option value="json">Restore JSON backup</option></select>
-    <select id="export" aria-label="Export"><option value="">Export…</option><option value="xml">MS Project XML</option><option value="csv">CSV (Excel)</option><option value="json">JSON backup</option></select>
+    <select id="import" aria-label="Import"><option value="">Import…</option><option value="xml">MS Project XML</option><option value="csv">CSV</option><option value="json">Restore JSON backup</option><option value="template">From a template</option></select>
+    <select id="export" aria-label="Export"><option value="">Export…</option><option value="xml">MS Project XML</option><option value="csv">CSV (Excel)</option><option value="json">JSON backup</option><option value="template">Save as template</option></select>
     <a id="settingsLink" class="button" href="../settings/index.html" hidden>Settings</a>
   </div>
 </header>
 <div id="notice" class="notice" role="status" hidden></div>
+<div id="scenarioBar" class="scenario-bar" hidden></div>
+<nav class="tabs" id="tabs" aria-label="Planner views"><button data-tab="gantt" class="active">Gantt</button><button data-tab="network">Network</button><button data-tab="resources">Resources</button><button data-tab="costs">Costs</button><button data-tab="risks">Risks &amp; gates</button><button data-tab="reports">Reports</button><button data-tab="history">History &amp; approvals</button></nav>
 <main class="workspace">
   <div id="gantt" class="gantt-host"><p class="loading">Loading the plan from Jira…</p></div>
+  <div id="view" class="view-host" hidden></div>
   <aside id="drawer" class="drawer" hidden aria-label="Task details"></aside>
 </main>
 <footer class="status" id="status" aria-live="polite"></footer>

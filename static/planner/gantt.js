@@ -56,9 +56,19 @@ export const COLUMNS = [
   { name: 'actual', label: 'Logged (h)', width: 72, on: false, align: 'right' },
   { name: 'bstart', label: 'Baseline start', width: 90, on: false },
   { name: 'bfinish', label: 'Baseline finish', width: 90, on: false },
-  { name: 'bvar', label: 'Finish variance', width: 80, on: false, align: 'right' }
+  { name: 'bvar', label: 'Finish variance', width: 80, on: false, align: 'right' },
+  { name: 'resources', label: 'Resources', width: 140, on: false },
+  { name: 'pwork', label: 'Work', width: 66, on: false, align: 'right' },
+  { name: 'constraint', label: 'Constraint', width: 110, on: false },
+  { name: 'ttype', label: 'Task type', width: 90, on: false },
+  { name: 'priority', label: 'Priority', width: 60, on: false, align: 'right' },
+  { name: 'cost', label: 'Cost', width: 80, on: false, align: 'right' },
+  { name: 'components', label: 'Components', width: 110, on: false },
+  { name: 'versions', label: 'Fix versions', width: 100, on: false }
 ];
-const EDITORS = { text: 'text', dur: 'text', start: 'date', finish: 'date', preds: 'text', deadline: 'date', pct: 'number', mode: 'select' };
+const EDITORS = { text: 'text', dur: 'text', start: 'date', finish: 'date', preds: 'text', deadline: 'date', pct: 'number', mode: 'select', priority: 'number' };
+/** Fields a dynamic hierarchy can group by. */
+export const GROUPS = { assignee: 'Assignee', status: 'Status', type: 'Issue type', components: 'Component', versions: 'Fix version', labels: 'Label', resource: 'Primary resource', critical: 'Critical / not critical' };
 
 const ZOOM = [
   { name: 'day', scale_height: 44, min_column_width: 28, scales: [{ unit: 'month', step: 1, format: '%F %Y' }, { unit: 'day', step: 1, format: '%j' }] },
@@ -96,7 +106,7 @@ export function createChart(el, on) {
   // ---- templates ----
   gantt.templates.task_class = (s, e, t) => {
     const r = rowOf(t.id), task = taskOf(t.id);
-    return [cur.critical && r?.critical ? 'crit' : '', task?.mode === 'manual' ? 'manual' : '', task?.done ? 'done' : ''].join(' ');
+    return [cur.critical && r?.critical ? 'crit' : '', task?.mode === 'manual' ? 'manual' : '', task?.done ? 'done' : '', task?.external ? 'external' : ''].join(' ');
   };
   gantt.templates.grid_row_class = (s, e, t) => {
     const r = rowOf(t.id), task = taskOf(t.id);
@@ -116,13 +126,13 @@ export function createChart(el, on) {
   };
 
   // ---- gestures → commands ----
-  gantt.attachEvent('onBeforeTaskDisplay', id => !cur?.visible || cur.visible.has(String(id)));
+  gantt.attachEvent('onBeforeTaskDisplay', id => !cur?.visible || String(id).startsWith('g:') || cur.visible.has(String(id)));
   gantt.attachEvent('onBeforeLightbox', () => false);
   gantt.attachEvent('onTaskDblClick', id => { if (id) on.details(String(id)); return false; });
   gantt.attachEvent('onTaskSelected', id => on.select(String(id)));
   gantt.attachEvent('onTaskOpened', id => { cur.open.set(String(id), true); return true; });
   gantt.attachEvent('onTaskClosed', id => { cur.open.set(String(id), false); return true; });
-  gantt.attachEvent('onBeforeTaskDrag', (id, mode) => { const r = rowOf(id); return !!r && !r.summary && !(mode === 'resize' && taskOf(id).milestone); });
+  gantt.attachEvent('onBeforeTaskDrag', (id, mode) => { const r = rowOf(id); return !!r && !r.summary && !taskOf(id).external && !(mode === 'resize' && taskOf(id).milestone); });
   gantt.attachEvent('onAfterTaskDrag', (id, mode) => {
     const t = gantt.getTask(id), task = taskOf(id), r = rowOf(id), cal = cur.result.cal;
     if (mode === 'progress') return cmd({ kind: 'set', id: task.id, field: 'progress', value: Math.round(t.progress * 100) });
@@ -141,7 +151,7 @@ export function createChart(el, on) {
   gantt.attachEvent('onBeforeTaskDelete', () => false);
 
   const editors = gantt.ext.inlineEditors;
-  editors.attachEvent('onBeforeEditStart', s => { const r = rowOf(s.id); return !!r || s.columnName === 'text'; });
+  editors.attachEvent('onBeforeEditStart', s => { const r = rowOf(s.id); return !String(s.id).startsWith('g:') && !taskOf(s.id)?.external && (!!r || s.columnName === 'text'); });
   editors.attachEvent('onBeforeSave', s => {
     const task = taskOf(s.id), r = rowOf(s.id), cal = cur.result.cal, v = s.newValue;
     try {
@@ -160,6 +170,7 @@ export function createChart(el, on) {
         case 'pct': cmd({ kind: 'set', id: task.id, field: 'progress', value: Math.max(0, Math.min(100, Math.round(Number(v) || 0))) }); break;
         case 'mode': cmd({ kind: 'batch', cmds: [{ kind: 'set', id: task.id, field: 'mode', value: v }, ...(v === 'manual' && r ? [{ kind: 'set', id: task.id, field: 'start', value: r.startDate }] : [])] }); break;
         case 'preds': on.setPredecessors(task.id, String(v)); break;
+        case 'priority': cmd({ kind: 'set', id: task.id, field: 'priority', value: Math.max(0, Math.min(1000, Math.round(Number(v) || 0))) }); break;
       }
     } catch (e) { on.error(e.message); }
     return false;
@@ -191,6 +202,25 @@ export function createChart(el, on) {
   gantt.attachEvent('onGanttScroll', drawOverlay);
 
   // ---- data ----
+  /** A dynamic hierarchy: leaf tasks under one row per value of a field. Reporting only: no moves, no roll-up writes. */
+  function grouped(rows, plan, result, by) {
+    const valueOf = t => {
+      const v = by === 'resource' ? cur.extra.resName((t.assignments ?? []).find(a => a.role === 'primary')?.resource ?? t.assignments?.[0]?.resource)
+        : by === 'critical' ? (result.byId.get(t.id)?.critical ? 'Critical' : 'Not critical') : by === 'type' ? t.type : t[by];
+      return (Array.isArray(v) ? v[0] : v) || '(none)';
+    };
+    const leaves = rows.filter(r => r.type !== 'project'), groups = new Map();
+    for (const r of leaves) { const g = valueOf(cur.byId.get(r.id)); if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); }
+    const out = [];
+    for (const [g, members] of [...groups].sort((a, b) => String(a[0]).localeCompare(String(b[0])))) {
+      const sched = members.filter(m => !m.unscheduled), id = 'g:' + g;
+      out.push({ id, text: g + ' (' + members.length + ')', parent: 0, type: 'project', open: cur.open.get(id) ?? true, seq: out.length, wbs: '', key: '', preds: '',
+        start_date: sched.length ? new Date(Math.min(...sched.map(m => m.start_date))) : localDate(plan.projectStart), end_date: sched.length ? new Date(Math.max(...sched.map(m => m.end_date))) : localDate(plan.projectStart), dur: '', slack: '', free: '', pct: 0 });
+      for (const m of members) out.push({ ...m, parent: id, seq: out.length });
+    }
+    return out;
+  }
+
   function rowsFor(plan, result, baseline, labelOf) {
     const cal = result.cal, p = plan.calendar.dayMinutes;
     const at = (w, end) => { const t = cal.timeOf(w, end); return localDate(t.date, t.minute); };
@@ -202,8 +232,13 @@ export function createChart(el, on) {
         id: t.id, text: t.name, parent: t.excluded || t.parent == null || !cur.byId.has(t.parent) ? 0 : t.parent, open: cur.open.get(t.id) ?? true,
         type: o.summary ? 'project' : t.milestone ? 'milestone' : 'task', seq, wbs: o.wbs, key: t.key ?? '', assignee: t.assignee,
         preds, mode: t.mode === 'manual' ? 'manual' : 'auto', status: t.status ?? '', work: t.estimate ? round2(t.estimate / 60) : '', actual: t.spent ? round2(t.spent / 60) : '',
-        deadline_d: t.deadline ? localDate(t.deadline) : null, pct: o.summary ? progressOf(plan, t.id, result) : t.done ? 100 : t.progress ?? 0
+        deadline_d: t.deadline ? localDate(t.deadline) : null, pct: o.summary ? progressOf(plan, t.id, result) : t.done ? 100 : t.progress ?? 0,
+        resources: (t.assignments ?? []).map(a => cur.extra.resName(a.resource) + (a.units !== 100 ? ' ' + a.units + '%' : '') + (a.role === 'backup' ? ' (backup)' : '')).join(', '),
+        pwork: t.work ? round2(t.work / 60) + 'h' : '', constraint: t.constraint?.type && t.constraint.type !== 'ASAP' ? t.constraint.type + (t.constraint.date ? ' ' + t.constraint.date : '') : t.snet ? 'SNET ' + t.snet : '',
+        ttype: { 'fixed-work': 'Fixed work', 'fixed-duration': 'Fixed duration' }[t.taskType] ?? (t.assignments?.length ? 'Fixed units' : ''), priority: t.priority ?? 500,
+        cost: cur.extra.cost(t.id), components: (t.components ?? []).join(', '), versions: (t.versions ?? []).join(', '), external: !!t.external
       };
+      for (const f of cur.extra.formulas) { try { row['f:' + f.name] = f.fn.evaluate(cur.extra.formulaRow(t, r)); } catch { row['f:' + f.name] = '#ERR'; } }
       if (!r) return { ...row, unscheduled: true, start_date: localDate(plan.projectStart), end_date: localDate(plan.projectStart), dur: '', slack: '', free: '' };
       // A milestone after a predecessor sits at the end of that day (17:00), not at the next day's start.
       const end = r.finish > r.start ? at(r.finish, true) : at(r.start, r.finishDate !== cal.dateOf(r.start));
@@ -224,25 +259,32 @@ export function createChart(el, on) {
       preds: t => esc(t.preds), slack: t => (t.slack === '' ? '' : formatDays(t.slack, p())), free: t => (t.free === '' ? '' : formatDays(t.free, p())),
       mode: t => (t.mode === 'manual' ? 'Manual' : 'Auto'), deadline: t => (t.deadline_d ? isoOf(t.deadline_d) : ''), pct: t => t.pct + '%',
       status: t => esc(t.status), assignee: t => esc(t.assignee), work: t => t.work, actual: t => t.actual, bstart: t => t.bstart, bfinish: t => t.bfinish,
-      bvar: t => (t.bvar === '' ? '' : (t.bvar > 0 ? '+' : '') + t.bvar + 'd')
+      bvar: t => (t.bvar === '' ? '' : (t.bvar > 0 ? '+' : '') + t.bvar + 'd'), resources: t => esc(t.resources), pwork: t => t.pwork, constraint: t => esc(t.constraint),
+      ttype: t => t.ttype, priority: t => (String(t.id).startsWith('g:') ? '' : t.priority), cost: t => (t.cost ? Math.round(t.cost).toLocaleString() : ''), components: t => esc(t.components), versions: t => esc(t.versions)
     };
-    const mapTo = { text: 'text', dur: 'dur_text', start: 'start_d', finish: 'finish_d', preds: 'preds', deadline: 'deadline_d', pct: 'pct', mode: 'mode' };
+    const mapTo = { text: 'text', dur: 'dur_text', start: 'start_d', finish: 'finish_d', preds: 'preds', deadline: 'deadline_d', pct: 'pct', mode: 'mode', priority: 'priority' };
     const sortBy = { wbs: 'seq', dur: 'dur', start: 'start_d', finish: 'finish_d', slack: 'slack', free: 'free', deadline: 'deadline_d', pct: 'pct' };
-    return COLUMNS.filter(c => names.includes(c.name)).map(c => ({
+    // Formula columns ('f:<name>') are read-only and computed per row.
+    const formulas = names.filter(n => n.startsWith('f:')).map(n => ({ name: n, label: n.slice(2), width: 90, align: 'right', resize: true, template: t => esc(t[n] ?? ''), sort: (a, b) => (a[n] > b[n] ? 1 : a[n] < b[n] ? -1 : 0) }));
+    return [...COLUMNS.filter(c => names.includes(c.name)).map(c => ({
       name: c.name, label: c.label, width: c.width, align: c.align ?? 'left', tree: !!c.tree, resize: true, template: tpl[c.name],
       sort: (a, b) => { const k = sortBy[c.name] ?? c.name, x = a[k] ?? '', y = b[k] ?? ''; return x > y ? 1 : x < y ? -1 : 0; },
       ...(EDITORS[c.name] ? { editor: { type: EDITORS[c.name], map_to: mapTo[c.name], ...(c.name === 'mode' ? { options: [{ key: 'auto', label: 'Auto' }, { key: 'manual', label: 'Manual' }] } : {}) } } : {})
-    }));
+    })), ...formulas];
   }
 
   let inited = false, columnNames = '';
   return {
-    /** state = { plan, result, baseline (Map id → row) | null, critical, visible (Set) | null, columns (names) } */
+    /**
+     * state = { plan, result, baseline (Map id → row) | null, critical, visible (Set) | null, columns (names),
+     *           extra: { resName(id), cost(id), formulas: [{ name, fn }], formulaRow(task, row), groupBy } }
+     */
     render(state) {
       const byId = new Map(state.plan.tasks.map(t => [t.id, t]));
       cur = { ...state, byId, open: cur?.open ?? new Map() };
       const label = id => { const t = byId.get(id); return t?.key || '#' + ((state.result.rows.findIndex(r => r.task.id === id) + 1) || '?'); };
-      const rows = rowsFor(state.plan, state.result, state.baseline, label);
+      let rows = rowsFor(state.plan, state.result, state.baseline, label);
+      if (state.extra.groupBy) rows = grouped(rows, state.plan, state.result, state.extra.groupBy);
       for (const r of rows) r.dur_text = r.dur === '' ? '' : formatDays(r.dur, state.plan.calendar.dayMinutes);
       const links = state.plan.links.filter(l => byId.has(l.from) && byId.has(l.to)).map(l => ({ id: l.from + '>' + l.to, source: l.from, target: l.to, type: TO_DHX[l.type] ?? '0' }));
       if (state.columns.join() !== columnNames) { columnNames = state.columns.join(); gantt.config.columns = columnsFor(state.columns); if (inited) gantt.render(); }

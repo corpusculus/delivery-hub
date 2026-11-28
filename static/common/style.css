@@ -26,3 +26,34 @@ dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 .muted{color:var(--muted)}
 .mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
 [hidden]{display:none!important}
+/* charts and tiles */
+.chart{margin:0 0 18px}
+.chart figcaption{font-weight:600;margin-bottom:4px}
+.chart svg{width:100%;max-width:820px;height:auto;display:block}
+.chart .grid{stroke:#ebecf0;stroke-width:1}
+.chart .axis{fill:var(--muted);font-size:11px}
+.chart .label{fill:var(--ink);font-size:11px}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin:2px 0 4px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+.chart-table summary{color:var(--muted);font-size:12px;cursor:pointer}
+.chart-table table,.data{border-collapse:collapse;font-size:12px}
+.chart-table td,.chart-table th,.data td,.data th{border-bottom:1px solid var(--line);padding:4px 8px;text-align:right}
+.data th:first-child,.data td:first-child,.data .l{text-align:left}
+.data th{color:var(--muted);font-weight:600;background:#fafbfc;position:sticky;top:0}
+.heat-wrap{overflow:auto;max-height:60vh}
+.heat{border-collapse:separate;border-spacing:2px;font-size:11px}
+.heat th{font-weight:500;color:var(--muted);white-space:nowrap;padding:2px 6px;text-align:left}
+.heat td{min-width:38px;height:24px;text-align:center;border-radius:3px;background:#f4f5f7}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:0 0 16px}
+.tile{border:1px solid var(--line);border-radius:6px;padding:10px 12px;display:flex;flex-direction:column;gap:2px}
+.tile span{color:var(--muted);font-size:12px}
+.tile b{font-size:20px}
+.badge{display:inline-flex;gap:4px;align-items:center;font-size:12px;color:var(--ink)}
+.panel-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(380px,1fr));gap:18px}
+.section{padding:14px 18px;overflow:auto;height:100%}
+.section h3{margin:18px 0 8px;font-size:15px}
+.section h3:first-child{margin-top:0}
+.row-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:0 0 12px}
+.matrix{border-collapse:separate;border-spacing:3px}
+.matrix td{width:64px;height:44px;text-align:center;border-radius:4px;font-weight:600}
+.matrix th{font-size:11px;color:var(--muted);font-weight:500}
