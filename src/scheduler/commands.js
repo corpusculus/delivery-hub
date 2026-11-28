@@ -36,6 +36,7 @@ export function apply(plan, cmd) {
       if (!FIELDS.has(cmd.field)) throw new CommandError('Unknown field ' + cmd.field + '.');
       check(cmd.field, cmd.value);
       const old = task(cmd.id)[cmd.field];
+      if (cmd.field === 'excluded' && cmd.value && plan.tasks.some(t => t.parent === cmd.id && !t.excluded)) throw new CommandError('Exclude or move its subtasks first.');
       return { plan: withTask(cmd.id, { [cmd.field]: cmd.value }), undo: { kind: 'set', id: cmd.id, field: cmd.field, value: old } };
     }
     case 'add': {

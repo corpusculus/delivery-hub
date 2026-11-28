@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Project Planner</title>
+<link rel="stylesheet" href="../common/style.css">
+<link rel="stylesheet" href="./planner.css">
+</head>
+<body>
+<header class="toolbar" aria-label="Planner toolbar">
+  <div class="group">
+    <button id="save" class="primary" title="Write changes to Jira (Ctrl+S)">Save</button>
+    <button id="undo" class="icon" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+    <button id="redo" class="icon" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">↷</button>
+  </div>
+  <div class="group">
+    <button id="addTask" title="Add a task below the selected one (Insert)">＋ Task</button>
+    <button id="addMilestone" title="Add a milestone below the selected one">◆ Milestone</button>
+    <button id="outdent" class="icon" title="Outdent (Alt+Shift+←)" aria-label="Outdent">⇤</button>
+    <button id="indent" class="icon" title="Indent (Alt+Shift+→)" aria-label="Indent">⇥</button>
+    <button id="moveUp" class="icon" title="Move up (Alt+Shift+↑)" aria-label="Move up">↑</button>
+    <button id="moveDown" class="icon" title="Move down (Alt+Shift+↓)" aria-label="Move down">↓</button>
+    <button id="remove" title="Remove a new task, or exclude a Jira issue from the plan (Delete)">Exclude</button>
+    <button id="details" title="Task details (double-click a row)">Details</button>
+  </div>
+  <div class="group">
+    <label class="field">Zoom <select id="zoom"><option value="day">Days</option><option value="week" selected>Weeks</option><option value="month">Months</option><option value="quarter">Quarters</option><option value="year">Years</option></select></label>
+    <button id="today">Today</button>
+    <label class="check"><input type="checkbox" id="critical" checked> Critical path</label>
+  </div>
+  <div class="group">
+    <label class="field">Baseline <select id="baseline"></select></label>
+    <button id="deleteBaseline" class="icon" title="Delete the shown baseline" aria-label="Delete baseline" hidden>×</button>
+    <button id="saveBaseline" title="Snapshot the current schedule">Save baseline</button>
+  </div>
+  <div class="group grow">
+    <input id="filterText" type="search" placeholder="Filter: name, key, assignee, status" aria-label="Filter tasks">
+    <select id="quick" aria-label="Show"><option value="">All tasks</option><option value="critical">Critical</option><option value="warn">With warnings</option><option value="late">Overdue or late</option><option value="milestone">Milestones</option><option value="open">Not done</option><option value="excluded">Excluded issues</option></select>
+  </div>
+  <div class="group">
+    <button id="columns">Columns</button>
+    <select id="import" aria-label="Import"><option value="">Import…</option><option value="xml">MS Project XML</option><option value="csv">CSV</option><option value="json">Restore JSON backup</option></select>
+    <select id="export" aria-label="Export"><option value="">Export…</option><option value="xml">MS Project XML</option><option value="csv">CSV (Excel)</option><option value="json">JSON backup</option></select>
+    <a id="settingsLink" class="button" href="../settings/index.html" hidden>Settings</a>
+  </div>
+</header>
+<div id="notice" class="notice" role="status" hidden></div>
+<main class="workspace">
+  <div id="gantt" class="gantt-host"><p class="loading">Loading the plan from Jira…</p></div>
+  <aside id="drawer" class="drawer" hidden aria-label="Task details"></aside>
+</main>
+<footer class="status" id="status" aria-live="polite"></footer>
+<dialog id="dialog"></dialog>
+<div id="toast" class="toast" role="alert"></div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

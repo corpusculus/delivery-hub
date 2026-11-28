@@ -5,6 +5,7 @@ import { demoJira, demoSettings, DEMO_PROJECT } from '../src/demo.js';
 import { changes, changeCount, renameTasks, markSaved, toPlan, propertyOf } from '../src/jira-map.js';
 import { schedule } from '../src/scheduler/schedule.js';
 import { apply, history } from '../src/scheduler/commands.js';
+import { saveAll } from '../static/planner/save.js';
 
 const memStore = (init = {}) => { const m = new Map(Object.entries(init)); return { get: async k => structuredClone(m.get(k)), set: async (k, v) => void m.set(k, structuredClone(v)), delete: async k => void m.delete(k), claim: async k => !m.has(k) && !!m.set(k, 1), m }; };
 const setup = ({ admin = true, fail } = {}) => {
@@ -15,18 +16,13 @@ const setup = ({ admin = true, fail } = {}) => {
   return { data, jira, store, service, ctx, call: (name, p) => service.handle(name, ctx, p) };
 };
 
-/** The browser's save loop, as in static/planner/save.js but without chunking. */
-async function save(call, rev, loaded, plan) {
-  const begin = await call('beginSave', { rev });
-  if (begin.error) return begin;
-  let c = changes(loaded, plan, schedule(plan));
-  if (c.create.length) plan = renameTasks(plan, (await call('createIssues', { rev: begin.rev, items: c.create })).ids);
-  c = changes(loaded, plan, schedule(plan));
-  const upd = await call('updateIssues', { rev: begin.rev, items: c.update });
-  const ln = await call('linkIssues', { rev: begin.rev, add: c.linkAdd, remove: c.linkRemove });
-  const failed = new Set(upd.failed.map(f => f.id));
-  return { rev: begin.rev, plan: markSaved(plan, c.update.filter(u => !failed.has(u.id)), ln.added), upd, ln };
-}
+const save = async (call, rev, loaded, plan) => {
+  let upd = { failed: [] }, ln = { added: [], removed: [] };
+  // Record what the chunk calls returned, to assert on them.
+  const spy = async (name, p) => { const r = await call(name, p); if (r.error) throw Object.assign(new Error(r.error), { code: r.code }); if (name === 'updateIssues') upd.failed.push(...r.failed); if (name === 'linkIssues') { ln.added.push(...r.added); ln.removed.push(...r.removed); } return r; };
+  const out = await saveAll({ call: spy, rev, loaded, plan });
+  return { ...out, upd, ln };
+};
 
 describe('demo plan', () => {
   it('loads with no pending changes', async () => {
@@ -95,6 +91,7 @@ describe('saving', () => {
   it('refuses a save from an old revision', async () => {
     const { call } = setup(), res = await call('getPlan');
     expect((await call('beginSave', { rev: res.rev })).rev).toBe(1);
+    await expect(save(call, res.rev, res.plan, res.plan)).rejects.toMatchObject({ code: 'stale' });
     expect(await call('beginSave', { rev: res.rev })).toMatchObject({ code: 'stale' });
     expect(await call('updateIssues', { rev: 0, items: [] })).toMatchObject({ code: 'stale' });
   });

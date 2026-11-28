@@ -36,4 +36,4 @@ app:
   runtime:
     name: nodejs22.x
   # Run `forge register` once to create the app and fill in its id.
-  id: ari:cloud:ecosystem::app/00000000-0000-0000-0000-000000000000
+  id: ari:cloud:ecosystem::app/00000000-0000-4000-8000-000000000000
