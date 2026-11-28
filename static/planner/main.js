@@ -15,7 +15,7 @@ let settings, today, me, M, people, projects, systems, types, state, plan, likel
 let teams = [], undo = null, scenario = null; // scenario: unsaved what-if { list, summaries, next, slots }
 try { session.team ??= sessionStorage.getItem('relay.team') ?? undefined; } catch {} // ??=: the other side of this page (planner or settings) may have picked a team already
 let fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, effectiveWork, duration, spent, statusOf, eligible, finish, off, take;
-let spd, slotH, weekSlots, timeInJira = false;
+let spd, slotH, weekSlots, timeInJira = false, logsWarning = '';
 // View state
 let role = 'member', pmProject = 0, member = 2;
 try { const last = sessionStorage.getItem('relay.preview.role'); if (['member', 'team', 'pm'].includes(last)) role = last; const w = sessionStorage.getItem('relay.preview.member'); if (w !== null) member = Number(w); } catch {}
@@ -34,6 +34,7 @@ function useWorkspace(ws) {
   likely = likelyOf(state, plan);
   if (scenario) scenario = replay(scenario.list);
   timeInJira = !!ws.timeInJira;
+  logsWarning = ws.logsWarning ?? '';
   if (!booted) { booted = true; setPeriod('week', anchorDay()); tab = role === 'pm' ? 'outlook' : 'home'; }
 }
 const demoCtx = () => ({ role, member });
@@ -429,6 +430,8 @@ async function pushToJira(taskId, field) {
   finally { busy = false; }
 }
 let noticeTimer;
+/** Shown on the timesheet and reports when Jira had more work logs than Relay reads for the period. */
+const cutNote = () => (logsWarning ? '<p class="late">' + esc(logsWarning) + '</p>' : '');
 function announce(text) {
   $('notice').textContent = text || '';
   clearTimeout(noticeTimer);
@@ -696,7 +699,7 @@ function timesheetView() {
   const entries = logsInPeriod().filter(e => e.who === member).sort((a, b) => a.date.localeCompare(b.date));
   const pending = timeOffToRecord(entries);
   const toRecord = pending.length ? tableBox('Time off to record', ['Date', 'Time off', 'Hours', ''], pending.map(x => [weekdayName(x.date), esc(x.reason || 'Time off'), hours(x.minutes), '<button data-record-off="' + esc(JSON.stringify(x)) + '">Record</button>']), '', 'toRecord', pending.length > 1 ? '<button class="primary" data-record-all>Record all</button>' : '') : '';
-  return '<div class="report-bar">' + periodPicker() + exportButton() + '</div>' + timeStats(entries, 'Total recorded') + toRecord + tableBox('Time entries', ['Date', 'Work', 'Duration', timeInJira ? 'Comment' : 'Personal note', ''], entries.map(e => {
+  return '<div class="report-bar">' + periodPicker() + exportButton() + '</div>' + cutNote() + timeStats(entries, 'Total recorded') + toRecord + tableBox('Time entries', ['Date', 'Work', 'Duration', timeInJira ? 'Comment' : 'Personal note', ''], entries.map(e => {
     const t = state.tasks.find(t => t.id === e.task);
     return [weekdayName(e.date), t ? esc(projects[t.p].name) + '<small class="meta-line">' + esc(t.name) + '</small>' : isOff(e) ? esc(offLabel(e)) : e.label ? esc(e.label) : 'Internal work', hours(e.minutes), esc(e.note || '—'), '<button data-entry="' + esc(e.id) + '">Edit</button>'];
   }), timeInJira ? 'No time logged in Jira in this period. Use Log time to add a work log.' : 'No time recorded in this period. Use Log time to add an entry.');
@@ -732,7 +735,7 @@ function timeChart(entries, title) {
 }
 function reportView() {
   const pm = role === 'pm', personal = role === 'member', entries = visibleEntries();
-  const bar = '<div class="report-bar">' + periodPicker() + exportButton() + (pm ? '<label>Project <select id="pmProject">' + options(me.pmProjects.filter(i => projects[i]).map(i => [i, projects[i].name]), pmProject) + '</select></label>' : '') + '</div>';
+  const bar = '<div class="report-bar">' + periodPicker() + exportButton() + (pm ? '<label>Project <select id="pmProject">' + options(me.pmProjects.filter(i => projects[i]).map(i => [i, projects[i].name]), pmProject) + '</select></label>' : '') + '</div>' + cutNote();
   if (pm) {
     const bySystem = systems.map((system, i) => [system, sumTime(entries.filter(e => state.tasks.find(t => t.id === e.task)?.s === i))]).filter(([, n]) => n > 0).map(([system, n], _, all) => [esc(system), hoursBar(n, Math.max(...all.map(x => x[1])), pmProject)]);
     const p = projects[pmProject];

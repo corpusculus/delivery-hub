@@ -748,6 +748,30 @@ describe('service', () => {
     expect((await store.get('plan')).loadHistory).toMatchObject({ from: '2026-09-01', to: '2026-11-30', hours: { 0: 6 } });
   });
 
+  it('pages searches up to each limit: 2000 issues for loads, 500 for timesheets, 1000 open issues for a refresh', async () => {
+    const store = await jiraStore(), st = await store.get('settings');
+    st.projects[0].load = 'auto';
+    await store.set('settings', st);
+    // A Jira search with `total` matching issues, served in pages of 100.
+    const svcWith = total => {
+      let n = 0;
+      const search = async () => ({ issues: Array.from({ length: 100 }, () => ({ id: String(++n), key: 'PA-' + n, fields: { project: { key: 'PA' }, summary: 'S', worklog: { total: 0, worklogs: [] } } })), isLast: n >= total, nextPageToken: 't' + n });
+      return createService({ store, jira: { search, worklogs: async () => [] }, today: () => TODAY });
+    };
+    expect((await svcWith(1500).handle('measureLoads', ctx('max'), {})).error).toBeUndefined();
+    expect((await svcWith(2500).handle('measureLoads', ctx('max'), {})).error).toMatch(/not measured: more than 2000 issues/);
+    expect((await svcWith(400).handle('getWorkspace', ctx('max'), {})).logsWarning).toBe('');
+    expect((await svcWith(600).handle('getWorkspace', ctx('max'), {})).logsWarning).toMatch(/More than 500 issues .* Choose a shorter period/);
+    expect((await svcWith(1500).handle('refresh', ctx('max'), {})).error).toMatch(/more than 1000 open issues/);
+  });
+
+  it('refuses a change id that is not a short token, since ids are kept in the plan', async () => {
+    const svc = createService({ store: await jiraStore(), jira: { search: async () => ({ issues: [], isLast: true }) }, today: () => TODAY });
+    const note = { kind: 'note', p: 0, text: 'Hi' };
+    expect((await svc.handle('apply', ctx('max'), { op: note, opId: 'x'.repeat(65) })).error).toBe('Unknown change.');
+    expect((await svc.handle('apply', ctx('max'), { op: note, opId: crypto.randomUUID() })).error).toBeUndefined();
+  });
+
   it('makes the admin who switches to live the first team manager', async () => {
     const store = memStore(), jira = { myself: async () => ({ displayName: 'Vera Admin' }) };
     const svc = createService({ store, jira, today: () => TODAY });

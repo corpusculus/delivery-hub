@@ -85,4 +85,5 @@ Jira settings → Apps → Manage apps → Team Planner Relay → Uninstall. Not
 ## Known limits (first version)
 
 Monday–Friday workweek (with public holidays and part-time days); history import uses the 1,000 most recently resolved
-issues; refresh handles up to 5,000 open issues; built for one team (up to about 30 people).
+issues; refresh handles up to 1,000 open issues per team; up to 50 teams, each of up to about 30 people.
+Timesheets and reports read time from up to 500 issues per period (a shorter period shows the rest).

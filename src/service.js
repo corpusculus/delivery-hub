@@ -114,17 +114,19 @@ function createTeamService({ store, jira, today }) {
   // ---- timesheets: Jira work logs in live mode ----
   const liveTime = settings => !settings.demo && !!jira;
 
-  /** Work logged in Jira by team members in the range, on connected projects and the internal-work issue. */
+  /** Work logged in Jira by team members in the range, on connected projects and the internal-work issue. `warning` is set when issues past `limit` were left out. */
   async function jiraWorklogs(settings, state, range, limit = 500) {
     const keys = settings.projects.filter(p => p.jiraKey && !p.archived).map(p => '"' + p.jiraKey + '"'), internal = settings.general.internalIssue;
     // Time-off issues, by key: the first reason that uses each key names it.
     const absence = new Map();
     for (const r of ['', ...LEAVE_REASONS]) { const k = absenceIssue(settings.general, r); if (k && !absence.has(k)) absence.set(k, r); }
     const single = [internal, ...absence.keys()].filter(Boolean).map(k => '"' + k + '"');
-    if (!keys.length && !single.length) return [];
+    if (!keys.length && !single.length) return { logs: [], warning: '' };
     const scope = [keys.length && 'project in (' + keys.join(',') + ')', single.length && 'key in (' + single.join(',') + ')'].filter(Boolean).join(' OR ');
     // Search results carry up to 20 work logs per issue; only issues with more need their own request.
-    const issues = await searchAll('(' + scope + ') AND worklogDate >= "' + range.from + '" AND worklogDate <= "' + range.to + '"', ['project', 'issuetype', 'summary', 'components', 'worklog', ...splitFields(settings)], limit);
+    const issues = await searchAll('(' + scope + ') AND worklogDate >= "' + range.from + '" AND worklogDate <= "' + range.to + '"', ['project', 'issuetype', 'summary', 'components', 'worklog', ...splitFields(settings)], limit + 1);
+    const warning = issues.length > limit ? 'More than ' + limit + ' issues have time logged from ' + range.from + ' to ' + range.to + '; only the first ' + limit + ' are counted. Choose a shorter period.' : '';
+    issues.length = Math.min(issues.length, limit);
     const person = new Map(settings.people.map((p, i) => [p.accountId, i]));
     const tasks = new Map(state.tasks.map(t => [t.id, t])), after = Date.parse(range.from) - DAY_MS, before = Date.parse(range.to) + 2 * DAY_MS, out = [];
     // shortcut: one request per issue with time in the range, 8 at a time; fine for one team, use /worklog/updated for large sites.
@@ -143,7 +145,7 @@ function createTeamService({ store, jira, today }) {
         });
       }
     }));
-    return out;
+    return { logs: out, warning };
   }
 
   /** Add, change or delete a Jira work log as the caller. Returns the date the entry is now on. */
@@ -171,11 +173,11 @@ function createTeamService({ store, jira, today }) {
     return date;
   }
 
-  /** Timesheet entries in a date range: Jira work logs in live mode, Relay storage in the demo. */
+  /** Timesheet entries in a date range: Jira work logs in live mode, Relay storage in the demo. Returns { logs, warning }. */
   async function timesheets(settings, state, range, limit) {
     if (liveTime(settings)) return jiraWorklogs(settings, state, range, limit);
     const months = monthsBetween(range.from, range.to);
-    return (await readLogs(months.filter(m => state.logMonths.includes(m)))).filter(e => e.date >= range.from && e.date <= range.to);
+    return { logs: (await readLogs(months.filter(m => state.logMonths.includes(m)))).filter(e => e.date >= range.from && e.date <= range.to), warning: '' };
   }
 
   /**
@@ -231,9 +233,10 @@ function createTeamService({ store, jira, today }) {
     const me = identify(settings, ctx.accountId, demo);
     if (!me) return { notMember: true, isAdmin: await ctx.isAdmin() };
     const period = rangeFor(range, ctx.today);
-    state.logs = await timesheets(settings, state, period);
+    const { logs, warning } = await timesheets(settings, state, period);
+    state.logs = logs;
     const undo = me.access === 'team' ? await store.get('plan-undo') : null;
-    return { settings, state: await redact(state, me, createModel(settings, ctx.today)), me, today: ctx.today, range: period, timeInJira: liveTime(settings), undo: undo?.rev === state.rev ? undo.what : null };
+    return { settings, state: await redact(state, me, createModel(settings, ctx.today)), me, today: ctx.today, range: period, timeInJira: liveTime(settings), undo: undo?.rev === state.rev ? undo.what : null, logsWarning: warning };
   }
 
   function authorize(me, op, model, state, settings) {
@@ -322,8 +325,10 @@ function createTeamService({ store, jira, today }) {
 
   /** Hours logged on each Relay project over the last complete months, for projects whose monthly load is measured. */
   async function measureLoads(settings, state, day) {
-    const range = pastMonths(day), hours = {};
-    for (const e of await timesheets(settings, state, range, 2000)) if (e.p != null && e.absence == null) hours[e.p] = (hours[e.p] ?? 0) + e.minutes / 60;
+    const range = pastMonths(day), hours = {}, { logs, warning } = await timesheets(settings, state, range, 2000);
+    // A partial count would save averages that are too low.
+    if (warning) throw new UserError('Monthly loads were not measured: more than 2000 issues have time logged from ' + range.from + ' to ' + range.to + '.');
+    for (const e of logs) if (e.p != null && e.absence == null) hours[e.p] = (hours[e.p] ?? 0) + e.minutes / 60;
     return { ...range, months: LOAD_MONTHS, hours: Object.fromEntries(Object.entries(hours).map(([p, h]) => [p, Math.round(h * 10) / 10])), at: new Date().toISOString() };
   }
   async function saveLoads(settings, state, day, by) {
@@ -342,6 +347,8 @@ function createTeamService({ store, jira, today }) {
       const me = identify(settings, ctx.accountId, demo);
       if (!me) throw new UserError('You are not on the planning team.');
       if (!op || typeof op.kind !== 'string') throw new UserError('Unknown change.');
+      // Kept in the size-limited plan for the next 50 changes, so only short ids are accepted.
+      if (opId != null && !/^[\w-]{1,64}$/.test(opId)) throw new UserError('Unknown change.');
       const model = createModel(settings, ctx.today);
       authorize(me, op, model, state, settings);
 
@@ -572,7 +579,7 @@ function createTeamService({ store, jira, today }) {
       issues.push(...page.issues);
       nextPageToken = page.isLast ? undefined : page.nextPageToken;
       if (limit && issues.length >= limit) return issues.slice(0, limit);
-      if (issues.length > 1000) throw new UserError('The project filters return more than 1000 open issues. Narrow the JQL in Relay settings.');
+      if (!limit && issues.length > 1000) throw new UserError('The project filters return more than 1000 open issues. Narrow the JQL in Relay settings.');
     } while (nextPageToken);
     return issues;
   }
