@@ -7,15 +7,18 @@ const q = v => { const s = String(v ?? ''), formula = typeof v !== 'number' && /
 const days = (m, per) => Math.round((m / per) * 100) / 100;
 const lagText = (lag, per) => (lag ? (lag > 0 ? '+' : '') + days(lag, per) + 'd' : '');
 
-export function toCsv(plan, result) {
-  const per = plan.calendar.dayMinutes, rows = outline(plan.tasks.filter(t => !t.excluded)), idOf = new Map(rows.map((r, i) => [r.task.id, i + 1]));
-  const lines = [CSV_COLUMNS.map(q).join(',')];
-  rows.forEach((r, i) => {
+/** The plan as a table (header row first), shared by the CSV and Excel exports. External tasks are left out. */
+export function tableOf(plan, result) {
+  const per = plan.calendar.dayMinutes, rows = outline(plan.tasks.filter(t => !t.excluded && !t.external)), idOf = new Map(rows.map((r, i) => [r.task.id, i + 1]));
+  return [CSV_COLUMNS, ...rows.map((r, i) => {
     const t = r.task, s = result.byId.get(t.id);
     const preds = plan.links.filter(l => l.to === t.id && idOf.has(l.from)).map(l => idOf.get(l.from) + (l.type !== 'FS' || l.lag ? l.type : '') + lagText(l.lag, per)).join(';');
-    lines.push([i + 1, r.wbs, r.depth + 1, t.key ?? '', t.name, s ? days(s.finish - s.start, per) : '', s?.startDate ?? '', s?.finishDate ?? '', preds, t.milestone ? 'Yes' : 'No', t.mode === 'manual' ? 'Manual' : 'Auto', t.deadline ?? '', t.done ? 100 : t.progress ?? 0, s ? days(s.ts, per) : '', s?.critical ? 'Yes' : 'No', t.status ?? '', t.assignee ?? ''].map(q).join(','));
-  });
-  return '﻿' + lines.join('\r\n') + '\r\n'; // BOM so Excel reads UTF-8
+    return [i + 1, r.wbs, r.depth + 1, t.key ?? '', t.name, s ? days(s.finish - s.start, per) : '', s?.startDate ?? '', s?.finishDate ?? '', preds, t.milestone ? 'Yes' : 'No', t.mode === 'manual' ? 'Manual' : 'Auto', t.deadline ?? '', t.done ? 100 : t.progress ?? 0, s ? days(s.ts, per) : '', s?.critical ? 'Yes' : 'No', t.status ?? '', t.assignee ?? ''];
+  })];
+}
+
+export function toCsv(plan, result) {
+  return '﻿' + tableOf(plan, result).map(r => r.map(q).join(',')).join('\r\n') + '\r\n'; // BOM so Excel reads UTF-8
 }
 
 /** RFC 4180 records; the delimiter (comma, semicolon or tab) is taken from the header line. */
@@ -36,13 +39,17 @@ export function parseRecords(text) {
 }
 
 /** CSV → outline for importCommand(). Needs at least a Name column; Duration in days, Predecessors like "3FS+2d;5SS". */
-export function parseCsv(text, dayMinutes = 480) {
-  const [header, ...records] = parseRecords(text);
+export const parseCsv = (text, dayMinutes = 480) => parseTable(parseRecords(text), dayMinutes);
+
+/** Rows (header first, cells as text or numbers) → outline for importCommand(). Used for CSV, Excel and pasted rows. */
+export function parseTable(table, dayMinutes = 480) {
+  const [header, ...records] = table.map(r => r.map(c => (c == null ? '' : String(c))));
   if (!header) throw new Error('The file is empty.');
   const col = name => header.findIndex(h => h.trim().toLowerCase() === name.toLowerCase());
   const at = (r, name) => { const i = col(name); return i < 0 ? '' : String(r[i] ?? '').trim().replace(/^'(?=[=+\-@])/, ''); };
   if (col('Name') < 0) throw new Error('The file needs a "Name" column. Export a plan to CSV to see the expected columns.');
-  const iso = v => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : undefined), skipped = [], links = [];
+  // Excel keeps dates as day numbers since 1899-12-30 when the cell is formatted as a date.
+  const iso = v => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : /^\d{5}(\.\d+)?$/.test(v) && v > 20000 && v < 80000 ? new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000).toISOString().slice(0, 10) : undefined), skipped = [], links = [];
   const tasks = records.map((r, i) => {
     const ref = at(r, 'ID') || String(i + 1), dur = Number(at(r, 'Duration (days)').replace(',', '.').replace(/d$/i, ''));
     for (const p of at(r, 'Predecessors').split(/[;,]/).map(s => s.trim()).filter(Boolean)) {

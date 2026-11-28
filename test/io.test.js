@@ -108,3 +108,44 @@ describe('JSON backup', () => {
     expect(shape(apply(changed, cmd).plan)).toEqual(shape(plan));
   });
 });
+
+describe('Excel', async () => {
+  const { toXlsx, readXlsx, pipe } = await import('../src/io/xlsx.js');
+  const { tableOf, parseTable } = await import('../src/io/csv.js');
+  it('round-trips the demo plan through .xlsx', async () => {
+    const plan = demoPlan(), bytes = toXlsx(tableOf(plan, schedule(plan)));
+    expect([bytes[0], bytes[1]]).toEqual([0x50, 0x4b]); // "PK"
+    const rows = await readXlsx(bytes);
+    expect(rows[0][4]).toBe('Name');
+    const back = apply(empty(plan), importCommand(parseTable(rows), empty(plan)).cmd).plan;
+    expect(shape(back)).toEqual(shape(plan));
+  });
+  it('reads shared strings, compressed parts and date serials as Excel writes them', async () => {
+    // A workbook as Excel saves it: deflated parts, shared strings, a date as a serial number.
+    const deflate = text => pipe(new TextEncoder().encode(text), new CompressionStream('deflate-raw'));
+    const files = {
+      'xl/workbook.xml': '<workbook xmlns:r="r"><sheets><sheet name="S" sheetId="1" r:id="rId7"/></sheets></workbook>',
+      'xl/_rels/workbook.xml.rels': '<Relationships><Relationship Id="rId7" Type="t" Target="worksheets/sheet3.xml"/></Relationships>',
+      'xl/sharedStrings.xml': '<sst><si><t>Name</t></si><si><t>Start</t></si><si><r><t>Cut</t></r><r><t>over &amp; test</t></r></si></sst>',
+      'xl/worksheets/sheet3.xml': '<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="C1" t="s"><v>1</v></c></row><row r="2"><c r="A2" t="s"><v>2</v></c><c r="C2" s="3"><v>46356</v></c></row></sheetData></worksheet>'
+    };
+    // Build a deflated zip by hand (method 8) to exercise the reader's inflate path.
+    const parts = [], central = []; let offset = 0; const enc = new TextEncoder();
+    for (const [name, text] of Object.entries(files)) {
+      const data = await deflate(text), n = enc.encode(name), loc = new DataView(new ArrayBuffer(30)), dir = new DataView(new ArrayBuffer(46));
+      loc.setUint32(0, 0x04034b50, true); loc.setUint16(8, 8, true); loc.setUint32(18, data.length, true); loc.setUint16(26, n.length, true);
+      dir.setUint32(0, 0x02014b50, true); dir.setUint16(10, 8, true); dir.setUint32(20, data.length, true); dir.setUint16(28, n.length, true); dir.setUint32(42, offset, true);
+      parts.push(new Uint8Array(loc.buffer), n, data); central.push(new Uint8Array(dir.buffer), n); offset += 30 + n.length + data.length;
+    }
+    const end = new DataView(new ArrayBuffer(22)), cs = central.reduce((s, p) => s + p.length, 0);
+    end.setUint32(0, 0x06054b50, true); end.setUint16(10, central.length / 2, true); end.setUint32(12, cs, true); end.setUint32(16, offset, true);
+    const all = [...parts, ...central, new Uint8Array(end.buffer)], bytes = new Uint8Array(all.reduce((n, p) => n + p.length, 0));
+    all.reduce((at, p) => (bytes.set(p, at), at + p.length), 0);
+    const rows = await readXlsx(bytes);
+    expect(rows).toEqual([['Name', '', 'Start'], ['Cutover & test', '', 46356]]);
+    expect(parseTable(rows).tasks[0]).toMatchObject({ name: 'Cutover & test', snet: '2026-11-30' });
+  });
+  it('refuses files that are not .xlsx', async () => {
+    await expect(readXlsx(new Uint8Array([1, 2, 3]))).rejects.toThrow(/not an Excel/);
+  });
+});

@@ -26,11 +26,11 @@ export function download(name, text, type) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-/** Ask for a file; resolves with its text, or null. */
-export function pickFile(accept) {
+/** Ask for a file; resolves with its text (or bytes when `binary`), or null. */
+export function pickFile(accept, binary = false) {
   return new Promise(resolve => {
     const input = Object.assign(document.createElement('input'), { type: 'file', accept });
-    input.onchange = async () => resolve(input.files[0] ? await input.files[0].text() : null);
+    input.onchange = async () => resolve(input.files[0] ? (binary ? new Uint8Array(await input.files[0].arrayBuffer()) : await input.files[0].text()) : null);
     input.click();
   });
 }

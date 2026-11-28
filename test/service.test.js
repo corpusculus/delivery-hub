@@ -5,7 +5,7 @@ import { demoJira, demoSettings, demoSettings2, DEMO_PROJECT } from '../src/demo
 import { changes, changeCount, renameTasks, markSaved, toPlan, propertyOf } from '../src/jira-map.js';
 import { schedule } from '../src/scheduler/schedule.js';
 import { apply, history } from '../src/scheduler/commands.js';
-import { saveAll } from '../static/planner/save.js';
+import { saveAll } from '../src/save.js';
 
 const memStore = (init = {}) => { const m = new Map(Object.entries(init)); return { get: async k => structuredClone(m.get(k)), set: async (k, v) => void m.set(k, structuredClone(v)), delete: async k => void m.delete(k), claim: async k => !m.has(k) && !!m.set(k, 1), m }; };
 const setup = ({ admin = true, fail } = {}) => {

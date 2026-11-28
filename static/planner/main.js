@@ -11,10 +11,11 @@ import { occurrences, recurringCommand } from '../../src/scheduler/recurrence.js
 import { VIEWS, evmMetrics } from './views.js';
 import { changes, changeCount } from '../../src/jira-map.js';
 import { parseMspdi, toMspdi } from '../../src/io/mspdi.js';
-import { parseCsv, toCsv } from '../../src/io/csv.js';
+import { parseCsv, toCsv, tableOf, parseTable, parseRecords } from '../../src/io/csv.js';
+import { toXlsx, readXlsx } from '../../src/io/xlsx.js';
 import { importCommand, backupOf, restoreCommand } from '../../src/io/outline.js';
 import { createChart, COLUMNS, GROUPS, parsePredecessors, parseDuration, formatDays, linkText, isoOf } from './gantt.js';
-import { saveAll } from './save.js';
+import { saveAll } from '../../src/save.js';
 
 const today = () => isoOf(new Date());
 const S = { rev: 0, settings: null, loaded: null, hist: null, result: null, pending: null, baselines: [], baseline: null, baselineId: '', view: null, canAdmin: false, drawer: null, saving: false,
@@ -29,7 +30,12 @@ const chart = createChart($('gantt'), {
   select: id => { removeLabel(); if (S.drawer) { S.drawer = id; drawDrawer(); } },
   details: id => openDrawer(id),
   editLink,
-  setPredecessors
+  setPredecessors,
+  /** A row dragged in the grid: under `parent` (null = top), between the neighbours it was dropped between. */
+  move: (id, parent, beforeId, afterId) => {
+    if (S.view.groupBy) return toast('Turn grouping off to reorder the plan.', 'error');
+    run({ kind: 'move', id, parent, order: between(task(beforeId)?.order, task(afterId)?.order) });
+  }
 });
 
 // ---------------------------------------------------------------- load / refresh
@@ -505,6 +511,7 @@ const fileBase = () => (plan().tasks.find(t => t.key)?.key.split('-')[0] ?? 'pla
 function exportAs(kind) {
   if (kind === 'xml') download(fileBase() + '.xml', toMspdi(plan(), S.result, fileBase()), 'application/xml');
   if (kind === 'csv') download(fileBase() + '.csv', toCsv(plan(), S.result), 'text/csv');
+  if (kind === 'xlsx') download(fileBase() + '.xlsx', toXlsx(tableOf(plan(), S.result), app.projectKey()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   if (kind === 'json') download(fileBase() + '.json', JSON.stringify(backupOf(plan(), S.settings), null, 1), 'application/json');
   if (kind === 'template') saveTemplate();
 }
@@ -576,7 +583,7 @@ $('views').onchange = async e => {
 $('groupBy').onchange = e => { S.view.groupBy = e.target.value; saveView(); refresh(); };
 async function importFrom(kind) {
   if (kind === 'template') return fromTemplate().catch(e => toast(e.message, 'error'));
-  const text = await pickFile(kind === 'xml' ? '.xml' : kind === 'csv' ? '.csv,.txt' : '.json');
+  const text = await pickFile(kind === 'xml' ? '.xml' : kind === 'csv' ? '.csv,.txt' : kind === 'xlsx' ? '.xlsx' : '.json', kind === 'xlsx');
   if (text == null) return;
   try {
     if (kind === 'json') {
@@ -584,10 +591,10 @@ async function importFrom(kind) {
       if ((await dialog('Restore backup', '<p>Restores dates, durations, links and the outline of <b>' + matched + '</b> issues' + (missing ? '; ' + missing + ' issues in the backup are not in this plan and are skipped' : '') + '. You can undo it, and nothing reaches Jira until you save.</p>', [['cancel', 'Cancel'], ['ok', 'Restore', true]])) === 'ok') run(cmd);
       return;
     }
-    const parsed = kind === 'xml' ? parseMspdi(text) : parseCsv(text, per());
+    const parsed = kind === 'xml' ? parseMspdi(text) : kind === 'xlsx' ? parseTable(await readXlsx(text), per()) : parseCsv(text, per());
     const { cmd, count, links, dropped } = importCommand(parsed, plan());
     const cal = parsed.calendar;
-    const c = await dialog('Import ' + (kind === 'xml' ? 'Microsoft Project plan' : 'CSV'),
+    const c = await dialog('Import ' + ({ xml: 'Microsoft Project plan', xlsx: 'Excel sheet', csv: 'CSV' })[kind],
       '<p><b>' + count + '</b> tasks and <b>' + links + '</b> dependencies' + (parsed.name ? ' from "' + esc(parsed.name) + '"' : '') + '. They are added at the end of the plan and become Jira issues when you save.</p>' +
       (dropped ? '<p class="muted">' + dropped + ' links to summary tasks are left out; link the tasks inside them instead.</p>' : '') +
       (parsed.skipped.length ? '<p>Not imported:</p><ul>' + parsed.skipped.map(s => '<li>' + esc(s) + '</li>').join('') + '</ul>' : '') +
@@ -623,6 +630,62 @@ async function chooseColumns() {
   refresh();
 }
 const saveView = () => call('saveView', { view: S.view }).catch(e => toast(e.message, 'error'));
+
+// ---------------------------------------------------------------- copy and paste
+
+/** A task and everything under it, as an outline (the importers' format), keeping durations, links and planning details. */
+function subtreeOutline(id) {
+  const rows = S.result.rows, i = rows.findIndex(o => o.task.id === id);
+  if (i < 0) return null;
+  const depth = rows[i].depth, picked = [rows[i]];
+  for (let j = i + 1; j < rows.length && rows[j].depth > depth; j++) picked.push(rows[j]);
+  const ids = new Set(picked.map(o => o.task.id));
+  return {
+    tasks: picked.map(o => ({ ...o.task, ref: o.task.id, level: o.depth - depth + 1 })),
+    links: plan().links.filter(l => ids.has(l.from) && ids.has(l.to)).map(({ from, to, type, lag }) => ({ from, to, type, lag }))
+  };
+}
+/** Where pasted tasks go: right below the selected task, at its level. */
+function placeAfter(sel) {
+  if (!sel) return null;
+  const sibs = siblings(sel.parent), j = sibs.findIndex(t => t.id === sel.id);
+  return { parent: sel.parent ?? null, from: sel.order ?? 0, to: sibs[j + 1]?.order ?? (sel.order ?? 0) + 1 };
+}
+const editingText = () => /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName) || chart.isEditing() || $('dialog').open || S.tab !== 'gantt';
+addEventListener('copy', e => {
+  const sel = chart.selected();
+  if (editingText() || !sel || !task(sel) || task(sel).external) return;
+  const out = subtreeOutline(sel), ids = new Set(out.tasks.map(t => t.id));
+  // Rows go to the clipboard as a sheet (paste into Excel); the planner keeps the full copy to paste back.
+  const table = tableOf(plan(), S.result), keep = table.filter((r, i) => i === 0 || ids.has(S.result.rows.filter(o => !o.task.external)[i - 1]?.task.id));
+  const text = keep.map(r => r.map(c => String(c).replace(/[\t\n]/g, ' ')).join('\t')).join('\n');
+  S.clip = { text, outline: out };
+  e.clipboardData.setData('text/plain', text);
+  e.preventDefault();
+  toast('Copied ' + out.tasks.length + ' task' + (out.tasks.length > 1 ? 's' : '') + '. Paste below another task, or into Excel.');
+});
+addEventListener('paste', e => {
+  if (editingText()) return;
+  const text = e.clipboardData.getData('text/plain');
+  if (!text.trim()) return;
+  e.preventDefault();
+  try {
+    let parsed;
+    if (S.clip && text === S.clip.text) parsed = S.clip.outline;
+    else {
+      // Rows from Excel or another sheet: with a header row (Name, Duration (days), Start…) or plain name / duration / start columns.
+      const rows = parseRecords(text.includes('\t') ? text : text.replace(/\r?\n/g, '\n'));
+      const header = rows[0]?.some(c => /^name$/i.test(String(c).trim())) ? rows : [['Name', 'Duration (days)', 'Start'], ...rows];
+      parsed = parseTable(header, per());
+      // Like new tasks, pasted ones without a date or link start today at the earliest, not at a project start in the past.
+      const linked = new Set(parsed.links.map(l => l.to));
+      if (today() > plan().projectStart) for (const t of parsed.tasks) if (!t.snet && !t.start && !linked.has(t.ref)) t.snet = today();
+    }
+    const { cmd, count } = importCommand(parsed, plan(), placeAfter(task(chart.selected())));
+    run(cmd);
+    toast('Pasted ' + count + ' task' + (count > 1 ? 's' : '') + '. They become Jira issues when you save.');
+  } catch (err) { toast(err.message, 'error'); }
+});
 
 // ---------------------------------------------------------------- wiring
 

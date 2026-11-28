@@ -1,7 +1,7 @@
 // Save loop: claims the next revision, then writes to Jira in small chunks (new issues, then dates + properties, then links).
 // Each chunk is one resolver call as the signed-in user; whatever Jira refuses is returned and stays a pending change.
-import { changes, renameTasks, markSaved } from '../../src/jira-map.js';
-import { schedule } from '../../src/scheduler/schedule.js';
+import { changes, renameTasks, markSaved } from './jira-map.js';
+import { schedule } from './scheduler/schedule.js';
 
 const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, (i + 1) * n));
 

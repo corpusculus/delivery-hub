@@ -90,7 +90,7 @@ export function createChart(el, on) {
     work_time: false, duration_unit: 'minute', duration_step: 1, round_dnd_dates: false, auto_types: false, open_tree_initially: true,
     details_on_dblclick: false, details_on_create: false, show_unscheduled: true, drag_project: false, drag_links: true, drag_progress: true, drag_resize: true, drag_move: true,
     row_height: 30, bar_height: 18, scale_height: 44, grid_width: 660, min_column_width: 40, sort: true, keyboard_navigation_cells: true,
-    show_errors: false, smart_rendering: true, fit_tasks: true, autoscroll: true, inline_editors_date_processing: 'keepDates', inherit_scale_class: true
+    show_errors: false, smart_rendering: true, order_branch: true, order_branch_free: true, fit_tasks: true, autoscroll: true, inline_editors_date_processing: 'keepDates', inherit_scale_class: true
   });
   gantt.config.layout = {
     css: 'gantt_container',
@@ -144,6 +144,14 @@ export function createChart(el, on) {
       const start = startMoved ? cal.toWork(startIso) : r.start, duration = Math.max(0, cal.toWorkEnd(finishIso) - start);
       return cmd({ kind: 'batch', cmds: [...(startMoved ? [{ kind: 'set', id: task.id, field: dateField, value: startIso }] : []), { kind: 'set', id: task.id, field: 'duration', value: duration }] });
     }
+  });
+  // Row drag in the grid: read where DHTMLX dropped it, put it back, and let the move command place it (undoable, validated).
+  gantt.attachEvent('onBeforeRowDragMove', (id, parent) => !String(id).startsWith('g:') && !String(parent).startsWith('g:') && !taskOf(id)?.external && !cur.extra.groupBy);
+  gantt.attachEvent('onBeforeRowDragEnd', (id, oldParent, oldIndex) => {
+    const parent = gantt.getParent(id), kids = gantt.getChildren(parent), i = kids.indexOf(id);
+    if (parent === oldParent && i === oldIndex) return true;
+    setTimeout(() => on.move(String(id), parent === gantt.config.root_id || parent === 0 ? null : String(parent), kids[i - 1] != null ? String(kids[i - 1]) : undefined, kids[i + 1] != null ? String(kids[i + 1]) : undefined), 0);
+    return false;
   });
   gantt.attachEvent('onBeforeLinkAdd', (id, l) => { cmd({ kind: 'link', from: String(l.source), to: String(l.target), type: FROM_DHX[l.type] ?? 'FS', lag: 0 }); return false; });
   gantt.attachEvent('onLinkDblClick', id => { const l = gantt.getLink(id); on.editLink(String(l.source), String(l.target)); return false; });
