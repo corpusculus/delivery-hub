@@ -51,3 +51,8 @@ export const ATTRIBUTES = {
   charlie: { customer: 'Customer C', environment: 'production', notes: '' }
 };
 
+// Released versions, days ago: Charlie is a release behind, Alpha and Bravo a service pack, Alpha Test a critical update,
+// Alpha's gateway a hotfix.
+const RELEASED = [['Core Server', '4.9.7', 420], ['Core Server', '5.1.3', 300], ['Core Server', '5.1.4', 95], ['Core Server', '5.2.0', 60], ['Core Server', '5.2.0 CU1', 9],
+  ['Gateway Service', '2.9.0', 50], ['Gateway Service', '2.9.0.12', 35]];
+export const releases = (now = Date.now()) => 'Product,Version,Released\n' + RELEASED.map(([p, v, d]) => p + ',' + v + ',' + new Date(now - d * 86400000).toISOString()).join('\n');

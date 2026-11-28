@@ -1,8 +1,10 @@
 // Census backend. Storage and Jira are injected so the same code runs in Forge, in tests and in the local preview.
 // Keys: 'settings', 'systems' (summary for the list), 'system:<id>', 'log:<id>' (changes per import), 'imports' (recent imports),
+// 'releases' (released versions per product),
 // 'systems-rev:N' and 'system-rev:<id>:N' (short-lived save claims).
 import { readReport, diffServers } from './shared/import.js';
 import { versionRange } from './shared/version.js';
+import { readReleases, behind } from './shared/releases.js';
 import * as demo from './shared/demo.js';
 import { UserError, defaultSettings, validateSettings, validateProfile, validateAttributes, systemName, slug } from './shared/validate.js';
 
@@ -25,6 +27,7 @@ const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('
 const sha256 = async text => hex(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
 /** Compares two hashes in time that does not depend on where they differ. */
 const sameHash = (a, b) => { if (a.length !== b.length) return false; let d = 0; for (let i = 0; i < a.length; i++) d |= a.charCodeAt(i) ^ b.charCodeAt(i); return d === 0; };
+const RELEASES = 'Release list';
 const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
 
 /** The list-page entry of a system: attributes, last import, and per product the lowest and highest version across servers. */
@@ -147,20 +150,47 @@ export function createService({ store, jira }) {
 
   const refused = (by, source, input, e) => recordImport({ at: new Date().toISOString(), by, source, file: input.file ?? '', profile: input.profile ?? '', systems: input.system ? [String(input.system).slice(0, 100)] : [], ok: false, error: e.message }).catch(() => {});
 
+  // ---- releases ----
+  /** Stores a release list. Products in the list replace their stored versions; the others keep theirs. */
+  // shortcut: read-modify-write without a claim, so two lists saved at the same moment can lose one; the next nightly list repairs it.
+  async function saveReleases(settings, csv, { by, source, file }) {
+    const r = readReleases(csv, settings.products), prev = (await store.get('releases')) ?? { products: {} };
+    const next = { updated: new Date().toISOString(), products: { ...prev.products, ...r.products } };
+    if (sizeOf(next) > KEY_LIMIT) fail('The release list is too large to store. Send fewer versions per product.');
+    await store.set('releases', next);
+    const versions = Object.values(r.products).reduce((n, v) => n + v.length, 0);
+    const result = plural(Object.keys(r.products).length, 'product') + ', ' + plural(versions, 'version') + (r.unknown.length ? '; not tracked: ' + r.unknown.slice(0, 5).join(', ') : '') + (r.skipped ? '; ' + plural(r.skipped, 'row') + ' without a version or date' : '');
+    await recordImport({ at: next.updated, by, source, file, profile: '', systems: [RELEASES], ok: true, result });
+    return { products: Object.keys(r.products), versions, unknown: r.unknown, skipped: r.skipped };
+  }
+  /** Marks per product and installed version: { [product]: { [version]: { mark, level, version, days } } }. */
+  async function behindOf(settings, pairs) {
+    const releases = (await store.get('releases'))?.products ?? {}, out = {}, seen = new Set();
+    for (const [p, v] of pairs) {
+      if (!v || !releases[p] || seen.has(p + '\n' + v)) continue;
+      seen.add(p + '\n' + v);
+      const mark = behind(v, releases[p], settings.behind);
+      if (mark) (out[p] ??= {})[v] = mark;
+    }
+    return out;
+  }
+  const lowest = summaries => summaries.flatMap(s => Object.entries(s.products).map(([p, r]) => [p, r?.[0]]));
+
   // ---- requests from the UI ----
   const api = {
     /** Everything the list page needs. */
     async boot(ctx) {
       const { settings, role } = await need(ctx, 'viewer');
-      const summary = await summaryOf();
-      return { role, products: settings.products.map(p => p.name), profiles: settings.profiles.map(p => p.name), staleDays: settings.staleDays, systems: Object.values(summary.systems) };
+      const systems = Object.values((await summaryOf()).systems);
+      return { role, products: settings.products.map(p => p.name), profiles: settings.profiles.map(p => p.name), staleDays: settings.staleDays, systems, behind: await behindOf(settings, lowest(systems)) };
     },
     async system(ctx, { id }) {
       const { settings, role } = await need(ctx, 'viewer');
       const sys = (await store.get('system:' + String(id))) ?? fail('This system is not in the inventory.', 'missing');
       const log = await withNames((await store.get('log:' + sys.id)) ?? []);
       const [lastImport] = sys.lastImport ? await withNames([sys.lastImport]) : [null];
-      return { role, products: settings.products.map(p => p.name), profiles: settings.profiles.map(p => p.name), staleDays: settings.staleDays, system: { ...sys, lastImport }, log };
+      const behind = await behindOf(settings, sys.servers.flatMap(x => Object.entries(x.products).map(([p, v]) => [p, versionRange([v])?.[0]])));
+      return { role, products: settings.products.map(p => p.name), profiles: settings.profiles.map(p => p.name), staleDays: settings.staleDays, system: { ...sys, lastImport }, log, behind };
     },
     async previewImport(ctx, input) {
       const { settings } = await need(ctx, 'editor');
@@ -204,15 +234,28 @@ export function createService({ store, jira }) {
       if (!ctx.issueKey) fail('Open this panel on a Jira issue.');
       const names = fieldValues(await jira.issueField(ctx.issueKey, settings.systemField));
       if (!names.length) return { state: 'empty' };
-      const summary = await summaryOf();
-      return { state: 'ok', products: settings.products.map(p => p.name), staleDays: settings.staleDays, systems: names.slice(0, 10).map(name => ({ name, entry: findSystem(summary, name) ?? null })) };
+      const summary = await summaryOf(), systems = names.slice(0, 10).map(name => ({ name, entry: findSystem(summary, name) ?? null }));
+      return { state: 'ok', products: settings.products.map(p => p.name), staleDays: settings.staleDays, systems, behind: await behindOf(settings, lowest(systems.map(s => s.entry).filter(Boolean))) };
     },
 
     // ---- admin ----
     async getSettings(ctx) {
       const { settings } = await need(ctx, 'admin');
       const { tokenHash, ...rest } = settings;
-      return { settings: rest, empty: !Object.keys((await summaryOf()).systems).length, hasToken: !!tokenHash, triggerUrl: jira ? await jira.triggerUrl().catch(() => '') : '', imports: await withNames((await store.get('imports')) ?? []) };
+      const releases = (await store.get('releases')) ?? { products: {} };
+      return {
+        settings: rest, empty: !Object.keys((await summaryOf()).systems).length, hasToken: !!tokenHash, triggerUrl: jira ? await jira.triggerUrl().catch(() => '') : '', imports: await withNames((await store.get('imports')) ?? []),
+        releases: { updated: releases.updated ?? null, products: Object.fromEntries(Object.entries(releases.products).map(([p, v]) => [p, { count: v.length, newest: v[0] ?? null }])) }
+      };
+    },
+    /** A release list uploaded by an admin: the same CSV the web trigger takes with ?releases=1. */
+    async importReleases(ctx, { csv, file }) {
+      const { settings } = await need(ctx, 'admin');
+      const input = { system: RELEASES, file: String(file ?? '').slice(0, 200) };
+      try { return await saveReleases(settings, csv, { by: ctx.accountId, source: 'upload', file: input.file }); } catch (e) {
+        if (e instanceof UserError) await refused(ctx.accountId, 'upload', input, e);
+        throw e;
+      }
     },
     async saveSettings(ctx, { settings: input }) {
       const { settings: prev } = await need(ctx, 'admin');
@@ -228,6 +271,7 @@ export function createService({ store, jira }) {
       for (const [csv, daysAgo] of [[demo.FIRST, 47], [demo.SECOND, 3]])
         await save(await analyse({ csv }, settings), { by: ctx.accountId, source: 'upload', file: 'demo-report.csv', at: new Date(Date.now() - daysAgo * 86400000).toISOString() });
       for (const [id, a] of Object.entries(demo.ATTRIBUTES)) await setAttributes(id, a);
+      await saveReleases(settings, demo.releases(), { by: ctx.accountId, source: 'upload', file: 'demo-releases.csv' });
       return { ok: true };
     },
     /** A new web trigger token. Shown once; only its hash is stored, so the old token stops working. */
@@ -276,22 +320,30 @@ export function createService({ store, jira }) {
    * Systems are created by people, so an unknown system name is refused instead of creating a typo.
    */
   async function webImport({ token, system, profile, csv }) {
-    const settings = await settingsOf();
-    if (!settings.tokenHash || !token || !sameHash(await sha256(String(token)), settings.tokenHash)) return { status: 401, body: { ok: false, error: 'Missing or wrong token.' } };
-    const input = { csv, profile, system };
-    try {
-      const a = await analyse(input, settings), unknown = a.systems.filter(s => !s.id).map(s => s.name);
+    return web(token, { csv, profile, system }, async settings => {
+      const a = await analyse({ csv, profile, system }, settings), unknown = a.systems.filter(s => !s.id).map(s => s.name);
       if (unknown.length) fail('Not in the inventory: ' + unknown.join(', ') + '. Upload a report for a new system once in Jira; later reports can come here.');
       const r = await save(a, { by: null, source: 'webtrigger', file: '' });
-      return { status: 200, body: { ok: true, system: r.systems.map(s => s.name).join(', '), servers: r.servers, changes: r.changes } };
+      return { system: r.systems.map(s => s.name).join(', '), servers: r.servers, changes: r.changes };
+    });
+  }
+  /** Release list: POST <url>?releases=1, same token, body = CSV with Product, Version, Released. */
+  async function webReleases({ token, csv }) {
+    return web(token, { system: RELEASES }, settings => saveReleases(settings, csv, { by: null, source: 'webtrigger', file: '' }));
+  }
+  async function web(token, input, run) {
+    const settings = await settingsOf();
+    if (!settings.tokenHash || !token || !sameHash(await sha256(String(token)), settings.tokenHash)) return { status: 401, body: { ok: false, error: 'Missing or wrong token.' } };
+    try {
+      return { status: 200, body: { ok: true, ...(await run(settings)) } };
     } catch (e) {
       const known = e instanceof UserError;
-      if (!known) console.error('webImport', e);
+      if (!known) console.error('web trigger', e);
       const error = known ? e.message : 'The import failed. Ask an admin to check the app logs.';
       await refused(null, 'webtrigger', input, { message: error });
       return { status: known ? (e.code === 'stale' ? 409 : 400) : 500, body: { ok: false, error } };
     }
   }
 
-  return { handle, webImport };
+  return { handle, webImport, webReleases };
 }

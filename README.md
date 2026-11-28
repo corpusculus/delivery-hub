@@ -10,18 +10,28 @@ customer, environment, notes.
 
 | Where | What |
 |---|---|
-| **Census** (Jira apps menu) | Systems register: one row per system, a column per tracked product, filters (customer, environment, text, *product older than version*), Export CSV. Mixed versions are hatched amber (a half-finished upgrade); imports older than *stale after* are rust. |
+| **Census** (Jira apps menu) | Systems register: one row per system, a column per tracked product, filters (customer, environment, text, *product older than version*), Export CSV. Mixed versions are hatched amber (a half-finished upgrade); imports older than *stale after* are rust; a dot marks a product behind a release (filter: *Behind releases*). |
 | System page | Customer, environment, notes, last import; servers × products (servers behind the others are hatched); history of every import, newest first. Editors: Import report, Edit details, Archive. |
 | Import | File + profile → preview (rows read, changes, dropped software, warnings, new systems to confirm) → save. Refused imports are logged. |
 | Ticket panel (*System inventory*) | Reads the ticket's System field and shows each named system's versions and last import, or says the system is missing. |
-| **Census settings** (Jira admin) | Tracked products with match names (`*` wildcard), import profiles (long/wide, column names, delimiter, header row) with a *Test with a file* button, System field and an options-vs-systems check, viewer/editor groups, stale-after days, web trigger URL + token, recent imports. |
-| Web trigger | `POST <url>?system=Alpha&profile=Inventory%20tool`, `Authorization: Bearer <token>`, body = CSV. Answers with fixed replies (`{"ok":true}`, 400 refused, 401, 405, 409, 500) so the app stays *Runs on Atlassian*; why a report was refused is in settings → Recent imports. Unknown systems are refused. |
+| **Census settings** (Jira admin) | Tracked products with match names (`*` wildcard), release rules (mark and days per kind of newer release) and *Upload release list*, import profiles (long/wide, column names, delimiter, header row) with a *Test with a file* button, System field and an options-vs-systems check, viewer/editor groups, stale-after days, web trigger URL + token, request templates (request + sample CSV per profile and for release lists, with Copy), recent imports. |
+| Web trigger | `POST <url>?system=Alpha&profile=Inventory%20tool`, `Authorization: Bearer <token>`, body = CSV. Answers with fixed replies (`{"ok":true}`, 400 refused, 401, 405, 409, 500) so the app stays *Runs on Atlassian*; why a report was refused is in settings → Recent imports. Unknown systems are refused. With `?releases=1` the body is a release list instead (below). |
+
+## Releases
+
+A release list is a CSV with the columns `Product, Version, Released` (JFrog's upload date, a date or ISO time). A JFrog job
+posts it to the web trigger with `?releases=1`, or an admin uploads it in settings. Products in a list replace their stored
+versions (the newest 150 are kept); the others keep theirs. For each product, Census looks at the lowest installed version and
+every newer release. The first part of the version that differs decides the kind: `3.8 → 3.9` release, `3.8.3 → 3.8.4` service
+pack, `3.8.3.567 → 3.8.3.570` hotfix, `→ 3.8.3.567 CU9` critical update. A rule per kind gives a mark (off, notice, warning,
+critical) once such a release has been out the given days; the most serious mark wins. Text after the numbers (`CU8`, `SP2`)
+sorts after the release; `alpha`, `beta`, `rc` and other pre-release words sort before it.
 
 ## Run it
 
 ```sh
 npm install
-npm test          # parser, long/wide mapping, diff, versions, roles, import flow, web trigger token, demo seed
+npm test          # parser, long/wide mapping, diff, versions, releases + marks, roles, import flow, web trigger token, demo seed
 npm run dev       # the real service in the browser with demo systems; "Preview as" switches admin/editor/viewer
 ```
 
@@ -45,7 +55,7 @@ Then in **Jira settings → Apps → Census settings**: add tracked products, ch
 | `manifest.yml` | global page, admin page, `jira:issueContext` panel, `webtrigger`, resolver |
 | `src/index.js` | Forge wiring: KVS store with create-only claims, Jira client (as the user), group/admin cache, web trigger handler |
 | `src/service.js` | Roles, import, saves with revision claims; store and Jira injected so it runs in tests and in the browser |
-| `src/shared/` | `csv.js` parser, `import.js` mapping + snapshot + diff, `version.js` comparison, `validate.js` untrusted input |
+| `src/shared/` | `csv.js` parser, `import.js` mapping + snapshot + diff, `version.js` comparison, `releases.js` release lists + marks, `validate.js` untrusted input |
 | `static/` | Vanilla JS Custom UI (Vite): `inventory`, `settings`, `issue`, shared `common` |
 
 ## Where it differs from the design doc

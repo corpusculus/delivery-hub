@@ -1,8 +1,8 @@
 // Census global page: the systems register, one page per system, and report import.
 // Routes: '' = systems, '/system/<id>' = a system. In Jira the path lives in Jira's URL (Forge history), locally in the hash.
 import { call, isLocal, openApp } from '../common/backend.js';
-import { $, esc, options, modal, closeModal, toast, downloadCsv, day, ageDays, readFile, versionCell } from '../common/ui.js';
-import { compareVersions } from '../../src/shared/version.js';
+import { $, esc, options, modal, closeModal, toast, downloadCsv, day, ageDays, readFile, versionCell, behindMark } from '../common/ui.js';
+import { compareVersions, versionRange } from '../../src/shared/version.js';
 
 const ENVS = [['production', 'Production'], ['test', 'Test'], ['other', 'Other']];
 const filter = { q: '', customer: '', env: '', product: '', older: '', archived: false, only: '' };
@@ -22,6 +22,8 @@ function route() {
 // ---------------- systems register ----------------
 const isMixed = s => Object.values(s.products).some(r => r && r[0] !== r[1]);
 const isStale = s => ageDays(s.lastImport?.at) > data.staleDays;
+const markOf = (s, p) => s.products[p] && data.behind[p]?.[s.products[p][0]];
+const isBehind = s => Object.keys(s.products).some(p => markOf(s, p));
 
 function visible() {
   const q = filter.q.trim().toLowerCase();
@@ -31,7 +33,7 @@ function visible() {
     (!filter.customer || s.customer === filter.customer) &&
     (!filter.env || s.environment === filter.env) &&
     (!filter.product || !filter.older.trim() || (s.products[filter.product] && compareVersions(s.products[filter.product][0], filter.older.trim()) < 0)) &&
-    (filter.only !== 'mixed' || isMixed(s)) && (filter.only !== 'stale' || isStale(s)));
+    (filter.only !== 'mixed' || isMixed(s)) && (filter.only !== 'stale' || isStale(s)) && (filter.only !== 'behind' || isBehind(s)));
   const key = s => (sort.key === 'name' ? s.name : sort.key === 'customer' ? s.customer ?? '' : sort.key === 'env' ? s.environment : sort.key === 'import' ? s.lastImport?.at ?? '' : s.products[sort.key]?.[0] ?? '');
   const cmp = data.products.includes(sort.key) ? compareVersions : (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true });
   return rows.sort((a, b) => cmp(key(a), key(b)) * sort.dir || a.name.localeCompare(b.name));
@@ -45,10 +47,10 @@ async function showList() {
     ? '<button class="' + cls + '" data-only="' + only + '" aria-pressed="' + (filter.only === only) + '"><b>' + n + '</b><span>' + label + '</span></button>'
     : '<div><b>' + n + '</b><span>' + label + '</span></div>';
   $('view').innerHTML =
-    '<section class="hero"><div><h1>Systems</h1><p>Every customer system with the versions its last report found. Versions come from reports, never from typing; mixed versions are <code class="v mixed">hatched</code>, reports older than ' + data.staleDays + ' days are <span class="stamp stale">rust</span>.</p></div>' +
+    '<section class="hero"><div><h1>Systems</h1><p>Every customer system with the versions its last report found. Versions come from reports, never from typing; mixed versions are <code class="v mixed">hatched</code>, reports older than ' + data.staleDays + ' days are <span class="stamp stale">rust</span>, and a dot <span class="behind warn"></span> means a newer release has been out longer than the release rules allow (hover it for which).</p></div>' +
     '<div class="row"><button id="export">Export CSV</button>' + (canEdit(data.role) ? '<button class="primary" id="import">Import report</button>' : '') + '</div></section>' +
     '<div class="tally">' + tally(live.length, 'Systems') + tally(live.reduce((n, s) => n + s.servers, 0), 'Servers') +
-      tally(live.filter(isMixed).length, 'Mixed versions', 'mixed', 'warn') + tally(live.filter(isStale).length, 'Stale reports', 'stale', 'stale') + '</div>' +
+      tally(live.filter(isMixed).length, 'Mixed versions', 'mixed', 'warn') + tally(live.filter(isStale).length, 'Stale reports', 'stale', 'stale') + tally(live.filter(isBehind).length, 'Behind releases', 'behind', 'stale') + '</div>' +
     '<section class="sheet"><div class="filters">' +
       '<label>Search<input id="q" type="search" placeholder="System or customer" value="' + esc(filter.q) + '"></label>' +
       '<label>Customer<select id="customer">' + options([['', 'All customers'], ...customers.map(c => [c, c])], filter.customer) + '</select></label>' +
@@ -76,7 +78,7 @@ function renderTable() {
     (rows.map((s, i) => '<tr class="open' + (s.archived ? ' archived' : '') + '" data-id="' + esc(s.id) + '" style="--i:' + i + '">' +
       '<td><button class="name">' + esc(s.name) + '</button>' + (s.archived ? ' <span class="tag">Archived</span>' : '') + '<small>' + s.servers + ' server' + (s.servers === 1 ? '' : 's') + '</small></td>' +
       '<td>' + esc(s.customer || '—') + '</td><td><span class="env ' + esc(s.environment) + '">' + esc(s.environment) + '</span></td>' +
-      data.products.map(p => '<td class="prod">' + versionCell(s.products[p]) + '</td>').join('') +
+      data.products.map(p => '<td class="prod">' + versionCell(s.products[p], markOf(s, p)) + '</td>').join('') +
       '<td><span class="stamp' + (isStale(s) ? ' stale' : '') + '">' + day(s.lastImport?.at) + '</span></td></tr>').join('') ||
       '<tr><td colspan="' + (data.products.length + 4) + '" class="empty">No system matches these filters.</td></tr>') +
     '</tbody></table>';
@@ -109,12 +111,12 @@ const how = imp => (imp.source === 'webtrigger' ? 'sent by the reporting tool' :
 async function showSystem(id) {
   const d = await call('system', { id }), s = d.system, edit = canEdit(d.role);
   $('settingsLink').hidden = d.role !== 'admin';
-  data ??= { systems: [], products: d.products, profiles: d.profiles, staleDays: d.staleDays, role: d.role };
+  data ??= { systems: [], products: d.products, profiles: d.profiles, staleDays: d.staleDays, role: d.role, behind: {} };
   data.profiles = d.profiles;
   // Tracked products first, in settings order; then any the report had under a name no longer tracked.
   const products = [...d.products, ...new Set(s.servers.flatMap(x => Object.keys(x.products)).filter(p => !d.products.includes(p)))];
   const newest = Object.fromEntries(products.map(p => [p, s.servers.map(x => x.products[p]).filter(Boolean).flatMap(v => v.split(' / ')).sort(compareVersions).at(-1)]));
-  const cell = (p, v) => (!v ? '<span class="none">—</span>' : '<code class="v' + (v !== newest[p] ? ' mixed" title="Behind ' + esc(newest[p]) + ' on other servers' : '') + '">' + esc(v) + '</code>');
+  const cell = (p, v) => (!v ? '<span class="none">—</span>' : '<code class="v' + (v !== newest[p] ? ' mixed" title="Behind ' + esc(newest[p]) + ' on other servers' : '') + '">' + esc(v) + '</code>' + behindMark(d.behind[p]?.[versionRange([v])[0]]));
   const stale = ageDays(s.lastImport?.at) > d.staleDays;
   $('view').innerHTML =
     '<section class="hero"><div><div class="crumb"><button id="back">← Systems</button></div><h1>' + esc(s.name) + ' <span class="env ' + esc(s.environment) + '">' + esc(s.environment) + '</span>' + (s.archived ? ' <span class="tag">Archived</span>' : '') + '</h1></div>' +
@@ -124,7 +126,7 @@ async function showSystem(id) {
       '<div><dt>Last import</dt><dd><span class="stamp' + (stale ? ' stale' : '') + '">' + day(s.lastImport?.at) + '</span></dd></div>' +
       '<div><dt>From</dt><dd>' + (s.lastImport ? how(s.lastImport) : '—') + '</dd></div></dl>' +
       (s.notes ? '<p class="notes">' + esc(s.notes) + '</p>' : '') + '</section>' +
-    '<section class="sheet"><div class="sheet-head"><div><h2>Servers</h2><p>As of the last report. Hatched versions are behind another server of the same system.</p></div></div><div class="scroll">' +
+    '<section class="sheet"><div class="sheet-head"><div><h2>Servers</h2><p>As of the last report. Hatched versions are behind another server of the same system; a dot means a newer release has been out too long.</p></div></div><div class="scroll">' +
       (s.servers.length ? '<table class="reg"><thead><tr><th>Server</th><th>Site</th><th>OS</th>' + products.map(p => '<th class="prod">' + esc(p) + '</th>').join('') + '</tr></thead><tbody>' +
         s.servers.map((x, i) => '<tr style="--i:' + i + '"><td><code>' + esc(x.name) + '</code></td><td>' + esc(x.site || '—') + '</td><td>' + esc(x.os || '—') + '</td>' + products.map(p => '<td class="prod">' + cell(p, x.products[p]) + '</td>').join('') + '</tr>').join('') +
         '</tbody></table>' : '<p class="empty">No servers.</p>') + '</div></section>' +

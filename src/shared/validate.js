@@ -25,12 +25,17 @@ export const ENVIRONMENTS = ['production', 'test', 'other'];
 export const SHAPES = ['long', 'wide'];
 export const DELIMITERS = ['auto', ',', ';', 'tab'];
 export const COLUMNS = ['system', 'server', 'product', 'version', 'site', 'os'];
+/** Kinds of newer release (see changeLevel) and the marks a rule can give, mildest first. */
+export const LEVELS = ['release', 'sp', 'hotfix', 'cu'];
+export const MARKS = ['off', 'notice', 'warn', 'alert'];
 
 export function defaultSettings() {
   return {
     products: [],
     profiles: [{ name: 'Inventory tool', shape: 'long', delimiter: 'auto', headerRow: 1, columns: { system: '', server: 'Server', product: 'Product', version: 'Version', site: 'Site', os: 'OS' } }],
-    viewerGroups: [], editorGroups: [], systemField: '', staleDays: 30, tokenHash: ''
+    viewerGroups: [], editorGroups: [], systemField: '', staleDays: 30, tokenHash: '',
+    // A system is marked when a newer release of this kind has been out at least `days`.
+    behind: { release: { mark: 'notice', days: 180 }, sp: { mark: 'warn', days: 90 }, hotfix: { mark: 'warn', days: 30 }, cu: { mark: 'alert', days: 7 } }
   };
 }
 
@@ -54,12 +59,18 @@ export function validateSettings(input, prev) {
   const systemField = String(s.systemField ?? '').trim();
   if (!/^(customfield_\d{1,10})?$/.test(systemField)) fail('Choose a custom field for System.');
   if (!s.profiles?.length) fail('Keep at least one import profile.');
+  const behind = Object.fromEntries(LEVELS.map(l => {
+    const r = s.behind?.[l] ?? defaultSettings().behind[l], days = Number(r.days);
+    if (!MARKS.includes(r.mark)) fail('Choose a mark for every kind of release.');
+    if (!Number.isInteger(days) || days < 0 || days > 3650) fail('Release rules: days must be whole numbers from 0 to 3650.');
+    return [l, { mark: r.mark, days }];
+  }));
   return {
     products: unique(list(s.products ?? [], 40, 'Tracked products').map((p, i) => ({ name: str(p?.name, 60, 'Product ' + (i + 1) + ' name', true), match: str(p?.match, 400, 'Product ' + (i + 1) + ' match names') })), 'products'),
     profiles: unique(list(s.profiles ?? [], 10, 'Import profiles').map(validateProfile), 'import profiles'),
     viewerGroups: groups(s.viewerGroups, 'Viewer groups'),
     editorGroups: groups(s.editorGroups, 'Editor groups'),
-    systemField, staleDays,
+    systemField, staleDays, behind,
     tokenHash: prev?.tokenHash ?? ''
   };
 }

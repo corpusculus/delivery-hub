@@ -12,7 +12,7 @@ call('issue').then(r => {
   $('view').innerHTML = r.systems.map(({ name, entry: s }) => !s
     ? '<div class="sys"><header><h2>' + esc(name) + '</h2></header><p class="callout">This system is not in the inventory. Fix the System field, or import a report for it in Census.</p></div>'
     : '<div class="sys"><header><h2>' + esc(s.name) + ' <span class="env ' + esc(s.environment) + '">' + esc(s.environment) + '</span>' + (s.archived ? ' <span class="tag">Archived</span>' : '') + '</h2><button data-id="' + esc(s.id) + '">Open</button></header><dl>' +
-      r.products.filter(p => s.products[p]).map(p => '<dt>' + esc(p) + '</dt><dd>' + versionCell(s.products[p]) + '</dd>').join('') +
+      r.products.filter(p => s.products[p]).map(p => '<dt>' + esc(p) + '</dt><dd>' + versionCell(s.products[p], r.behind[p]?.[s.products[p][0]]) + '</dd>').join('') +
       '<dt>Last import</dt><dd><span class="stamp' + (ageDays(s.lastImport?.at) > r.staleDays ? ' stale' : '') + '">' + day(s.lastImport?.at) + '</span> · ' + s.servers + ' server' + (s.servers === 1 ? '' : 's') + '</dd></dl></div>').join('');
   document.querySelectorAll('[data-id]').forEach(b => { b.onclick = () => openApp('/system/' + b.dataset.id); });
 }, e => { $('view').innerHTML = '<p class="error">' + esc(e.message) + '</p>'; });

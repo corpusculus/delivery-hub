@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { parseCsv, sniffDelimiter, csvLine } from '../src/shared/csv.js';
-import { compareVersions, versionRange } from '../src/shared/version.js';
+import { compareVersions, versionRange, changeLevel } from '../src/shared/version.js';
+import { readReleases, behind } from '../src/shared/releases.js';
 import { readReport, diffServers, productMatcher } from '../src/shared/import.js';
 import { validateSettings, defaultSettings, slug } from '../src/shared/validate.js';
 import { createService, fieldValues } from '../src/service.js';
+import { requestTemplates } from '../static/settings/templates.js';
+import * as demo from '../src/shared/demo.js';
 
 const memoryStore = () => {
   const m = new Map();
@@ -39,6 +42,42 @@ describe('versions', () => {
   it('takes the range across servers and doubled cells', () => {
     expect(versionRange(['4.3.0', '4.2.1 / 4.10', '4.2.1'])).toEqual(['4.2.1', '4.10']);
     expect(versionRange([])).toBeNull();
+  });
+  it('puts updates (CU, SP, 8u202) after the release they update', () => {
+    lt('3.8.3.567', '3.8.3.567 CU8');
+    lt('3.8.3.567 CU8', '3.8.3.567 CU10');
+    lt('3.8.3.567 CU8', '3.8.3.568');
+    lt('3.8.3', '3.8.3.567');
+    lt('8', '8u202');
+    lt('4.2.0-rc1', '4.2.0 CU1');
+    lt('4.2.0-rc1', '4.2.0.0 CU1');
+  });
+  it('names the kind of step between versions', () => {
+    expect(['3.9', '3.8.4', '3.8.3.570', '3.8.3.567 CU9', '3.8.3.567.2'].map(v => changeLevel('3.8.3.567', v))).toEqual(['release', 'sp', 'hotfix', 'cu', 'hotfix']);
+    expect(changeLevel('3.8', '3.8.3')).toBe('sp');
+    expect(changeLevel('3.8.3.567 CU8', '3.8.3.567 CU9')).toBe('cu');
+    expect(changeLevel('5.2.0-rc2', '5.2.0')).toBe('release');
+    expect(changeLevel('5.2.0-rc1', '5.2.0-rc2')).toBe('release');
+    expect(changeLevel('3.8', '3.8.0')).toBeNull();
+  });
+});
+
+describe('releases', () => {
+  const DAY = 86400000, now = Date.parse('2026-11-28T12:00:00Z'), ago = d => new Date(now - d * DAY).toISOString();
+  const RULES = defaultSettings().behind;
+  it('reads a release list: tracked products only, earliest date per version, newest first', () => {
+    const r = readReleases('version;RELEASED;Product\n4.2;2026-01-05;CompA Server x64\n4.10;2026-03-01T10:00:00Z;Component A\n4.2;2026-01-02;Component A\n1.0;2026-01-01;Other\n4.3;not a date;Component A\n', PRODUCTS);
+    expect(r.products).toEqual({ 'Component A': [{ version: '4.10', at: '2026-03-01T10:00:00.000Z' }, { version: '4.2', at: '2026-01-02T00:00:00.000Z' }] });
+    expect([r.unknown, r.skipped]).toEqual([['Other'], 1]);
+    expect(() => readReleases('Product,Version\nComponent A,1\n', PRODUCTS)).toThrow(/"released"/);
+    expect(() => readReleases('Product,Version,Released\nOther,1,2026-01-01\n', PRODUCTS)).toThrow(/No row names a tracked product \(found: Other\)/);
+  });
+  it('marks by the most serious rule a newer release breaks', () => {
+    const list = [{ version: '3.9', at: ago(200) }, { version: '3.8.4', at: ago(60) }, { version: '3.8.3.567 CU9', at: ago(10) }, { version: '3.8.3.567 CU8', at: ago(40) }];
+    expect(behind('3.8.3.567', list, RULES, now)).toEqual({ mark: 'alert', level: 'cu', version: '3.8.3.567 CU8', days: 40 });
+    expect(behind('3.8.3.567 CU9', list, RULES, now)).toEqual({ mark: 'notice', level: 'release', version: '3.9', days: 200 });
+    expect(behind('3.8.3.567', list, { ...RULES, cu: { mark: 'off', days: 0 }, release: { mark: 'notice', days: 365 } }, now)).toBeNull();
+    expect(behind('3.9', list, RULES, now)).toBeNull();
   });
 });
 
@@ -96,6 +135,9 @@ describe('validation', () => {
     expect(s.viewerGroups).toEqual(['ops']);
     expect(() => validateSettings({ ...defaultSettings(), products: [PRODUCTS[0], { name: 'component a' }] })).toThrow(/Two products/);
     expect(() => validateSettings({ ...defaultSettings(), systemField: 'summary' })).toThrow(/custom field/);
+    expect(s.behind).toEqual(defaultSettings().behind);
+    expect(() => validateSettings({ ...defaultSettings(), behind: { cu: { mark: 'loud', days: 1 } } })).toThrow(/mark/);
+    expect(() => validateSettings({ ...defaultSettings(), behind: { cu: { mark: 'alert', days: 1.5 } } })).toThrow(/days/);
   });
   it('makes stable ids and reads Jira field values', () => {
     expect(slug('Alpha Prod (EU)')).toBe('alpha-prod-eu');
@@ -177,9 +219,46 @@ describe('service', () => {
     expect((await service.webImport({ token, system: 'Alpha', csv: CSV1 })).status).toBe(401);
   });
 
+  it('takes release lists by web trigger and upload, and marks systems behind them', async () => {
+    const { call, service, as, store } = await setup({ groups: ['editors'] });
+    await call('importReport', { csv: CSV1, system: 'Alpha', create: ['Alpha'], base: {} });
+    const old = new Date(Date.now() - 100 * 86400000).toISOString();
+    expect((await service.webReleases({ token: 'x', csv: '' })).status).toBe(401);
+    const { token } = await call('newToken', {}, as([], true));
+    expect(await service.webReleases({ token, csv: 'Product,Version,Released\nComponent A,4.2.1,' + old + '\nComponent A,4.3.0,' + old + '\n' })).toMatchObject({ status: 200, body: { ok: true, products: ['Component A'], versions: 2 } });
+    expect((await service.webReleases({ token, csv: 'nonsense' })).status).toBe(400);
+    expect((await call('boot')).behind).toEqual({ 'Component A': { '4.2.0': { mark: 'warn', level: 'sp', version: '4.2.1', days: 100 } } });
+    expect((await call('system', { id: 'alpha' })).behind['Component A']).toEqual({ '4.2.0': expect.objectContaining({ version: '4.2.1' }) });
+    expect((await call('issue')).behind['Component A']['4.2.0'].mark).toBe('warn');
+    // Upload is admin-only, replaces only the products it names, and both show in recent imports.
+    expect((await call('importReleases', { csv: 'Product,Version,Released\nComponent B,3.9,' + old + '\n' })).code).toBe('forbidden');
+    await call('importReleases', { csv: 'Product,Version,Released\nComponent B,3.9,' + old + '\n', file: 'r.csv' }, as([], true));
+    expect(Object.keys((await store.get('releases')).products)).toEqual(['Component A', 'Component B']);
+    expect((await call('getSettings', {}, as([], true))).releases.products['Component B']).toEqual({ count: 1, newest: { version: '3.9', at: old } });
+    expect((await store.get('imports')).slice(0, 3).map(i => [i.systems[0], i.ok])).toEqual([['Release list', true], ['Release list', false], ['Release list', true]]);
+  });
+
   it('refuses a report with no servers instead of wiping the system', async () => {
     const { call } = await setup({ groups: ['editors'] });
     expect((await call('previewImport', { csv: 'Server,Product,Version\n', system: 'Alpha' })).error).toMatch(/no servers/);
+  });
+});
+
+describe('request templates', () => {
+  it('give bodies the profile and the release reader accept', () => {
+    const wide = { ...demo.PROFILES[1], columns: { ...demo.PROFILES[1].columns, system: 'System' } };
+    const t = requestTemplates([LONG, ...demo.PROFILES, wide], demo.PRODUCTS, 'https://x/hook');
+    expect(t.map(x => x.key)).toEqual(['report-0', 'report-1', 'report-2', 'report-3', 'releases']);
+    expect(t[0].curl).toContain('"https://x/hook?system=Alpha&profile=Tool"');
+    expect(t[4].powershell).toBe("Invoke-RestMethod -Method Post -Uri 'https://x/hook?releases=1' `\n  -Headers @{ Authorization = 'Bearer <token>' } `\n  -InFile 'releases.csv'");
+    expect(requestTemplates([{ ...LONG, name: "Bob's tool" }], [], "https://x/h")[0].powershell).toContain("-Uri 'https://x/h?system=Alpha&profile=Bob''s%20tool'");
+    expect(t[1].curl).toContain('?profile=Inventory%20tool"');
+    for (const [i, p] of [LONG, ...demo.PROFILES, wide].entries()) {
+      const r = readReport(t[i].body, p, demo.PRODUCTS, 'Alpha');
+      expect([r.warnings, r.droppedCount, r.systems.map(s => s.name)], p.name).toEqual([[], 0, ['Alpha']]);
+      expect(r.systems[0].servers[0].products).toEqual({ 'Core Server': '3.8.3.567 CU8', Gateway: '3.8.3', Database: '2.9.0.12' });
+    }
+    expect(readReleases(t[4].body, demo.PRODUCTS).products['Core Server'].map(v => v.version)).toEqual(['3.8.3.567 CU9', '3.8.3.567 CU8']);
   });
 });
 
@@ -196,6 +275,8 @@ describe('local preview', () => {
     expect(await localCall('fieldCheck', {})).toEqual({ optionsWithoutSystem: ['Delta'], systemsWithoutOption: ['Charlie'] });
     const age = s => (Date.now() - Date.parse(boot.systems.find(x => x.id === s).lastImport.at)) / 86400000;
     expect([age('charlie') > 30, age('alpha-test') < 30]).toEqual([true, true]);
+    expect(Object.fromEntries(Object.entries(boot.behind['Core Server']).map(([v, m]) => [v, m.mark]))).toEqual({ '4.9.7': 'notice', '5.1.3': 'warn', '5.2.0': 'alert' });
+    expect(boot.behind['Gateway']['2.9.0']).toMatchObject({ mark: 'warn', level: 'hotfix' });
     expect((await localCall('loadDemo', {})).error).toMatch(/empty inventory/);
   });
 });

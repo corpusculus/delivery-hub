@@ -64,7 +64,7 @@ const cached = (key, fn) => {
 };
 
 const resolver = new Resolver();
-for (const name of ['boot', 'system', 'previewImport', 'importReport', 'saveAttributes', 'archive', 'issue', 'getSettings', 'saveSettings', 'newToken', 'testProfile', 'jiraFields', 'fieldCheck', 'loadDemo'])
+for (const name of ['boot', 'system', 'previewImport', 'importReport', 'saveAttributes', 'archive', 'issue', 'getSettings', 'saveSettings', 'newToken', 'testProfile', 'jiraFields', 'fieldCheck', 'loadDemo', 'importReleases'])
   resolver.define(name, ({ payload, context }) => service.handle(name, {
     accountId: context.accountId,
     isAdmin: () => cached('admin:' + context.accountId, async () => (await asUser(route`/rest/api/3/mypermissions?permissions=ADMINISTER`)).permissions?.ADMINISTER?.havePermission === true),
@@ -75,12 +75,15 @@ for (const name of ['boot', 'system', 'previewImport', 'importReport', 'saveAttr
 
 export const handler = resolver.getDefinitions();
 
-/** Web trigger: the reporting tool posts its CSV here after each run. */
+/** Web trigger: the reporting tool posts its CSV here after each run; with ?releases=1 a release list from JFrog. */
 export async function importHook(req) {
   const first = v => (Array.isArray(v) ? v[0] : v) ?? '';
   const auth = first(req.headers?.authorization ?? req.headers?.Authorization);
   if (req.method !== 'POST') return { outputKey: 'method' };
-  const r = await service.webImport({ token: auth.replace(/^Bearer\s+/i, ''), system: first(req.queryParameters?.system), profile: first(req.queryParameters?.profile), csv: req.body ?? '' });
+  const token = auth.replace(/^Bearer\s+/i, ''), csv = req.body ?? '';
+  const r = first(req.queryParameters?.releases)
+    ? await service.webReleases({ token, csv })
+    : await service.webImport({ token, system: first(req.queryParameters?.system), profile: first(req.queryParameters?.profile), csv });
   // The replies are fixed in manifest.yml; the details stay in the imports log.
   return { outputKey: { 200: 'ok', 400: 'refused', 401: 'unauthorized', 409: 'busy' }[r.status] ?? 'failed' };
 }
