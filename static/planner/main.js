@@ -278,17 +278,18 @@ function queueView() {
   const keyTag = t => (t.key ? ' · ' + esc(t.key) : '');
   function tile(t) {
     const x = plan.get(t.id), p = who(x.who);
-    return '<button class="task-tile" data-task="' + t.id + '"><span class="tile-project"><i class="dot" style="' + color(t.p) + '"></i>' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + keyTag(t) + '</span><strong>' + esc(t.name) + '</strong><span class="tile-detail">' + (t.wait ? esc(t.wait.reason) : span(x.start, x.end - 1)) + '</span><span class="tile-owner"><i>' + esc(p.initials) + '</i>' + esc(p.name) + '</span>' + (assigneeNote(t, x) ? '<span class="tile-warn">⚠ ' + esc(assigneeNote(t, x)) + '</span>' : '') + '</button>';
+    const drag = role === 'team' && t.actual == null ? ' draggable="true" data-drag="' + t.id + '" data-row="' + t.id + '"' : '';
+    return '<button class="task-tile" data-task="' + t.id + '"' + drag + '><span class="tile-project"><i class="dot" style="' + color(t.p) + '"></i>' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + keyTag(t) + '</span><strong>' + esc(t.name) + '</strong><span class="tile-detail">' + (t.wait ? esc(t.wait.reason) : span(x.start, x.end - 1)) + '</span><span class="tile-owner"><i>' + esc(p.initials) + '</i>' + esc(p.name) + '</span>' + (assigneeNote(t, x) ? '<span class="tile-warn">⚠ ' + esc(assigneeNote(t, x)) + '</span>' : '') + '</button>';
   }
   function lane(label, cls, list, empty) {
-    return '<section class="lane-panel ' + cls + '"><h2><i></i>' + label + ' <span>' + list.length + '</span></h2>' + list.slice(0, 2).map(tile).join('') + (list.length > 2 ? '<details><summary class="more-summary">Show ' + (list.length - 2) + ' more</summary>' + list.slice(2).map(tile).join('') + '</details>' : '') + (list.length ? '' : '<p class="lane-empty">' + empty + '</p>') + '</section>';
+    return '<section class="lane-panel ' + cls + '" data-lane="' + cls + '"><h2><i></i>' + label + ' <span>' + list.length + '</span></h2>' + list.slice(0, 2).map(tile).join('') + (list.length > 2 ? '<details><summary class="more-summary">Show ' + (list.length - 2) + ' more</summary>' + list.slice(2).map(tile).join('') + '</details>' : '') + (list.length ? '' : '<p class="lane-empty">' + empty + '</p>') + '</section>';
   }
   function row(t) {
     const x = plan.get(t.id), drag = role === 'team' && !t.started && t.actual == null ? ' draggable="true" data-drag="' + t.id + '" title="Drag to change its priority (or Alt+↑/↓)"' : '';
     return '<tr data-row="' + t.id + '"' + drag + '><td><button class="link" data-task="' + t.id + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + keyTag(t) + '</small></td><td>' + esc(who(x.who).name) + (assigneeNote(t, x) ? '<small class="meta-line">⚠ ' + esc(assigneeNote(t, x)) + '</small>' : '') + '</td><td>' + span(x.start, x.end - 1) + '</td><td>' + pill(statusOf(t)) + '</td></tr>';
   }
   const table = group => '<div class="scroll"><table class="data"><thead><tr><th>Task and system</th><th>Owner</th><th>Work window</th><th>State</th></tr></thead><tbody>' + group.map(row).join('') + '</tbody></table></div>';
-  return '<div class="queue-tools"><label>Team member <select id="personFilter">' + options([['all', 'Everyone'], ...active(people).map(([p, i]) => [i, p.name])], personFilter) + '</select></label></div><div class="swimlanes">' + lane('In progress', 'running', running, 'No active work for this selection.') + lane('Next to start', 'ready', ready, 'Upcoming work is waiting for capacity or a prerequisite.') + lane('Waiting', 'waiting', waiting, 'No external blockers recorded.') + '</div><section class="panel"><div class="section-head"><div><h2>Portfolio queue</h2><p>Tasks in priority order, including dependent work.' + (role === 'team' ? ' Drag a task to change its priority.' : '') + '</p></div><span class="sub">' + items.length + ' tasks</span></div>' + (items.length ? table(items.slice(0, 5)) : '<p class="empty">No tasks yet. ' + (me.demo ? '' : 'Use Refresh from Jira, or add a task.') + '</p>') + (items.length > 5 ? '<details><summary class="more-summary">Show remaining ' + (items.length - 5) + ' tasks</summary>' + table(items.slice(5)) + '</details>' : '') + '</section>';
+  return '<div class="queue-tools"><label>Team member <select id="personFilter">' + options([['all', 'Everyone'], ...active(people).map(([p, i]) => [i, p.name])], personFilter) + '</select></label>' + (role === 'team' ? '<span class="sub">Drag a card to another box to start it, mark it waiting or resolve its blocker, or onto a card in its own box to change its priority.</span>' : '') + '</div><div class="swimlanes">' + lane('In progress', 'running', running, 'No active work for this selection.') + lane('Next to start', 'ready', ready, 'Upcoming work is waiting for capacity or a prerequisite.') + lane('Waiting', 'waiting', waiting, 'No external blockers recorded.') + '</div><section class="panel"><div class="section-head"><div><h2>Portfolio queue</h2><p>Tasks in priority order, including dependent work.' + (role === 'team' ? ' Drag a task to change its priority.' : '') + '</p></div><span class="sub">' + items.length + ' tasks</span></div>' + (items.length ? table(items.slice(0, 5)) : '<p class="empty">No tasks yet. ' + (me.demo ? '' : 'Use Refresh from Jira, or add a task.') + '</p>') + (items.length > 5 ? '<details><summary class="more-summary">Show remaining ' + (items.length - 5) + ' tasks</summary>' + table(items.slice(5)) + '</details>' : '') + '</section>';
 }
 
 function taskDetail(id) {
@@ -939,23 +940,42 @@ async function runUndo() {
   catch (e) { if (e.code === 'stale') await load(); modal('Nothing was undone', '<p>' + esc(e.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>'); }
   finally { busy = false; }
 }
-// Drag and drop on the team calendar: dropping a task on a day in someone's row previews a fixed start there.
+// Drag and drop. Team calendar: dropping a task on a day in someone's row previews a fixed start there.
+// Work queue: onto another task in the table or in the task's own box changes its priority; into another box changes its state.
+let dragging = null;
 document.addEventListener('dragstart', e => {
   const id = e.target.closest?.('[data-drag]')?.dataset.drag;
-  if (id) { e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move'; }
+  if (id) { dragging = id; e.dataTransfer.setData('text/plain', id); e.dataTransfer.effectAllowed = 'move'; }
 });
 const clearDrop = () => document.querySelectorAll('.drop-here, .drop-after').forEach(x => x.classList.remove('drop-here', 'drop-after'));
-/** Work queue: a row dropped on the lower half of another row goes after it, else before it. */
-const below = (row, e) => { const r = row.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
-const rankTo = (id, row, after) => {
-  try { preview({ kind: 'rank', taskId: id, to: row.dataset.row, after }); }
+/** A task dropped on the lower half of another goes after it, else before it. */
+const below = (el, e) => { const r = el.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
+const rankTo = (id, el, after) => {
+  try { preview({ kind: 'rank', taskId: id, to: el.dataset.row, after }); }
   catch (err) { modal('Priority not changed', '<p>' + esc(err.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>'); }
 };
+const laneOf = t => (t.started && t.actual == null ? 'running' : t.wait ? 'waiting' : 'ready');
+/** Where the dragged task would land in the work queue: { t, el, after } to change priority, { t, el, lane } to change state, or null. */
+function queueDrop(e) {
+  const t = role === 'team' && state.tasks.find(x => x.id === dragging), el = e.target.closest?.('[data-row]'), box = e.target.closest?.('[data-lane]');
+  if (!t || (!el && !box)) return null;
+  if (el && (!box || box.dataset.lane === laneOf(t))) return el.dataset.row === t.id ? null : { t, el, after: below(el, e) };
+  return box.dataset.lane === laneOf(t) ? null : { t, el: box, lane: box.dataset.lane };
+}
+/** The same actions as the task's buttons: start it, mark it waiting, or resolve its blocker. */
+function moveTo(t, lane) {
+  const from = laneOf(t);
+  if (from === 'ready' && lane === 'running') return send({ kind: 'start', taskId: t.id }, 'Started ' + t.name + '.');
+  if (from === 'running' && lane === 'waiting') return changeForm({ kind: 'pause', taskId: t.id });
+  if (from === 'waiting' && lane === 'ready') return changeForm({ kind: 'resume', taskId: t.id });
+  const why = { 'ready>waiting': 'Start the task first; then you can mark it waiting.', 'running>ready': 'A started task stays in progress. Mark it waiting, or open it to record its finish.', 'waiting>running': 'Resolve the blocker first: drop the task on Next to start.' }[from + '>' + lane];
+  modal('Task not moved', '<p>' + esc(why) + '</p><div class="actions"><button data-dismiss>Close</button></div>');
+}
 document.addEventListener('dragover', e => {
-  const row = role === 'team' && e.target.closest?.('tr[data-row]');
-  if (row) {
+  const d = queueDrop(e);
+  if (d) {
     e.preventDefault(); e.dataTransfer.dropEffect = 'move';
-    clearDrop(); row.classList.add(below(row, e) ? 'drop-after' : 'drop-here');
+    clearDrop(); d.el.classList.add(d.after ? 'drop-after' : 'drop-here');
     return;
   }
   const lane = role === 'team' && e.target.closest?.('.lane[data-who]');
@@ -963,14 +983,13 @@ document.addEventListener('dragover', e => {
   e.preventDefault(); e.dataTransfer.dropEffect = 'move';
   if (!lane.classList.contains('drop-here')) { clearDrop(); lane.classList.add('drop-here'); }
 });
-document.addEventListener('dragend', clearDrop);
+document.addEventListener('dragend', () => { dragging = null; clearDrop(); });
 document.addEventListener('drop', e => {
-  const lane = e.target.closest?.('.lane[data-who]'), row = e.target.closest?.('tr[data-row]'), id = e.dataTransfer.getData('text/plain');
+  const lane = e.target.closest?.('.lane[data-who]'), id = e.dataTransfer.getData('text/plain'), d = queueDrop(e);
   clearDrop();
-  if (role === 'team' && row && state.tasks.some(t => t.id === id)) {
+  if (d) {
     e.preventDefault();
-    if (row.dataset.row !== id) rankTo(id, row, below(row, e));
-    return;
+    return d.lane ? moveTo(d.t, d.lane) : rankTo(d.t.id, d.el, d.after);
   }
   if (role !== 'team' || !lane || !state.tasks.some(t => t.id === id)) return;
   e.preventDefault();

@@ -247,7 +247,10 @@ textarea{width:100%;min-width:0;font:inherit;border:1px solid #c7d1cb;border-rad
 .top #teamPick{width:auto;max-width:180px;margin-left:10px}
 .block[draggable=true]{cursor:grab}
 .lane.drop-here{outline:2px dashed var(--teal);outline-offset:-2px}
-tr[draggable=true]{cursor:grab}
+tr[draggable=true],.task-tile[draggable=true]{cursor:grab}
+.lane-panel.drop-here{outline:2px dashed var(--teal);outline-offset:2px}
+.task-tile.drop-here{box-shadow:0 -3px 0 var(--teal)}
+.task-tile.drop-after{box-shadow:0 3px 0 var(--teal)}
 tr.drop-here td{box-shadow:inset 0 2px 0 var(--teal)}
 tr.drop-after td{box-shadow:inset 0 -2px 0 var(--teal)}
 .requests{padding:0 21px 8px}
