@@ -16,8 +16,8 @@ Then open a **new** terminal window, so the terminal finds Node.js.
 
 ## 2. Get the code
 
-- **With git:** `git clone <repository URL>`, then `cd` into the folder.
-- **Without git:** on the repository page choose *Code → Download ZIP*, unzip it, and open a terminal in that folder.
+- **With git:** `git clone https://github.com/corpusculus/census-inventory.git`, then `cd` into the folder.
+- **Without git:** on [the repository page](https://github.com/corpusculus/census-inventory) choose *Code → Download ZIP*, unzip it, and open a terminal in that folder.
 
 ## 3. Run the setup
 
