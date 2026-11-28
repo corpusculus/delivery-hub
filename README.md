@@ -29,8 +29,8 @@ In Jira: Apps → **Team Planner Relay**. Admins: Jira settings → Apps → **T
 
 | Path | Role |
 |---|---|
-| `manifest.yml` | Jira global page (planner), admin page (settings), issue panel (Team plan), Jira scopes, app storage |
-| `src/index.js` | Forge resolver: KVS storage, Jira REST as the signed-in user |
+| `manifest.yml` | Jira global page (planner), admin page (settings), issue panel (Team plan), push web trigger, Jira scopes, app storage |
+| `src/index.js` | Forge resolver: KVS storage, Jira REST as the signed-in user; the push web trigger ([docs/PUSH.md](docs/PUSH.md)) |
 | `src/service.js` | Backend logic: roles, redaction, revision checks, Jira refresh, settings |
 | `src/shared/` | Scheduler (`model.js`), estimator, Jira mapping, settings validation, demo data; used by UI and backend |
 | `static/planner`, `static/settings`, `static/issue` | Vanilla JS UI, built with Vite into `dist/` |
@@ -45,6 +45,8 @@ to the team: remaining estimate, else original, spread over weekdays to the due 
 and monthly loads (per project: fixed, or the average of the hours logged in the last 3 complete months, else the default).
 Loads go to the lead, then the backup, each up to the target utilization (85%); the rest is the uncovered gap. Health: under 50% underused,
 up to the target healthy, up to 100% stretched, above over. Loads do not move ticket dates. It follows the open what-if.
+
+Scripts can push tasks that are not in Jira, and estimates for Jira issues, through a web trigger: [docs/PUSH.md](docs/PUSH.md) (setup and JSON template).
 
 ## Support and privacy
 

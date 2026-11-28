@@ -1,0 +1,21 @@
+{
+  "team": "t0",
+  "tasks": [
+    {
+      "id": "BUILD-1042",
+      "name": "Migrate customer feed to v2",
+      "project": "Website",
+      "system": "Integration",
+      "type": "Test integration",
+      "hours": 16,
+      "buffer": 4,
+      "start": "2026-12-07",
+      "owner": "Ana Silva",
+      "urgent": false,
+      "source": "Build tracker"
+    },
+    { "id": "BUILD-1043", "hours": 24 },
+    { "id": "BUILD-0999", "remove": true },
+    { "key": "WEB-123", "hours": 12, "buffer": 2, "start": "2026-12-14" }
+  ]
+}

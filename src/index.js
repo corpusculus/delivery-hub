@@ -2,6 +2,7 @@
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createService } from './service.js';
 import { UserError } from './shared/model.js';
 
@@ -79,4 +80,18 @@ export async function autoRefresh() {
     console.error('autoRefresh', e);
     return { error: true };
   }
+}
+
+// Static web trigger: it may only answer with the outputs in manifest.yml, which keeps Relay eligible for Runs on Atlassian.
+const hash = s => createHash('sha256').update(String(s)).digest();
+/** Web trigger for scripts that push tasks (docs/PUSH.md). Off until the RELAY_PUSH_TOKEN variable is set. */
+export async function push(req) {
+  const token = process.env.RELAY_PUSH_TOKEN, sent = Object.entries(req?.headers ?? {}).find(([k]) => k.toLowerCase() === 'authorization')?.[1]?.[0];
+  if (!token || !sent || !timingSafeEqual(hash(sent), hash('Bearer ' + token))) return { outputKey: 'unauthorized' };
+  let payload;
+  try { payload = JSON.parse(req.body); } catch { payload = null; }
+  if (!payload || typeof payload !== 'object') { console.warn('push refused: the body is not JSON'); return { outputKey: 'refused' }; }
+  const r = await appService.handle('push', { webhook: true }, payload);
+  if (r.error) console.warn('push refused:', r.error);
+  return { outputKey: !r.error ? 'accepted' : r.code === 'stale' ? 'busy' : 'refused' };
 }

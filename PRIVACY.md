@@ -1,6 +1,6 @@
 # Team Planner Relay — Privacy Policy
 
-Last updated: 27 November 2026
+Last updated: 28 November 2026
 
 Team Planner Relay ("the app") is a free, open-source (MIT) planning app for Jira Cloud, built and run on Atlassian Forge.
 It is made by Vedran Vukosav as a private individual ("the developer").
@@ -25,6 +25,7 @@ In Forge storage, inside your installation:
 - **Team settings:** people's display names, Jira account IDs, job titles, roles in the app and skills; projects, task types and estimation rules.
 - **Planning data:** tasks (including Jira issue keys and summaries), estimates, assignments, blockers, agreed dates, private-time labels, absences with an optional reason (such as sick leave), time-off requests and shared project notes.
 - **Capacity data:** if an administrator lists other Jira projects, the keys, summaries, estimates and dates of their open issues assigned to team members; and total hours logged per project over the last three months, for monthly loads. Only team managers see them.
+- **Pushed tasks:** if an administrator sets up the push web trigger, the tasks and estimates your own script sends (names, hours, dates and planned people).
 - **Estimation history:** hours spent on finished tasks and their estimates. For tasks finished in Relay it also records who finished them, for the team manager's estimate accuracy report.
 
 Timesheets are not stored by the app: time is logged as Jira work logs, which Jira stores and controls. The app only writes to Jira
@@ -46,7 +47,7 @@ Access is decided by your site's administrators in the app's settings and enforc
 ## Logs
 
 If the app hits an unexpected error, it writes a technical error message to Atlassian's app logs. These logs are meant for fixing bugs
-and the app does not deliberately put planning data in them. Atlassian's rules decide when the developer may view logs from your site.
+and the app does not deliberately put planning data in them. When a script's push is refused, the log names the task's position and the field, not its contents. Atlassian's rules decide when the developer may view logs from your site.
 
 ## Keeping and deleting data
 

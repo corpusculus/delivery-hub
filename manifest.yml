@@ -24,11 +24,36 @@ modules:
     - key: relay-auto-refresh
       function: auto-refresh
       interval: fiveMinute
+  webtrigger:
+    - key: relay-push
+      function: push
+      urlFormat: v2
+      response:
+        type: static
+        outputs:
+          - key: accepted
+            statusCode: 200
+            contentType: application/json
+            body: '{"ok":true}'
+          - key: refused
+            statusCode: 400
+            contentType: application/json
+            body: '{"ok":false,"error":"refused: run forge logs for the reason"}'
+          - key: unauthorized
+            statusCode: 401
+            contentType: application/json
+            body: '{"ok":false,"error":"unauthorized"}'
+          - key: busy
+            statusCode: 409
+            contentType: application/json
+            body: '{"ok":false,"error":"the plan changed at the same moment, send again"}'
   function:
     - key: resolver
       handler: index.handler
     - key: auto-refresh
       handler: index.autoRefresh
+    - key: push
+      handler: index.push
 resources:
   - key: planner
     path: dist/planner
