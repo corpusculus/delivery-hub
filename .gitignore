@@ -1,4 +1,9 @@
 node_modules/
 dist/
+coverage/
 .env
 *.zip
+*.log
+.DS_Store
+# Web trigger URL and token written by `npm run setup -- --import`
+.import-secret-*.txt

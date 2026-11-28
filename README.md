@@ -24,9 +24,24 @@ To start over: clear the site's localStorage.
 
 ## Put it in Jira
 
-1. `forge login`, then `forge register` once (fills in the app id in `manifest.yml`).
-2. `npm run deploy`, then `forge install --product jira --site <site>.atlassian.net`.
-3. In a Jira project: **Project Planner** in the project sidebar. Settings: **Project settings → Apps → Project Planner** (project admins).
+For a Jira admin installing it on their own site. You need a site admin account on the Jira site, Node.js 22 or later,
+and the Forge CLI (`npm install -g @forge/cli`). Then:
+
+```sh
+git clone https://github.com/corpusculus/pm-planner.git && cd pm-planner
+npm install
+npm run setup -- --site acme.atlassian.net
+```
+
+The script logs you in to Atlassian (with an [API token](https://id.atlassian.com/manage-profile/security/api-tokens)),
+registers your own copy of the app (you accept the Forge terms; this rewrites `app.id` in `manifest.yml`), builds, deploys to
+the production environment and installs it on your site, asking you to confirm the permissions. Add `--import` to turn on the
+web trigger for TFS work items and charged hours; its URL and token land in `.import-secret-production.txt`, which git ignores.
+
+To update: `git pull`, then the same `npm run setup` command again. It skips what is already done and upgrades the installation.
+Keep your own `app.id` line in `manifest.yml` if a pull touches it. `--env development` or `--env staging` installs a test copy.
+
+After installing: **Project Planner** in a project's tabs; settings in **Project settings → Apps → Project Planner** (project admins).
 
 See [ADMIN.md](ADMIN.md) for what the app needs from Jira.
 

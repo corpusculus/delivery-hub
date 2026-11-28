@@ -67,6 +67,12 @@ modules:
         - avi:jira:deleted:issue
         - avi:jira:created:issuelink
         - avi:jira:deleted:issuelink
+  webtrigger:
+    - key: pm-planner-import
+      function: import-hook
+      urlFormat: v2
+      response:
+        type: dynamic
   scheduledTrigger:
     - key: pm-planner-sync
       function: sync-plans
@@ -79,6 +85,8 @@ modules:
     - key: sync-plans
       handler: index.syncPlans
       timeoutSeconds: 300
+    - key: import-hook
+      handler: index.importHook
 resources:
   - key: planner
     path: dist/planner

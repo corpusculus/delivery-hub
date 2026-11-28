@@ -14,6 +14,8 @@ import { parseMspdi, toMspdi } from '../../src/io/mspdi.js';
 import { parseCsv, toCsv, tableOf, parseTable, parseRecords } from '../../src/io/csv.js';
 import { toXlsx, readXlsx } from '../../src/io/xlsx.js';
 import { importCommand, backupOf, restoreCommand } from '../../src/io/outline.js';
+import { demoOutline } from '../../src/demo.js';
+import { payloadFromTable, MAX_RECORDS } from '../../src/ingest.js';
 import { createChart, COLUMNS, GROUPS, parsePredecessors, parseDuration, formatDays, linkText, isoOf } from './gantt.js';
 import { saveAll } from '../../src/save.js';
 
@@ -595,8 +597,66 @@ $('views').onclick = async e => {
   }
 };
 $('groupBy').onchange = e => { S.view.groupBy = e.target.value; saveView(); refresh(); };
+/**
+ * Fills this project with the demo plan: its people as generic resources, the tasks with assignments, costs and gates, then the risks.
+ * Tasks already here under the demo's names (e.g. imported from a file) get the details instead of being added twice.
+ */
+async function loadDemo() {
+  if (!S.canAdmin || !S.roles.manageResources) return toast('Loading the demo needs a project admin who also manages the resource directory.', 'error');
+  if (S.scenario || changeCount(S.pending)) return toast('Save or undo your changes first.', 'error');
+  // A phase and its closing milestone can share a name ("Go-live"), so milestones are told apart.
+  const nameKey = t => t.name + (t.milestone ? ' ◆' : ''), byName = () => new Map(plan().tasks.filter(t => !t.excluded).map(t => [nameKey(t), t]));
+  const demo = demoOutline(), have = byName(), enrich = demo.tasks.every(t => have.has(nameKey(t)));
+  const risks = demo.risks.filter(r => !S.raid.some(x => x.name === r.name));
+  const c = await dialog('Load the demo project', '<p>' + (enrich ? 'The demo tasks are already in this plan; they get people, costs and gates.' : '<b>' + demo.tasks.length + '</b> tasks are added to this plan.') +
+    ' <b>' + demo.resources.length + '</b> demo people go into the resource directory and <b>' + risks.length + '</b> risks and changes are logged.</p><p>The tasks and risks are saved as Jira issues in this project right away.</p>',
+    [['cancel', 'Cancel'], ['ok', 'Load demo', true]]);
+  if (c !== 'ok') return;
+  const { resources } = await call('getOrg');
+  await call('saveResources', { resources: [...resources.filter(r => !demo.resources.some(d => d.id === r.id)), ...demo.resources] });
+  await load(); // the plan with the new people
+  const detail = ({ assignments, work, costs, gate, deadline, progress }) => ({ assignments, work, costs, gate, deadline, progress });
+  if (enrich) run({ kind: 'batch', cmds: demo.tasks.filter(t => t.duration || t.milestone).map(t => ({ kind: 'patch', id: have.get(nameKey(t)).id, patch: JSON.parse(JSON.stringify(detail(t))) })) }); // JSON drops the unset fields
+  else {
+    const { cmd } = importCommand(demo, plan());
+    cmd.cmds.forEach((x, i) => { if (x.kind === 'add' && demo.tasks[i].gate) x.task.gate = demo.tasks[i].gate; }); // the adds come first, in task order
+    run(cmd);
+  }
+  await save();
+  if (changeCount(S.pending)) return toast('The demo tasks are not saved yet, so the risks were not added. Save, then load the demo again.', 'error');
+  // Risks point at Jira issues, so they follow the save.
+  const now = byName();
+  for (const r of risks) await call('createRaid', { kind: r.kind, name: r.name, raid: { ...r.raid, tasks: r.raid.tasks.map(n => now.get(n)?.id).filter(Boolean) } });
+  await load();
+  toast('Demo project loaded.');
+}
+/** TFS work items (progress) or charged hours (worklogs) from a JSON or CSV file; the same data a script can post to the web trigger. */
+async function importExternal() {
+  if (!S.canAdmin) return toast('Project admins import work items and charged hours.', 'error');
+  if (S.scenario || changeCount(S.pending)) return toast('Save or undo your changes first.', 'error');
+  const text = await pickFile('.json,.csv,.txt');
+  if (text == null) return;
+  const data = /^\s*\{/.test(text) ? JSON.parse(text) : payloadFromTable(parseRecords(text)), items = data.workItems ?? [], hours = data.hours ?? [];
+  const c = await dialog('Import work items and charged hours', '<p>' + (items.length ? '<b>' + items.length + '</b> work items set the progress of the Jira issues they name. ' : '') +
+    (hours.length ? '<b>' + hours.length + '</b> rows of charged hours become worklogs on those issues, logged by the app. ' : '') +
+    'Only issues of this project are touched, and Jira is updated right away. Importing the same file again changes nothing.</p>', [['cancel', 'Cancel'], ['ok', 'Import', true]]);
+  if (c !== 'ok') return;
+  const sum = { progress: { updated: 0, unchanged: 0 }, hours: { created: 0, updated: 0, unchanged: 0 }, skipped: [] };
+  // The server takes MAX_RECORDS at a time.
+  for (const [list, field] of [[items, 'workItems'], [hours, 'hours']])
+    for (let i = 0; i < list.length; i += MAX_RECORDS) {
+      const r = await call('importExternal', { payload: { source: data.source ?? 'file', [field]: list.slice(i, i + MAX_RECORDS) } });
+      for (const g of ['progress', 'hours']) for (const k of Object.keys(sum[g])) sum[g][k] += r[g][k];
+      sum.skipped.push(...r.skipped);
+    }
+  await load();
+  await dialog('Import finished', '<p>Progress: <b>' + sum.progress.updated + '</b> tasks updated, ' + sum.progress.unchanged + ' already up to date.<br>Charged hours: <b>' + sum.hours.created + '</b> worklogs added, ' + sum.hours.updated + ' changed, ' + sum.hours.unchanged + ' already in Jira.</p>' +
+    (sum.skipped.length ? '<p>Not imported or worth a look:</p><ul>' + sum.skipped.slice(0, 50).map(s => '<li>' + esc(s) + '</li>').join('') + '</ul>' : ''));
+}
 async function importFrom(kind) {
+  if (kind === 'external') return importExternal().catch(e => toast(e.message, 'error'));
   if (kind === 'template') return fromTemplate().catch(e => toast(e.message, 'error'));
+  if (kind === 'demo') return loadDemo().catch(e => toast(e.message, 'error'));
   const text = await pickFile(kind === 'xml' ? '.xml' : kind === 'csv' ? '.csv,.txt' : kind === 'xlsx' ? '.xlsx' : '.json', kind === 'xlsx');
   if (text == null) return;
   try {

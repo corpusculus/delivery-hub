@@ -3,7 +3,9 @@
 import resolverModule from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { createService, UserError } from './service.js';
+import { PROPERTY } from './jira-map.js';
 
 const JSON_HEADERS = { Accept: 'application/json', 'Content-Type': 'application/json' };
 
@@ -72,7 +74,15 @@ function makeJira(as = () => api.asUser()) {
     linkTypes: async () => (await request(route`/rest/api/3/issueLinkType`)).issueLinkTypes ?? [],
     issueTypes: projectId => request(route`/rest/api/3/issuetype/project?projectId=${projectId}`),
     isSiteAdmin: async () => (await request(route`/rest/api/3/mypermissions?permissions=ADMINISTER`)).permissions?.ADMINISTER?.havePermission === true,
-    worklogs: async id => { const out = []; for (let at = 0; ; at += 1000) { const r = await request(route`/rest/api/3/issue/${id}/worklog?startAt=${at}&maxResults=1000`); out.push(...(r.worklogs ?? [])); if (at + 1000 >= (r.total ?? 0)) return out; } },
+    worklogs: async id => { const out = []; for (let at = 0; ; at += 1000) { const r = await request(route`/rest/api/3/issue/${id}/worklog?startAt=${at}&maxResults=1000&expand=properties`); out.push(...(r.worklogs ?? [])); if (at + 1000 >= (r.total ?? 0)) return out; } },
+    /** Issues by key with the plan property; keys that do not exist or are hidden are left out. */
+    async issuesByKey(keys) {
+      const out = [];
+      for (let i = 0; i < keys.length; i += 100) out.push(...((await request(route`/rest/api/3/issue/bulkfetch`, send('POST', { issueIdsOrKeys: keys.slice(i, i + 100), fields: ['project', 'summary'], properties: [PROPERTY] }))).issues ?? []));
+      return out;
+    },
+    addWorklog: (id, body) => request(route`/rest/api/3/issue/${id}/worklog?notifyUsers=false&adjustEstimate=leave`, send('POST', body)),
+    updateWorklog: (id, wid, body) => request(route`/rest/api/3/issue/${id}/worklog/${wid}?notifyUsers=false&adjustEstimate=leave`, send('PUT', body)),
     users: query => request(route`/rest/api/3/user/search?query=${query}&maxResults=20`),
     projects: async (query = '') => (await request(route`/rest/api/3/project/search?maxResults=100&orderBy=name&query=${query}`)).values ?? [],
     setPlanFields,
@@ -99,7 +109,8 @@ const store = {
 };
 
 const jira = makeJira();
-const service = createService({ store, jira });
+const appJira = makeJira(() => api.asApp());
+const service = createService({ store, jira, appJira });
 // This package is ESM, so the default import of the CommonJS @forge/resolver is the whole module, not the class.
 const resolver = new (resolverModule.default ?? resolverModule)();
 for (const name of service.names)
@@ -112,7 +123,6 @@ for (const name of service.names)
 export const handler = resolver.getDefinitions();
 
 // ---- background sync: Jira events mark a plan as changed; an hourly job republishes the schedules of plans that opted in ----
-const appJira = makeJira(() => api.asApp());
 const appService = createService({ store, jira: appJira });
 
 /** Trigger on issue and issue-link events. Cheap and idempotent: it only notes which project changed. */
@@ -128,4 +138,19 @@ export async function onJiraEvent(event) {
 /** Scheduled trigger (hourly): plans changed in Jira, and every opted-in plan once a day, are rescheduled and published. */
 export async function syncPlans() {
   try { return await appService.syncDue({ deadline: Date.now() + 240000 }); } catch (e) { console.error('syncPlans', e); return { error: true }; }
+}
+
+// ---- imports from tools Jira cannot reach: a script posts JSON to this web trigger (see ADMIN.md) ----
+const digest = v => createHash('sha256').update(String(v)).digest();
+/** Web trigger: POST { source, workItems, hours } with "Authorization: Bearer <PM_IMPORT_TOKEN>". */
+export async function importHook(req) {
+  const reply = (statusCode, data) => ({ statusCode, headers: { 'Content-Type': ['application/json'] }, body: JSON.stringify(data) });
+  const token = process.env.PM_IMPORT_TOKEN, auth = [].concat(req.headers?.authorization ?? req.headers?.Authorization ?? [])[0] ?? '';
+  if (!token) return reply(503, { error: 'Imports are off until an admin sets the PM_IMPORT_TOKEN variable (see ADMIN.md).' });
+  if (!timingSafeEqual(digest(String(auth).replace(/^Bearer\s+/i, '')), digest(token))) return reply(401, { error: 'Wrong or missing token.' });
+  if (req.method !== 'POST') return reply(405, { error: 'Send the data with POST.' });
+  let payload;
+  try { payload = JSON.parse(req.body); } catch { return reply(400, { error: 'The body is not JSON.' }); }
+  const out = await appService.importFromHook(payload);
+  return reply(out.error ? 400 : 200, out);
 }

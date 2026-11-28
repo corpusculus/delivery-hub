@@ -1,6 +1,6 @@
 // Fictional ADMS implementation project for `npm run dev`. Jira dates are published from the engine so the demo opens with no pending changes.
 import { START_FIELD, DEMO_USERS } from './fake-jira.js';
-import { toPlan, propertyOf, publishedOf } from './jira-map.js';
+import { toPlan, propertyOf, publishedOf, RAID_LABELS } from './jira-map.js';
 import { schedule } from './scheduler/schedule.js';
 import { DEFAULT_CALENDAR } from './scheduler/calendar.js';
 
@@ -56,6 +56,13 @@ const RAID = [
 ];
 
 const userId = name => DEMO_USERS.find(u => u.displayName === name)?.accountId;
+/** Planning details of a demo row: who works on it, extra costs, stage gate. `rid` maps a person's name to a resource id. */
+const details = (name, days, assignee, rid) => ({
+  ...(assignee && days ? { assignments: [{ resource: rid(assignee), units: 100, role: 'primary' }, ...(['Ivana Kovač', 'Luka Novak'].includes(assignee) && days > 5 ? [{ resource: rid(assignee === 'Luka Novak' ? 'Tomislav Perić' : 'Ana Horvat'), units: 0, role: 'backup' }] : [])], work: days * D } : {}),
+  ...(name === 'Factory acceptance test' ? { costs: [{ name: 'FAT venue and travel', amount: 6500, kind: 'fixed' }] } : {}),
+  ...(name === 'Hardware delivery' ? { costs: [{ name: 'RTU hardware', amount: 48000, kind: 'material' }] } : {}),
+  ...(name === 'Design approved' || name === 'Site acceptance passed' ? { gate: { status: 'pending' } } : {})
+});
 const isoAdd = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 
 /** One demo project's issues and links (ids from `state.next`). */
@@ -65,7 +72,6 @@ function buildProject(state, project, rows, settings) {
     const id = String(state.next++), parentRef = level ? ref.split('.').slice(0, -1).join('.') : null, who = userId(assignee);
     idOf.set(ref, id);
     const worklogs = extra.spent ? Array.from({ length: Math.ceil(extra.spent / 8) }, (_, k) => ({ author: { accountId: who }, started: isoAdd(settings.projectStart, k + i) + 'T09:00:00.000+0000', timeSpentSeconds: Math.min(8, extra.spent - k * 8) * 3600 })) : [];
-    const backup = ['Ivana Kovač', 'Luka Novak'].includes(assignee) && days > 5 ? [{ resource: assignee === 'Luka Novak' ? 'u6' : 'u1', units: 0, role: 'backup' }] : [];
     issues.push({
       id, key: project.key + '-' + (i + 1), worklogs,
       fields: {
@@ -76,10 +82,7 @@ function buildProject(state, project, rows, settings) {
         timeoriginalestimate: days ? days * 8 * 3600 : null, timespent: extra.spent ? extra.spent * 3600 : null
       },
       properties: { pmplanner: { v: 1, parent: parentRef ? idOf.get(parentRef) : null, order: i, duration: (days ?? 0) * D, ...(days === 0 ? { milestone: true } : {}), ...(extra.deadline ? { deadline: extra.deadline } : {}), ...(status === 'In Progress' ? { progress: 40 } : {}),
-        ...(who && days ? { assignments: [{ resource: who, units: 100, role: 'primary' }, ...backup], work: days * D } : {}),
-        ...(name === 'Factory acceptance test' ? { costs: [{ name: 'FAT venue and travel', amount: 6500, kind: 'fixed' }] } : {}),
-        ...(name === 'Hardware delivery' ? { costs: [{ name: 'RTU hardware', amount: 48000, kind: 'material' }] } : {}),
-        ...(name === 'Design approved' || name === 'Site acceptance passed' ? { gate: { status: name === 'Design approved' ? 'pending' : 'pending' } } : {}) } }
+        ...details(name, days, assignee, userId) } }
     });
   });
   rows.forEach(([ref, , , , , , deps = '']) => {
@@ -133,4 +136,22 @@ export function demoOrg() {
     scenarios: []
   };
   return { resources, portfolio, settings: { managers: ['u1'], finance: ['u1'], portfolio: ['u1'] } };
+}
+
+/**
+ * The ADMS demo without Jira ids, for loading it into a real project: the people as generic resources (they are not Jira users there),
+ * an outline for importCommand() whose tasks also carry their gate, and risks that name the tasks they threaten.
+ */
+export function demoOutline() {
+  const rid = name => 'g:demo-' + userId(name), nameOf = new Map(ROWS.map(r => [r[0], r[2]])), links = [];
+  const tasks = ROWS.map(([ref, level, name, days, status, assignee, deps = '']) => {
+    for (const d of deps.split(',').filter(Boolean)) { const [, from, type = 'FS', lag = '0'] = /^([\d.]+)(FS|SS|FF|SF)?([+-]\d+)?$/.exec(d); links.push({ from, to: ref, type, lag: Number(lag) * D }); }
+    return { ref, level: level + 1, name, duration: (days ?? 0) * D, milestone: days === 0, progress: status === 'Done' ? 100 : status === 'In Progress' ? 40 : 0, ...details(name, days, assignee, rid) };
+  });
+  for (const [ref, , , , , , , extra] of ROWS) if (extra?.deadline) tasks.find(t => t.ref === ref).deadline = extra.deadline;
+  return {
+    tasks, links,
+    resources: demoOrg().resources.map(r => (r.generic ? r : { ...r, id: 'g:demo-' + r.id, accountId: null, generic: true })),
+    risks: RAID.map(([label, name, , r]) => ({ kind: RAID_LABELS[label], name, raid: { ...r, tasks: (r.tasks ?? []).map(ref => nameOf.get(ref)) } }))
+  };
 }

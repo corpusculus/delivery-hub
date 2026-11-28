@@ -65,7 +65,21 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
     linkTypes: async () => LINK_TYPES,
     issueTypes: async () => ISSUE_TYPES,
     canBrowse: async ids => new Set(ids.map(String)),
-    worklogs: async id => byId(id).worklogs ?? [],
+    worklogs: async id => structuredClone(byId(id).worklogs ?? []),
+    issuesByKey: async keys => structuredClone(data.issues.filter(i => keys.includes(i.key)).map(view)),
+    /** Worklogs written by the app (imported hours). */
+    async addWorklog(id, body) {
+      const issue = byId(id);
+      (issue.worklogs ??= []).push({ id: String(data.next++), author: { accountId: 'app', accountType: 'app' }, ...structuredClone(body) });
+      issue.fields.timespent = issue.worklogs.reduce((s, w) => s + w.timeSpentSeconds, 0);
+      changed();
+    },
+    async updateWorklog(id, wid, body) {
+      const issue = byId(id), w = (issue.worklogs ?? []).find(x => x.id === wid) ?? (() => { throw new Error('Cannot find worklog with id: ' + wid); })();
+      Object.assign(w, structuredClone(body));
+      issue.fields.timespent = issue.worklogs.reduce((s, x) => s + x.timeSpentSeconds, 0);
+      changed();
+    },
     users: async query => DEMO_USERS.filter(u => u.displayName.toLowerCase().includes(String(query).toLowerCase())),
     projects: async (query = '') => projects.filter(p => (p.name + p.key).toLowerCase().includes(query.toLowerCase())),
     isSiteAdmin: async () => true,

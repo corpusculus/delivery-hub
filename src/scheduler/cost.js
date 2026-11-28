@@ -43,7 +43,8 @@ export function taskCosts(plan, result, resources) {
 
 /** Cost of one worklog at its author's rate on the worklog date; null when the author is not a known resource. */
 const worklogCost = (byAccount, w) => (byAccount.has(w.accountId) ? w.minutes / 60 * rateOn(byAccount.get(w.accountId), w.date) : null);
-const accounts = resources => new Map((resources ?? []).filter(r => r.accountId).map(r => [r.accountId, r]));
+// Imported hours name a generic resource by its id, so ids count too.
+const accounts = resources => new Map((resources ?? []).flatMap(r => [[r.id, r], ...(r.accountId ? [[r.accountId, r]] : [])]));
 
 /**
  * Actual cost from Jira worklogs [{ issueId, accountId, date, minutes }]: { byTask: Map(id | 'project' → { minutes, cost }), unknownAuthors }.

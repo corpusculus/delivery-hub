@@ -11,6 +11,7 @@ import { absenceMap } from './scheduler/resources.js';
 import { changes, changeCount } from './jira-map.js';
 
 import { UserError } from './errors.js';
+import { importExternal } from './ingest.js';
 export { UserError };
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -65,7 +66,8 @@ function checkRaid(r) {
     tasks: (Array.isArray(r.tasks) ? r.tasks : []).filter(t => /^\d+$/.test(String(t))).slice(0, 50).map(String) };
 }
 
-export function createService({ store, jira }) {
+/** `appJira` acts as the app: imported hours are written with it (Jira logs time only as the caller). */
+export function createService({ store, jira, appJira = jira }) {
   const key = (ctx, k) => 'p:' + ctx.projectId + ':' + k;
   const org = createOrg({ store, jira });
   const needProject = ctx => { if (!/^\d+$/.test(String(ctx.projectId ?? ''))) throw new UserError('Open the planner from a Jira project.'); };
@@ -319,8 +321,9 @@ export function createService({ store, jira }) {
       do {
         const page = await jira.search({ jql: 'project = ' + ctx.projectId + ' AND timespent > 0', fields: ['worklog'], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
         for (const issue of page.issues ?? []) {
-          const w = issue.fields?.worklog ?? {}, logs = (w.total ?? 0) > (w.worklogs ?? []).length ? await jira.worklogs(issue.id) : w.worklogs ?? [];
-          for (const l of logs) out.push({ issueId: String(issue.id), accountId: l.author?.accountId ?? '', date: String(l.started ?? '').slice(0, 10), minutes: Math.round((l.timeSpentSeconds ?? 0) / 60) });
+          // Imported hours are logged by the app; the person who charged them is in the worklog's property, read with the full list.
+          const w = issue.fields?.worklog ?? {}, listed = w.worklogs ?? [], logs = (w.total ?? 0) > listed.length || listed.some(l => l.author?.accountType === 'app') ? await jira.worklogs(issue.id) : listed;
+          for (const l of logs) out.push({ issueId: String(issue.id), accountId: l.properties?.find(x => x.key === PROPERTY)?.value?.person ?? l.author?.accountId ?? '', date: String(l.started ?? '').slice(0, 10), minutes: Math.round((l.timeSpentSeconds ?? 0) / 60) });
         }
         nextPageToken = page.isLast === false || page.nextPageToken ? page.nextPageToken : undefined;
       } while (nextPageToken && out.length < 100000);
@@ -358,8 +361,23 @@ export function createService({ store, jira }) {
       return {};
     },
 
+    /** Planner upload of TFS work items or charged hours, for this project's issues only. */
+    async importExternal(ctx, { payload }) {
+      await needAdmin(ctx);
+      return importExternal({ jira: appJira, store, resources: await org.lists.get('org:resources'), payload, projectId: ctx.projectId });
+    },
+
     ...org.projectApi(needAdmin)
   };
+
+  /** Web trigger import (any project the app can see); errors come back as { error }. */
+  async function importFromHook(payload) {
+    try { return await importExternal({ jira, store, resources: await org.lists.get('org:resources'), payload }); } catch (e) {
+      if (e instanceof UserError) return { error: e.message };
+      console.error('importFromHook', e);
+      return { error: 'Something went wrong; the records before the failure were imported, so sending the same data again is safe.' };
+    }
+  }
 
   const APP_CTX = projectId => ({ projectId, accountId: 'app', canAdmin: async () => false, isSiteAdmin: async () => false });
 
@@ -443,5 +461,5 @@ export function createService({ store, jira }) {
       return { error: 'Something went wrong. Nothing was changed by the failed step; try again.' };
     }
   }
-  return { ...api, handle, noteChange, syncDue, syncPlan, names: [...Object.keys(api), ...Object.keys(org.api), 'getProjectsData'] };
+  return { ...api, handle, noteChange, syncDue, syncPlan, importFromHook, names: [...Object.keys(api), ...Object.keys(org.api), 'getProjectsData'] };
 }

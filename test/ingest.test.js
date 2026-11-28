@@ -1,0 +1,59 @@
+import { describe, it, expect } from 'vitest';
+import { createFakeJira } from '../src/fake-jira.js';
+import { createService } from '../src/service.js';
+import { demoJira, demoOrg, DEMO_PROJECT } from '../src/demo.js';
+import { payloadFromTable, progressOf, checkPayload } from '../src/ingest.js';
+import { parseRecords } from '../src/io/csv.js';
+
+function setup() {
+  const data = demoJira(), mem = new Map(), org = demoOrg();
+  const store = { get: async k => structuredClone(mem.get(k)), set: async (k, v) => mem.set(k, structuredClone(v)), delete: async k => mem.delete(k), claim: async k => (mem.has(k) ? false : (mem.set(k, 1), true)) };
+  mem.set('org:resources', { chunks: 1 }); mem.set('org:resources:0', org.resources); mem.set('org:settings', org.settings);
+  const service = createService({ store, jira: createFakeJira(data) });
+  const ctx = { accountId: 'u1', projectId: DEMO_PROJECT, canAdmin: async () => true, isSiteAdmin: async () => true };
+  const key = name => data.issues.find(i => i.fields.summary === name).key;
+  return { data, mem, service, ctx, key, call: (name, payload) => service.handle(name, ctx, payload) };
+}
+
+describe('imports from TFS and a time-charging tool', () => {
+  it('turns work item states and work into progress', () => {
+    expect(progressOf([{ state: 'Closed' }])).toBe(100);
+    expect(progressOf([{ state: 'Active', completed: 6, remaining: 2 }, { state: 'New' }])).toBe(38);
+    expect(progressOf([{ state: 'Active' }])).toBe(null);
+    expect(() => checkPayload({ hours: [{ issue: 'ADMS-1', person: 'x', date: '20.11.2026', hours: 8 }] })).toThrow(/YYYY-MM-DD/);
+  });
+
+  it('reads charged hours and work items from CSV', () => {
+    const hours = payloadFromTable(parseRecords('Issue;Person;Date;Hours\nADMS-5;Ivana Kovač;2026-11-20;7,5\n'));
+    expect(hours.hours[0]).toMatchObject({ issue: 'ADMS-5', person: 'Ivana Kovač', hours: '7,5' });
+    expect(checkPayload(hours).hours[0].hours).toBe(7.5);
+    expect(payloadFromTable(parseRecords('Jira key,State,Remaining Work\nADMS-5,Active,4\n')).workItems[0]).toMatchObject({ state: 'Active', remaining: '4' });
+  });
+
+  it('sets progress, logs hours once, and charges them to the right person', async () => {
+    const { data, mem, call, key } = setup(), design = key('Network model design');
+    const payload = { source: 'TFS', workItems: [{ issue: design, state: 'Active', completed: 30, remaining: 10 }, { issue: 'NOPE-1', state: 'Closed' }],
+      hours: [{ issue: design, person: 'Ivana Kovač', date: '2026-11-20', hours: 4 }, { issue: design, person: 'ivana kovač', date: '2026-11-20', hours: 3 }, { issue: design, person: 'Someone Else', date: '2026-11-21', hours: 2, ref: 'T-9' }] };
+    const first = await call('importExternal', { payload });
+    expect(first.progress).toEqual({ updated: 1, unchanged: 0 });
+    expect(first.hours).toEqual({ created: 2, updated: 0, unchanged: 0 });
+    expect(first.skipped.join()).toMatch(/NOPE-1.*Someone Else/s);
+    expect(data.issues.find(i => i.key === design).properties.pmplanner.progress).toBe(75);
+    expect(mem.get('p:' + DEMO_PROJECT + ':rev')).toBe(1); // open planners must reload
+    // Same data again: nothing changes. Changed hours update the same worklog.
+    expect((await call('importExternal', { payload })).hours).toEqual({ created: 0, updated: 0, unchanged: 2 });
+    payload.hours[2].hours = 5;
+    expect((await call('importExternal', { payload })).hours).toEqual({ created: 0, updated: 1, unchanged: 1 });
+    const { actuals } = await call('getActuals');
+    const mine = actuals.filter(a => a.issueId === data.issues.find(i => i.key === design).id && a.date >= '2026-11-20');
+    expect(mine.map(a => [a.accountId, a.minutes])).toEqual(expect.arrayContaining([['u3', 420], ['app', 300]]));
+  });
+
+  it('keeps planner uploads inside the project and to project admins', async () => {
+    const { service, ctx, key } = setup();
+    const payload = { hours: [{ issue: key('SCADA upgrade'), person: 'Luka Novak', date: '2026-12-02', hours: 1 }] };
+    expect((await service.handle('importExternal', ctx, payload.hours && { payload })).skipped[0]).toMatch(/not an issue of this project/);
+    expect((await service.handle('importExternal', { ...ctx, canAdmin: async () => false }, { payload })).error).toMatch(/administrators/);
+    expect((await service.importFromHook(payload)).hours.created).toBe(1); // the web trigger reaches every project
+  });
+});

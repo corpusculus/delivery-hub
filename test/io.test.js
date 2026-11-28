@@ -6,7 +6,8 @@ import { importCommand, backupOf, restoreCommand } from '../src/io/outline.js';
 import { apply } from '../src/scheduler/commands.js';
 import { schedule, outline } from '../src/scheduler/schedule.js';
 import { toPlan } from '../src/jira-map.js';
-import { demoJira, demoSettings } from '../src/demo.js';
+import { demoJira, demoSettings, demoOutline } from '../src/demo.js';
+import { checkResource } from '../src/org.js';
 
 const demoPlan = () => {
   const data = demoJira(), settings = demoSettings();
@@ -147,5 +148,19 @@ describe('Excel', async () => {
   });
   it('refuses files that are not .xlsx', async () => {
     await expect(readXlsx(new Uint8Array([1, 2, 3]))).rejects.toThrow(/not an Excel/);
+  });
+});
+
+describe('demo outline for a real project', () => {
+  it('imports as a plan with people, costs and gates, and its risks name real tasks', () => {
+    const demo = demoOutline(), empty = { projectStart: '2026-11-16', calendar: demoSettings().calendar, tasks: [], links: [] };
+    const { cmd, count, links, dropped } = importCommand(demo, empty), plan = apply(empty, cmd).plan;
+    expect([count, links, dropped]).toEqual([23, 21, 0]);
+    const ids = new Set(demo.resources.map(r => checkResource(r).id));
+    expect(plan.tasks.flatMap(t => t.assignments ?? []).every(a => ids.has(a.resource))).toBe(true);
+    expect(plan.tasks.find(t => t.name === 'Factory acceptance test').costs[0].amount).toBe(6500);
+    expect(demo.tasks.filter(t => t.gate).length).toBe(2);
+    expect(demo.risks.every(r => r.kind && r.raid.tasks.every(n => plan.tasks.some(t => t.name === n)))).toBe(true);
+    expect(schedule(plan).byId.size).toBe(23);
   });
 });
