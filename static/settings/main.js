@@ -2,6 +2,7 @@
 import { call, isLocal, openApp } from '../common/backend.js';
 import { $, esc, options, modal, closeModal, toast, day, readFile, LEVEL_NAMES } from '../common/ui.js';
 import { requestTemplates } from './templates.js';
+import { MAX_BYTES } from '../../src/shared/import.js';
 
 const SHAPES = [['long', 'Long: one row per server and product'], ['wide', 'Wide: one row per server, one column per product']];
 const DELIMS = [['auto', 'Detect (comma or semicolon)'], [',', 'Comma'], [';', 'Semicolon'], ['tab', 'Tab']];
@@ -155,7 +156,7 @@ function releasesDialog() {
     try {
       const f = $('file').files[0];
       if (!f) throw new Error('Choose a file.');
-      if (f.size > 5 * 1024 * 1024) throw new Error('The file is larger than 5 MB.');
+      if (f.size > MAX_BYTES) throw new Error('The file is larger than 5 MB.');
       const r = await call('importReleases', { csv: await readFile(f), file: f.name });
       closeModal();
       toast('Stored ' + r.versions + ' versions of ' + r.products.join(', ') + (r.unknown.length ? '. Not tracked: ' + r.unknown.slice(0, 5).join(', ') : '') + '.');

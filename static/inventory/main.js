@@ -3,6 +3,7 @@
 import { call, isLocal, openApp } from '../common/backend.js';
 import { $, esc, options, modal, closeModal, toast, downloadCsv, day, ageDays, readFile, versionCell, behindMark } from '../common/ui.js';
 import { compareVersions, versionRange } from '../../src/shared/version.js';
+import { MAX_BYTES } from '../../src/shared/import.js';
 
 const ENVS = [['production', 'Production'], ['test', 'Test'], ['other', 'Other']];
 const filter = { q: '', customer: '', env: '', product: '', older: '', archived: false, only: '' };
@@ -186,7 +187,7 @@ function importDialog(system) {
       if (!preview) {
         const f = $('file').files[0];
         if (!f) throw new Error('Choose a file.');
-        if (f.size > 5 * 1024 * 1024) throw new Error('The file is larger than 5 MB.');
+        if (f.size > MAX_BYTES) throw new Error('The file is larger than 5 MB.');
         $('status').textContent = 'Reading…';
         csv = await readFile(f);
         preview = await call('previewImport', input());

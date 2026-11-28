@@ -6,6 +6,7 @@ const P = 'census.local.';
 const store = {
   get: async key => JSON.parse(localStorage.getItem(P + key) ?? 'null') ?? undefined,
   set: async (key, value) => localStorage.setItem(P + key, JSON.stringify(value)),
+  list: async prefix => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)).filter(k => k.startsWith(P + prefix)).map(k => JSON.parse(localStorage.getItem(k))),
   claim: async key => (localStorage.getItem(P + key) ? false : (localStorage.setItem(P + key, '1'), true))
 };
 const jira = {

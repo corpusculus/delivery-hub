@@ -1,13 +1,21 @@
 // Reading a report: profile column mapping (long and wide), the snapshot per system, and the diff against the last one.
 import { parseCsv, sniffDelimiter } from './csv.js';
-import { UserError } from './validate.js';
+import { fail, clip } from './validate.js';
 
 export const MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_ROWS = 50000;
-const fail = msg => { throw new UserError(msg); };
-const clip = (v, n) => String(v ?? '').trim().slice(0, n);
 const glob = s => new RegExp('^' + s.split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 'i');
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+
+/** The header cells and the non-empty rows below them, within the size limits. Delimiter 'auto' reads it off the header row. */
+export function readTable(text, delimiter, headerRow = 1) {
+  text = String(text ?? '');
+  if (new TextEncoder().encode(text).length > MAX_BYTES) fail('The file is larger than 5 MB.');
+  const all = parseCsv(text, delimiter === 'auto' ? sniffDelimiter(text, headerRow) : delimiter === 'tab' ? '\t' : delimiter);
+  const rows = all.slice(headerRow).filter(r => r.some(c => c.trim()));
+  if (rows.length > MAX_ROWS) fail('The file has ' + rows.length + ' rows; at most ' + MAX_ROWS + ' are read.');
+  return { header: (all[headerRow - 1] ?? []).map(h => h.trim()), rows };
+}
 
 /** Report software name → tracked product name, or null. A product matches its own name and its match names (* = anything). */
 export function productMatcher(products) {
@@ -20,13 +28,7 @@ export function productMatcher(products) {
  * Software that matches no tracked product is dropped and listed, so a missing match is noticed.
  */
 export function readReport(text, profile, products, fallbackSystem = '') {
-  text = String(text ?? '');
-  if (new TextEncoder().encode(text).length > MAX_BYTES) fail('The file is larger than 5 MB.');
-  const delimiter = profile.delimiter === 'auto' ? sniffDelimiter(text, profile.headerRow) : profile.delimiter === 'tab' ? '\t' : profile.delimiter;
-  const all = parseCsv(text, delimiter);
-  const header = (all[profile.headerRow - 1] ?? []).map(h => h.trim());
-  const rows = all.slice(profile.headerRow).filter(r => r.some(c => c.trim()));
-  if (rows.length > MAX_ROWS) fail('The file has ' + rows.length + ' rows; at most ' + MAX_ROWS + ' are read.');
+  const { header, rows } = readTable(text, profile.delimiter, profile.headerRow);
 
   const long = profile.shape === 'long', cols = {}, warnings = [];
   const required = long ? ['system', 'server', 'product', 'version'] : ['system', 'server'];
@@ -48,7 +50,8 @@ export function readReport(text, profile, products, fallbackSystem = '') {
   for (const r of rows) {
     const sys = clip(cols.system >= 0 ? r[cols.system] : fallbackSystem, 100), server = clip(r[cols.server], 100);
     if (!sys || !server) { skipped++; continue; }
-    const servers = systems.get(sys) ?? systems.set(sys, new Map()).get(sys);
+    // Names match without case elsewhere, so "Alpha" and "ALPHA" are one system; the first spelling names it.
+    const servers = (systems.get(sys.toLowerCase()) ?? systems.set(sys.toLowerCase(), { name: sys, servers: new Map() }).get(sys.toLowerCase())).servers;
     const s = servers.get(server) ?? servers.set(server, { name: server, site: '', os: '', products: {} }).get(server);
     if (cols.site >= 0) s.site ||= clip(r[cols.site], 60);
     if (cols.os >= 0) s.os ||= clip(r[cols.os], 100);
@@ -67,7 +70,7 @@ export function readReport(text, profile, products, fallbackSystem = '') {
     rows: rows.length, skipped,
     dropped: [...dropped].sort().slice(0, 300), droppedCount: dropped.size,
     warnings: [...warnings, ...(skipped ? [skipped + ' row(s) without a server' + (cols.system >= 0 ? ' or system' : '') + ' were skipped.'] : []), ...dupes.slice(0, 50).map(d => 'Found twice with different versions — ' + d + '.')],
-    systems: [...systems].map(([name, servers]) => ({ name, servers: [...servers.values()].sort(byName) }))
+    systems: [...systems.values()].map(({ name, servers }) => ({ name, servers: [...servers.values()].sort(byName) }))
   };
 }
 

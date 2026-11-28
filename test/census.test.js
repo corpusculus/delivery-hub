@@ -10,7 +10,8 @@ import * as demo from '../src/shared/demo.js';
 
 const memoryStore = () => {
   const m = new Map();
-  return { m, get: async k => structuredClone(m.get(k)), set: async (k, v) => void m.set(k, structuredClone(v)), claim: async k => (m.has(k) ? false : (m.set(k, 1), true)) };
+  return { m, get: async k => structuredClone(m.get(k)), set: async (k, v) => void m.set(k, structuredClone(v)), claim: async k => (m.has(k) ? false : (m.set(k, 1), true)),
+    list: async prefix => [...m].filter(([k]) => k.startsWith(prefix)).map(([, v]) => structuredClone(v)) };
 };
 const PRODUCTS = [{ name: 'Component A', match: 'CompA Server*, CompA-Srv' }, { name: 'Component B', match: '' }];
 const LONG = { name: 'Tool', shape: 'long', delimiter: 'auto', headerRow: 1, columns: { system: '', server: 'Server', product: 'Product', version: 'Version', site: 'Site', os: '' } };
@@ -108,6 +109,11 @@ describe('import', () => {
     expect(r.systems[0].servers[0]).toEqual({ name: 'A1', site: '', os: 'Linux', products: { 'Component A': '4.1', 'Component B': '3.8' } });
     expect(r.systems[1].servers[0].products).toEqual({ 'Component A': '4.2' });
     expect(r.dropped).toEqual(['Paint']);
+  });
+  it('reads one system written in different case as one system', () => {
+    const profile = { ...LONG, columns: { ...LONG.columns, system: 'System' } };
+    const r = readReport('System,Server,Product,Version\nAlpha,S1,Component B,1\nALPHA,S2,Component B,1\n', profile, PRODUCTS);
+    expect(r.systems.map(s => [s.name, s.servers.length])).toEqual([['Alpha', 2]]);
   });
   it('refuses a missing required column, naming the headers found', () => {
     expect(() => readReport('Host,Product,Version\n', LONG, PRODUCTS, 'Alpha')).toThrow(/"Server" \(server\).*Headers found: Host, Product, Version/);
@@ -238,6 +244,31 @@ describe('service', () => {
     expect((await store.get('imports')).slice(0, 3).map(i => [i.systems[0], i.ok])).toEqual([['Release list', true], ['Release list', false], ['Release list', true]]);
   });
 
+  it('keeps the history of a system that is often sent without changes small', async () => {
+    const { call, service, as, store } = await setup({ groups: ['editors'] });
+    await call('importReport', { csv: CSV1, system: 'Alpha', create: ['Alpha'], base: {} });
+    const { token } = await call('newToken', {}, as([], true));
+    for (let i = 0; i < 250; i++) expect((await service.webImport({ token, system: 'Alpha', csv: CSV1 })).status).toBe(200);
+    const log = await store.get('log:alpha');
+    expect(log).toHaveLength(200);
+    expect(log[0].changes).toEqual([]);
+  });
+
+  it('lets only one of two saves of the same system at the same moment win', async () => {
+    const { call } = await setup({ groups: ['editors'] });
+    await call('importReport', { csv: CSV1, system: 'Alpha', create: ['Alpha'], base: {} });
+    const both = await Promise.all(['ACME', 'Initech'].map(customer => call('saveAttributes', { id: 'alpha', customer, environment: 'test', notes: '' })));
+    expect(both.map(r => r.code ?? 'ok').sort()).toEqual(['ok', 'stale']);
+    const winner = both[0].ok ? 'ACME' : 'Initech';
+    expect((await call('boot')).systems[0].customer).toBe(winner);
+  });
+
+  it('still lists systems from the list key of older versions', async () => {
+    const { call, store } = await setup();
+    await store.set('systems', { rev: 3, systems: { old: { id: 'old', name: 'Old', products: {}, servers: 1 } } });
+    expect((await call('boot')).systems.map(s => s.name)).toEqual(['Old']);
+  });
+
   it('refuses a report with no servers instead of wiping the system', async () => {
     const { call } = await setup({ groups: ['editors'] });
     expect((await call('previewImport', { csv: 'Server,Product,Version\n', system: 'Alpha' })).error).toMatch(/no servers/);
@@ -265,7 +296,7 @@ describe('request templates', () => {
 describe('local preview', () => {
   it('seeds the demo through the real import path', async () => {
     const mem = new Map();
-    globalThis.localStorage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k) };
+    globalThis.localStorage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: k => mem.delete(k), key: i => [...mem.keys()][i] ?? null, get length() { return mem.size; } };
     const { localCall } = await import('../static/common/local.js');
     const boot = await localCall('boot', {});
     expect(boot.systems.map(s => s.name).sort()).toEqual(['Alpha', 'Alpha Test', 'Bravo', 'Charlie']);

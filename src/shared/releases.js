@@ -1,24 +1,17 @@
 // Release lists (from JFrog, by web trigger or upload) and the marks systems get for running behind them.
-import { parseCsv, sniffDelimiter } from './csv.js';
-import { productMatcher, MAX_BYTES, MAX_ROWS } from './import.js';
+import { productMatcher, readTable } from './import.js';
 import { compareVersions, changeLevel } from './version.js';
-import { UserError, MARKS } from './validate.js';
+import { fail, clip, MARKS } from './validate.js';
 
 // Newest versions kept per product: enough history for a system years behind, small enough for one storage key.
 export const KEEP = 150;
-const fail = msg => { throw new UserError(msg); };
-const clip = (v, n) => String(v ?? '').trim().slice(0, n);
 
 /**
  * A CSV with the columns Product, Version, Released (any order, any case; Released is a date or ISO time).
  * Product names match tracked products like report software does. A version listed twice keeps its earliest date.
  */
 export function readReleases(text, products) {
-  text = String(text ?? '');
-  if (new TextEncoder().encode(text).length > MAX_BYTES) fail('The file is larger than 5 MB.');
-  const all = parseCsv(text, sniffDelimiter(text));
-  const header = (all[0] ?? []).map(h => h.trim().toLowerCase()), rows = all.slice(1).filter(r => r.some(c => c.trim()));
-  if (rows.length > MAX_ROWS) fail('The file has ' + rows.length + ' rows; at most ' + MAX_ROWS + ' are read.');
+  const table = readTable(text, 'auto'), header = table.header.map(h => h.toLowerCase()), rows = table.rows;
   const [p, v, d] = ['product', 'version', 'released'].map(c => {
     const i = header.indexOf(c);
     return i >= 0 ? i : fail('The column "' + c + '" is not in the first row. A release list has the columns Product, Version, Released. Found: ' + (header.filter(Boolean).join(', ') || 'none') + '.');

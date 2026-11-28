@@ -1,7 +1,7 @@
 // Forge entry point: wires the Census service to Forge storage, the Jira REST API and the web trigger.
 import Resolver from '@forge/resolver';
 import api, { route, assumeTrustedRoute, webTrigger } from '@forge/api';
-import { kvs } from '@forge/kvs';
+import { kvs, WhereConditions } from '@forge/kvs';
 import { createService } from './service.js';
 import { UserError } from './shared/validate.js';
 
@@ -49,6 +49,18 @@ const jira = {
 const service = createService({ store: {
   get: key => kvs.get(key),
   set: (key, value) => kvs.set(key, value),
+  list: async prefix => {
+    const out = [];
+    let cursor;
+    do {
+      let q = kvs.query().where('key', WhereConditions.beginsWith(prefix)).limit(100);
+      if (cursor) q = q.cursor(cursor);
+      const page = await q.getMany();
+      out.push(...page.results.map(r => r.value));
+      cursor = page.nextCursor;
+    } while (cursor);
+    return out;
+  },
   // Create-only write: false when another save already took this key. Short expiry so a failed save never blocks for long.
   claim: key => kvs.set(key, 1, { keyPolicy: 'FAIL_IF_EXISTS', ttl: { value: 60, unit: 'SECONDS' } }).then(() => true, async e => { if ((await kvs.get(key)) === undefined) throw e; return false; })
 }, jira });

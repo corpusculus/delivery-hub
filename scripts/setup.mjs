@@ -42,8 +42,10 @@ if (+process.versions.node.split('.')[0] < 22) stop('Census needs Node.js 22 or 
 console.log('  Node.js ' + process.version);
 
 step('2/6 Getting the latest Census');
+if (!state.appId && manifestId() !== UPSTREAM_ID) { state.appId = manifestId(); save(); } // registered by hand before
+// The app ID in manifest.yml is ours (step 4 writes it back), so drop it before pulling: merging it can leave conflict markers.
 if (!existsSync('.git')) console.log('  Not a git checkout: using the files in this folder.');
-else if (run('git', ['pull', '--ff-only', '--autostash']).status) console.log('  Could not update from git: continuing with the code in this folder.');
+else if (run('git', ['checkout', '--', 'manifest.yml']).status || run('git', ['pull', '--ff-only']).status) console.log('  Could not update from git: continuing with the code in this folder.');
 
 step('3/6 Signing in to Atlassian');
 if (forge(['whoami'], { changes: false }).status) {
@@ -54,7 +56,6 @@ if (forge(['whoami'], { changes: false }).status) {
 }
 
 step('4/6 Your own Census app');
-if (!state.appId && manifestId() !== UPSTREAM_ID) { state.appId = manifestId(); save(); } // registered by hand before
 if (!state.appId) {
   console.log('  Creating a Census app under your account. Forge asks for a developer space: pick your company\'s if there is one.');
   if (forge(['register', 'Census']).status) stop('forge register failed: see the messages above.');

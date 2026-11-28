@@ -3,7 +3,8 @@
 export class UserError extends Error {
   constructor(message, code) { super(message); this.code = code; }
 }
-const fail = msg => { throw new UserError(msg); };
+export const fail = (msg, code) => { throw new UserError(msg, code); };
+export const clip = (v, n) => String(v ?? '').trim().slice(0, n);
 const str = (v, max, label, required = false) => {
   const s = String(v ?? '').trim();
   if (required && !s) fail(label + ' is required.');
