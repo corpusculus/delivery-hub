@@ -42,14 +42,29 @@ Every company deploys Census under its own Forge developer account. Forge bills 
 writes, compute, logs) to whoever owns the app ID, not to the Jira site that installs it, so each copy pays only for itself.
 A small team usually stays inside the free monthly allowance ([Forge pricing](https://developer.atlassian.com/platform/forge/forge-platform-pricing/)).
 
-```sh
-npm install -g @forge/cli && forge login
-forge register    # once: gives your copy its own app ID (manifest.yml holds the maintainer's ID; deploying with it fails)
-npm run deploy    # builds dist/ and deploys to production
-forge install     # pick your Jira site
-```
+**For a Jira admin: three steps.**
 
-- **Only a browser?** Ask someone in your company with a terminal and Node.js (IT or a developer) to run the commands
+1. Install **Node.js 22 LTS** from [nodejs.org](https://nodejs.org).
+2. Get the code: `git clone <repository URL>`, or *Code → Download ZIP* and unzip it.
+3. In that folder, run:
+
+   ```sh
+   npm run setup
+   ```
+
+It asks for your Atlassian email and an [API token](https://id.atlassian.com/manage-profile/security/api-tokens)
+(used only while it runs), lets Forge ask for a developer space and its terms, then asks for your Jira site
+(`yourcompany.atlassian.net`). You need to be a Jira admin on that site. Behind the scenes it runs `forge register`
+(once, so the app is yours), `npm run build`, `forge deploy -e production` and `forge install` (or `--upgrade`).
+`npm run setup -- --dry-run` prints the steps without changing anything.
+
+**To update**, run `npm run setup` again: in a git clone it pulls the latest code first; with a ZIP, unzip the new one
+and run it there. Your app ID is remembered in `~/.census-forge.json`, so updates go to the same app. Moving to
+another computer? Copy that file along, or the script creates a second app.
+
+**Maintainer:** `npm run deploy` deploys the app ID in `manifest.yml` directly.
+
+- **Only a browser?** Ask someone in your company with a terminal and Node.js (IT or a developer) to run `npm run setup`
   once, ideally under a company developer space. They can then share the install link from the developer console
   (*Distribution*) inside your company, and a Jira admin installs it from the browser.
 - **Don't share your install link with other companies.** Their usage would be billed to you, and Forge has no spending cap.
@@ -68,6 +83,7 @@ Then in **Jira settings → Apps → Census settings**: add tracked products, ch
 | `src/service.js` | Roles, import, saves with revision claims; store and Jira injected so it runs in tests and in the browser |
 | `src/shared/` | `csv.js` parser, `import.js` mapping + snapshot + diff, `version.js` comparison, `releases.js` release lists + marks, `validate.js` untrusted input |
 | `static/` | Vanilla JS Custom UI (Vite): `inventory`, `settings`, `issue`, shared `common` |
+| `scripts/setup.mjs` | `npm run setup`: install or update Census as your own Forge app (sign-in, register once, build, deploy, install or upgrade) |
 
 ## Implementation notes
 

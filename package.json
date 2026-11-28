@@ -4,6 +4,7 @@
   "private": true,
   "description": "Census: the system inventory for Jira Cloud. Imports reports of servers and installed versions per customer system (Atlassian Forge app)",
   "scripts": {
+    "setup": "node scripts/setup.mjs",
     "dev": "vite",
     "build": "vite build --config vite.config.mjs --mode inventory && vite build --config vite.config.mjs --mode settings && vite build --config vite.config.mjs --mode issue",
     "test": "vitest run",
