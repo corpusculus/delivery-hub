@@ -1,5 +1,17 @@
+# dependencies and build output
 node_modules/
 dist/
-.env
+build/
+coverage/
 *.zip
+
+# secrets and local environment
+.env*
+!.env.example
+
+# logs and OS files
+*.log
+.DS_Store
+
+# local planning notes, never published
 docs/plans/
