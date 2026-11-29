@@ -73,7 +73,7 @@ function measures({ bac, pv, ev, ac }) {
 }
 
 /**
- * Earned value at `statusDate` (ISO, required). `baseline`: Map(id → [id, startDate, finishDate, duration, cost?, work?]);
+ * Earned value at `statusDate` (ISO, required). `baseline`: Map(id → [id, startDate, finishDate, duration, cost?] (no cost: today's cost is the budget));
  * `costs`: taskCosts(); `actual`: actualCosts(). Returns { byTask: Map(id → m), project: m, noBaseline } where
  * m = { bac, pv, ev, ac, cv, sv, cpi, spi, etc, eac, vac }. Leaves are computed; summaries and the project sum their children.
  */

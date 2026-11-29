@@ -174,6 +174,17 @@ describe('settings and baselines', () => {
     expect(res.plan.tasks.filter(t => !t.external).some(t => other.has(t.id))).toBe(false);
     expect(res.plan.tasks.length).toBeGreaterThan(0);
   });
+  it('keeps baseline costs only from and for callers who may see costs, and never the work', async () => {
+    const { service, ctx, store } = setup(), user = { ...ctx, accountId: 'pm', isSiteAdmin: async () => false }, rows = [['10101', '2026-12-01', '2026-12-02', 480, 640, 480]];
+    const { baseline: mine } = await service.handle('saveBaseline', ctx, { name: 'Finance', rows });
+    expect(await store.get('p:' + DEMO_PROJECT + ':baseline:' + mine.id + ':0')).toEqual([rows[0].slice(0, 5)]);
+    expect((await service.handle('getBaseline', ctx, { id: mine.id })).rows).toEqual([rows[0].slice(0, 5)]);
+    expect((await service.handle('getBaseline', user, { id: mine.id })).rows).toEqual([rows[0].slice(0, 4)]);
+    expect((await service.handle('getProjectsData', user, { ids: [DEMO_PROJECT] })).projects[0].baseline).toEqual([rows[0].slice(0, 4)]);
+    await service.handle('deleteBaseline', ctx, { id: mine.id });
+    const { baseline: theirs } = await service.handle('saveBaseline', user, { name: 'No rates', rows: [['10101', '2026-12-01', '2026-12-02', 480, 0, 480]] });
+    expect((await service.handle('getBaseline', ctx, { id: theirs.id })).rows).toEqual([rows[0].slice(0, 4)]); // no cost, not a budget of 0
+  });
   it('needs a Jira project', async () => {
     const { service } = setup();
     expect(await service.handle('getPlan', { accountId: 'x', canAdmin: async () => true, isSiteAdmin: async () => true }, {})).toMatchObject({ error: expect.stringMatching(/project/) });

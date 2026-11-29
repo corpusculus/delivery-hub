@@ -259,6 +259,10 @@ export function createService({ store, jira, appJira = jira }) {
       name = String(name ?? '').trim().slice(0, 80);
       if (!name) throw new UserError('Name the baseline.');
       if (!Array.isArray(rows) || rows.length > MAX_ISSUES || !rows.every(r => Array.isArray(r) && r.length <= 6 && /^\d+$/.test(r[0]) && isIso(r[1]) && isIso(r[2]) && r.slice(3).every(Number.isFinite))) throw new UserError('The baseline could not be read.');
+      // Rows are [id, start, finish, duration, cost]. Cost only from callers who see costs (others computed it without rates, so 0 is no budget);
+      // work is dropped: with cost it gives away a person's rate.
+      const width = (await org.roles(ctx)).seeCosts ? 5 : 4;
+      rows = rows.map(r => r.slice(0, width));
       const id = Date.now().toString(36), chunks = Math.ceil(rows.length / BASELINE_CHUNK) || 1;
       for (let c = 0; c < chunks; c++) await store.set(key(ctx, 'baseline:' + id + ':' + c), rows.slice(c * BASELINE_CHUNK, (c + 1) * BASELINE_CHUNK));
       const entry = { id, name, at: new Date().toISOString(), by: ctx.accountId, chunks, count: rows.length };
@@ -269,9 +273,9 @@ export function createService({ store, jira, appJira = jira }) {
       const entry = ((await store.get(key(ctx, 'baselines'))) ?? []).find(b => b.id === id);
       if (!entry) throw new UserError('That baseline was deleted.');
       const rows = (await Promise.all(Array.from({ length: entry.chunks }, (_, c) => store.get(key(ctx, 'baseline:' + id + ':' + c))))).flat().filter(Boolean);
-      // Only issues the caller may browse.
-      const allowed = await jira.canBrowse(rows.map(r => r[0]));
-      return { baseline: entry, rows: rows.filter(r => allowed.has(r[0])) };
+      // Only issues the caller may browse; costs only for callers who see costs (older rows also carry work: never returned).
+      const [allowed, { seeCosts }] = await Promise.all([jira.canBrowse(rows.map(r => r[0])), org.roles(ctx)]);
+      return { baseline: entry, rows: rows.filter(r => allowed.has(r[0])).map(r => r.slice(0, seeCosts ? 5 : 4)) };
     },
     async deleteBaseline(ctx, { id }) {
       const list = (await store.get(key(ctx, 'baselines'))) ?? [], entry = list.find(b => b.id === id);

@@ -529,7 +529,7 @@ async function saveBaseline() {
   const c = await dialog('Save baseline', '<p>A baseline is a snapshot of today\'s planned dates, kept to compare against later.</p><label>Name <input id="baselineName" value="Baseline ' + (S.baselines.length + 1) + '"></label>', [['cancel', 'Cancel'], ['ok', 'Save baseline', true]]);
   if (c !== 'ok') return;
   const costs = taskCosts(plan(), S.result, S.resources);
-  const rows = [...S.result.byId.entries()].filter(([id]) => !id.startsWith('new:') && !task(id)?.external).map(([id, r]) => [id, r.startDate, r.finishDate, r.finish - r.start, Math.round(costs.get(id)?.total ?? 0), costs.get(id)?.work ?? 0]);
+  const rows = [...S.result.byId.entries()].filter(([id]) => !id.startsWith('new:') && !task(id)?.external).map(([id, r]) => [id, r.startDate, r.finishDate, r.finish - r.start, Math.round(costs.get(id)?.total ?? 0)]);
   try {
     const { baseline } = await call('saveBaseline', { name: $('baselineName').value, rows });
     S.baselines.push(baseline);
