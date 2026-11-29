@@ -1099,3 +1099,17 @@ describe('setup script', () => {
     }
   });
 });
+
+describe('reserved time settings', () => {
+  it('keeps overhead hours per week and the no-Fridays flag on factors', () => {
+    const s = sampleSettings();
+    s.general.overheadHours = 10;
+    s.factors = s.factors.map((f, i) => (i ? f : { ...f, noFriday: true })); // FACTORS is shared: copy, don't mutate
+    const v = validateSettings(s);
+    expect(v.general.overheadHours).toBe(10);
+    expect(v.factors[0].noFriday).toBe(true);
+    expect(v.factors[1].noFriday).toBe(false);
+    expect(() => validateSettings({ ...s, general: { ...s.general, overheadHours: 41 } })).toThrow(/Overhead/);
+    expect(GENERAL.overheadHours).toBe(0);
+  });
+});

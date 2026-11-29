@@ -7,7 +7,7 @@ export const GENERAL = {
   estimatePercentile: 70, bufferPercentile: 90, minSamples: 3, historyMonths: 12,
   storyPointsField: 'customfield_10016', teamDateField: '', blockLinkType: 'Blocks', internalIssue: '',
   memberLeave: 'off', startStatus: '', doneStatus: '', notifyChanges: false, absenceToJira: false, absenceIssues: {},
-  targetUtilization: 85, loadDefault: 40, loadProjects: ''
+  targetUtilization: 85, overheadHours: 0, loadDefault: 40, loadProjects: ''
 };
 export const SIZES = [
   { id: 'S', name: 'Small', multiplier: 0.75 },

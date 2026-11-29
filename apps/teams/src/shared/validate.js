@@ -62,6 +62,8 @@ export function validateSettings(input, prev) {
     ignoredWorkTypes: str(gi.ignoredWorkTypes, 500, 'Ignored work types', false), // Jira work types that hold records, not work
     // Monthly capacity: healthy up to the target; a project's monthly load without logged hours uses the default.
     targetUtilization: num(gi.targetUtilization ?? 85, 50, 100, 'Target utilization', true),
+    // Meetings and other time nobody plans, per week; the planner keeps it free as reserved time.
+    overheadHours: num(gi.overheadHours ?? 0, 0, 5 * workdayHours, 'Overhead hours per week'),
     loadDefault: num(gi.loadDefault ?? 40, 0, 2000, 'Default monthly load'),
     // Other Jira projects whose open issues assigned to team members count as load (not planned by Delivery Hub Teams).
     loadProjects: [...new Set(String(gi.loadProjects ?? '').split(',').map(k => k.trim().toUpperCase()).filter(Boolean))].map(k => (/^[A-Z][A-Z0-9_]{0,19}$/.test(k) ? k : fail('Other Jira projects: ' + k + ' is not a project key.'))).slice(0, 50).join(', '),
@@ -76,7 +78,8 @@ export function validateSettings(input, prev) {
   const factors = arr(s.factors, 30, 'Complexity factors').map((f, i) => ({
     id: str(f.id, 40, 'Factor id'), name: str(f.name, 40, 'Factor ' + (i + 1)), multiplier: num(f.multiplier, 0.1, 10, 'Factor multiplier'), label: str(f.label, 60, 'Factor label', false),
     // Switched on by an issue's value in a Jira field, e.g. the production systems of a System field.
-    field: /^(customfield_\d{1,10})?$/.test(f.field ?? '') ? f.field ?? '' : fail((f.name || 'Factor ' + (i + 1)) + ': choose a Jira field.'), fieldValues: str(f.fieldValues, 500, (f.name || 'Factor') + ' field values', false)
+    field: /^(customfield_\d{1,10})?$/.test(f.field ?? '') ? f.field ?? '' : fail((f.name || 'Factor ' + (i + 1)) + ': choose a Jira field.'), fieldValues: str(f.fieldValues, 500, (f.name || 'Factor') + ' field values', false),
+    noFriday: !!f.noFriday // production work: never planned on a Friday
   }));
   const factorIds = new Set(factors.map(f => f.id));
   if (factorIds.size !== factors.length) fail('Complexity factor ids must be unique.');
