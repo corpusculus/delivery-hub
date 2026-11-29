@@ -24,6 +24,7 @@
   "license": "MIT",
   "overrides": {
     "prosemirror-view": "^1.42.3",
-    "glob": "^14.0.2"
+    "glob": "^14.0.2",
+    "encoding-sniffer": "^1.0.2"
   }
 }
