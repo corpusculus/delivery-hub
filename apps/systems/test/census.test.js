@@ -381,3 +381,11 @@ describe('local preview', () => {
     expect((await localCall('loadDemo', {})).error).toMatch(/empty inventory/);
   });
 });
+
+describe('file upload', () => {
+  it('reads UTF-8, and falls back to Windows-1252 for Excel\'s plain CSV', async () => {
+    const { decodeText } = await import('../static/common/ui.js');
+    expect(decodeText(new TextEncoder().encode('\uFEFFMüller AG'))).toBe('Müller AG');
+    expect(decodeText(Uint8Array.from([0x4d, 0xfc, 0x6c, 0x6c, 0x65, 0x72, 0x20, 0x80]))).toBe('Müller €');
+  });
+});

@@ -28,7 +28,9 @@ export function downloadCsv(rows, name) {
 
 export const day = iso => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 export const ageDays = iso => (iso ? Math.floor((Date.now() - Date.parse(iso)) / 86400000) : Infinity);
-export const readFile = file => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error('The file could not be read.')); r.readAsText(file); });
+/** A file's text: UTF-8, or Windows-1252 when it is not valid UTF-8 (Excel's plain "CSV" on Windows). */
+export const decodeText = buf => { try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('windows-1252').decode(buf); } };
+export const readFile = file => file.arrayBuffer().then(decodeText, () => { throw new Error('The file could not be read.'); });
 
 export const LEVEL_NAMES = { release: 'Release', sp: 'Service pack', hotfix: 'Hotfix', cu: 'Critical update' };
 /** The dot after a version that runs behind a release: notice (ring), warn (amber) or alert (rust). */
