@@ -209,6 +209,8 @@ function board() {
   const [d0, d1] = periodDays(), days = Math.max(0, d1 - d0 + 1), start = d0 * spd, cols = days * spd, dense = days > 10;
   /** A block that is not a task: its two lines double as the hover text, since narrow blocks cut them off. */
   const plain = (css, title, sub, attrs = '') => '<' + (attrs ? 'button' : 'div') + ' class="block ' + css + '" ' + attrs + ' style="STYLE" title="' + esc(title + ' · ' + sub) + '"><b>' + esc(title) + '</b><small>' + esc(sub) + '</small></' + (attrs ? 'button' : 'div') + '>';
+  const reserveRows = state.reserve ?? M.reserve(state); // PMs and members get the hours from the server; the team manager works them out
+  const partsText = p => [['Overhead', p.overhead], ['Other Jira work', p.other], ['Support', p.support]].filter(([, x]) => x >= 0.05).map(([l, x]) => l + ' ' + Math.round(x * 10) / 10 + 'h').join(' · ');
   const t0 = (todayDay() - d0) * spd, todayCol = t0 >= 0 && t0 < cols ? '<i class="today-col" style="grid-row:1;grid-column:' + (t0 + 1) + '/span ' + spd + '"></i>' : '';
   const rows = people.map((p, w) => {
     if (p.archived || (role === 'member' && w !== member) || (role === 'pm' && !onProject(w))) return '';
@@ -244,6 +246,15 @@ function board() {
       if (at.length > n) addRuns(at.slice(n), card('buffer', 'Buffer', projects[t.p].name + ' · ' + t.name));
     }
     for (const block of state.privateTime.filter(x => x.who === w)) add(block.start, block.start + block.len, pmMode ? plain('private', 'Unavailable', 'Private time') : plain('private', dense ? 'Private' : 'Private time', block.name, 'data-private="' + block.id + '"'));
+    // Reserved time (overhead, other Jira work, support): nobody plans inside it; the PM sees only that it is busy.
+    const parts = new Map(reserveRows.filter(r => r.who === w && r.parts).map(r => [r.week, r.parts]));
+    const reserved = [...(plan.reserved?.[w] ?? [])].sort((a, b) => a - b), week = s => Math.floor(s / weekSlots);
+    for (let i = 0; i < reserved.length; i++) {
+      let j = i; while (j + 1 < reserved.length && reserved[j + 1] === reserved[j] + 1 && week(reserved[j + 1]) === week(reserved[i])) j++; // one block per run within a week, as the parts are per week
+      const p = parts.get(week(reserved[i]));
+      add(reserved[i], reserved[j] + 1, plain('reserved', 'Reserved', pmMode || !p ? 'Busy' : partsText(p) + ' this week'));
+      i = j;
+    }
     // One block per time-off entry, so it can be opened to reschedule or remove it.
     for (const l of state.leave.filter(l => l.who === w)) add(l.start, l.start + l.len, plain('away', 'Time off', l.reason || 'Unavailable', canLeave ? 'data-leave-who="' + w + '" data-leave-start="' + l.start + '"' : ''));
     for (let d = start; d < start + cols; d++) { if (!off(w, d)) continue; let e = d + 1; while (e < start + cols && off(w, e)) e++; add(d, e, M.isHoliday(d) ? plain('away', 'Holiday', 'Public holiday') : plain('away', dense ? 'Off' : 'Not working', 'Outside working hours')); d = e - 1; }
@@ -254,7 +265,7 @@ function board() {
     return '<div class="person grid"><div class="who"><span class="avatar">' + esc(p.initials) + '</span><div><b>' + esc(p.name) + '</b><small>' + (role === 'member' ? esc(p.role || '') : '<span class="free-h">' + freeHours + 'h free</span>') + '</small></div></div><div class="lane" data-who="' + w + '" data-start="' + start + '" data-cols="' + cols + '" style="grid-template-columns:repeat(' + cols + ',minmax(0,1fr))">' + todayCol + blocks.join('') + '</div></div>';
   }).join('');
   const key = (css, text) => '<span><i class="block ' + css + '"></i>' + text + '</span>';
-  const legend = '<div class="legend" style="' + color(0) + '">' + key('', 'Planned work') + key('buffer', 'Buffer for troubleshooting') + key('private', 'Private time') + key('away', 'Away or not working') + (pmMode ? key('other', 'Other work') : '') + (role === 'member' ? '' : key('free', 'Free')) + '<span>' + slotH + 'h slots</span></div>';
+  const legend = '<div class="legend" style="' + color(0) + '">' + key('', 'Planned work') + key('buffer', 'Buffer for troubleshooting') + key('private', 'Private time') + key('reserved', 'Reserved') + key('away', 'Away or not working') + (pmMode ? key('other', 'Other work') : '') + (role === 'member' ? '' : key('free', 'Free')) + '<span>' + slotH + 'h slots</span></div>';
   const head = '<div class="section-head">' + periodPicker() + (role === 'team' ? '<span class="sub">Drag a task to move it</span>' : '') + '</div>' + myRequests();
   if (!days) return '<section class="panel">' + head + '<p class="empty">No workdays in this period.</p></section>';
   return '<section class="panel">' + head + '<div class="scroll"><div class="board" style="--days:' + days + ';min-width:' + Math.max(750, 175 + days * (dense ? 100 : 110)) + 'px"><div class="grid days"><div>Team member</div>' + Array.from({ length: days }, (_, i) => '<div' + (d0 + i === todayDay() ? ' class="today"' : '') + '>' + fmt(start + i * spd, { weekday: 'short', day: 'numeric' }) + (d0 + i === todayDay() ? ' · Today' : '') + (M.isHoliday(start + i * spd) ? ' · Holiday' : '') + '</div>').join('') + '</div>' + rows + '</div></div><div class="foot">' + legend + '</div></section>';
@@ -443,7 +454,7 @@ function changeForm(v = {}) {
     const est = s == null ? null : estimate(settings, { type, p, s }, state.completed, today);
     const estHours = est ? Math.max(1, toSlots(est.hours, slotH)) * slotH : slotH, estBuffer = est ? toSlots(est.buffer, slotH) * slotH : 0;
     fields += selectField('Task type', 'type', typeList.map(([a, i]) => [i, a.name]), type, true);
-    fields += '<label class="field full">Task name<input required maxlength="70" name="name" value="' + esc(v.name ?? (kind === 'urgent' ? 'Urgent ' + types[type].name.toLowerCase() : types[type].name)) + '"></label>' + selectField('Project', 'p', active(projects).filter(([, i]) => role !== 'pm' || me.pmProjects.includes(i)).map(([x, i]) => [i, x.name]), p) + selectField('System', 's', sys.map(x => [x, systems[x]]), s) + selectField('Earliest start', 'start', dates, v.start ?? Math.max(periodDays()[0] * spd, M.now)) + hourInput('Estimated hours', 'hours', v.keepHours ? v.hours : estHours, slotH) + hourInput('Buffer hours', 'buffer', v.keepHours ? v.buffer : estBuffer, 0) + (v.prefer != null && v.prefer !== '' ? '<input type="hidden" name="prefer" value="' + esc(v.prefer) + '"><input type="hidden" name="fit" value="' + esc(v.fit ?? '') + '"><p class="source full">Preferred owner: ' + esc(who(Number(v.prefer)).name) + ', from ' + slotLabel(Number(v.start)) + '</p>' + (v.fit && estHours + estBuffer > Number(v.fit) ? '<p class="td-warn full">This free time holds ' + v.fit + 'h, but the task needs ' + (estHours + estBuffer) + 'h with buffer. Work is planned as one block, so it will start later. Shorten it to fit, or check the preview.</p>' : '') : '') + '<input type="hidden" name="source" value="' + esc(est?.source ?? '') + '"><input type="hidden" name="estHours" value="' + estHours + '"><p class="source full">' + (est ? 'Suggested: ' + estHours + 'h + ' + estBuffer + 'h buffer · ' + esc(est.source) : 'Nobody on this project covers a system yet.') + '</p>';
+    fields += '<label class="field full">Task name<input required maxlength="70" name="name" value="' + esc(v.name ?? (kind === 'urgent' ? 'Urgent ' + types[type].name.toLowerCase() : types[type].name)) + '"></label>' + selectField('Project', 'p', active(projects).filter(([, i]) => role !== 'pm' || me.pmProjects.includes(i)).map(([x, i]) => [i, x.name]), p) + selectField('System', 's', sys.map(x => [x, systems[x]]), s) + selectField('Earliest start', 'start', dates, v.start ?? Math.max(periodDays()[0] * spd, M.now)) + hourInput('Estimated hours', 'hours', v.keepHours ? v.hours : estHours, slotH) + hourInput('Buffer hours', 'buffer', v.keepHours ? v.buffer : estBuffer, 0) + (settings.factors.some(f => f.noFriday) ? '<label class="full"><input name="production" type="checkbox"' + (v.production ? ' checked' : '') + '> Production work: never planned on a Friday</label>' : '') + (v.prefer != null && v.prefer !== '' ? '<input type="hidden" name="prefer" value="' + esc(v.prefer) + '"><input type="hidden" name="fit" value="' + esc(v.fit ?? '') + '"><p class="source full">Preferred owner: ' + esc(who(Number(v.prefer)).name) + ', from ' + slotLabel(Number(v.start)) + '</p>' + (v.fit && estHours + estBuffer > Number(v.fit) ? '<p class="td-warn full">This free time holds ' + v.fit + 'h, but the task needs ' + (estHours + estBuffer) + 'h with buffer. Work is planned as one block, so it will start later. Shorten it to fit, or check the preview.</p>' : '') : '') + '<input type="hidden" name="source" value="' + esc(est?.source ?? '') + '"><input type="hidden" name="estHours" value="' + estHours + '"><p class="source full">' + (est ? 'Suggested: ' + estHours + 'h + ' + estBuffer + 'h buffer · ' + esc(est.source) : 'Nobody on this project covers a system yet.') + '</p>';
   }
   if (kind === 'private') {
     const block = state.privateTime.find(b => b.id === v.blockId);
@@ -762,7 +773,7 @@ function managerHome() {
   const differs = state.tasks.map(t => [t, plan.get(t.id)]).filter(([t, x]) => t.actual == null && assigneeNote(t, x));
   const [d0, d1] = periodDays(), nd = Math.max(0, d1 - d0 + 1), team = active(people), loads = team.map(([, i]) => loadSlots(d0 * spd, nd * spd, i));
   const waiting = state.tasks.filter(t => t.wait), late = projects.filter((p, i) => !p.archived && Number.isFinite(finish(state, plan, i)) && finish(state, plan, i) > p.due);
-  const legend = { work: 'Project work', buffer: 'Buffer', protected: 'Private', away: 'Away', free: 'Open', off: 'Not working' };
+  const legend = { work: 'Project work', buffer: 'Buffer', protected: 'Private', reserved: 'Reserved', away: 'Away', free: 'Open', off: 'Not working' };
   // Work and buffer cells name the project and use its calendar colour.
   const label = k => { const [kind, p] = k.split(':'); return p == null ? legend[kind] : (kind === 'buffer' ? 'Buffer · ' : '') + (projects[p]?.name ?? 'Project'); };
   const slotCell = k => { const [kind, p] = k.split(':'); return '<span class="load-cell ' + kind + (p != null ? ' proj" style="' + color(Number(p)) : '') + '" title="' + esc(label(k)) + '">' + esc(label(k)) + '</span>'; };
@@ -889,8 +900,8 @@ function capacityView() {
   const heat = '<section class="panel" id="heatmap"><div class="section-head"><div><h2>Utilization by month</h2><p>Healthy is 50–' + c.target + '%. Select a month for details.</p></div></div><div class="scroll"><table class="data heat"><thead><tr><th>Member</th>' + c.months.map(m => '<th>' + m.label + '</th>').join('') + '</tr></thead><tbody>' +
     c.rows.map(r => '<tr><td>' + esc(r.name) + '</td>' + r.months.map((m, k) => '<td><button class="heat-cell h-' + m.health.toLowerCase().replace(/ /g, '-') + '" data-cap-month="' + k + '" title="' + esc(r.name + ' · ' + c.months[k].label + ' · ' + h1(m.total) + ' of ' + h1(m.net)) + '"><b>' + (m.net ? Math.round(m.pct) + '%' : '—') + '</b><small>' + m.health + '</small></button></td>').join('') + '</tr>').join('') + '</tbody></table></div></section>';
 
-  const details = tableBox('Month details', ['Member', 'Available', 'Planned work', 'Other Jira work', 'Monthly loads', 'Used'],
-    c.rows.map(r => { const x = r.months[capMonth]; return [esc(r.name), h1(x.net) + (x.absence ? '<small class="meta-line">after ' + h1(x.absence) + ' off</small>' : ''), h1(x.planned + x.private), h1(x.other), h1(x.support), healthPill(x.health, (x.net ? Math.round(x.pct) + '% · ' : ''))]; }),
+  const details = tableBox('Month details', ['Member', 'Available', 'Planned work', 'Other Jira work', 'Monthly loads', 'Overhead', 'Used'],
+    c.rows.map(r => { const x = r.months[capMonth]; return [esc(r.name), h1(x.net) + (x.absence ? '<small class="meta-line">after ' + h1(x.absence) + ' off</small>' : ''), h1(x.planned + x.private), h1(x.other), h1(x.support), h1(x.overhead), healthPill(x.health, (x.net ? Math.round(x.pct) + '% · ' : ''))]; }),
     'No team members yet.', 'details', '<label class="sub">Month <select id="capMonth">' + options(c.months.map((m, k) => [k, m.label]), capMonth) + '</select></label>');
 
   const loads = tableBox('Monthly loads', ['Project', 'Per month', 'Covered by', 'Not covered'],
@@ -906,8 +917,8 @@ function capacityView() {
 const fmtIso = d => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
 function exportCapacity() {
   const c = capacityNow(), r1 = x => (Math.round(x * 10) / 10).toFixed(1);
-  downloadCsv([['Month', 'Member', 'Gross h', 'Absence h', 'Net h', 'Planned h', 'Private h', 'Other Jira h', 'Monthly loads h', 'Total h', 'Utilization %', 'Remaining h', 'Over h', 'Health'],
-    ...c.months.flatMap((m, k) => c.rows.map(r => { const x = r.months[k]; return [m.key, r.name, r1(x.gross), r1(x.absence), r1(x.net), r1(x.planned), r1(x.private), r1(x.other), r1(x.support), r1(x.total), x.net ? Math.round(x.pct) : '', r1(x.remaining), r1(x.over), x.health]; }))],
+  downloadCsv([['Month', 'Member', 'Gross h', 'Absence h', 'Net h', 'Planned h', 'Private h', 'Other Jira h', 'Monthly loads h', 'Overhead h', 'Total h', 'Utilization %', 'Remaining h', 'Over h', 'Health'],
+    ...c.months.flatMap((m, k) => c.rows.map(r => { const x = r.months[k]; return [m.key, r.name, r1(x.gross), r1(x.absence), r1(x.net), r1(x.planned), r1(x.private), r1(x.other), r1(x.support), r1(x.overhead), r1(x.total), x.net ? Math.round(x.pct) : '', r1(x.remaining), r1(x.over), x.health]; }))],
   'capacity-' + c.months[0].key + '_' + c.months.at(-1).key + '.csv');
 }
 

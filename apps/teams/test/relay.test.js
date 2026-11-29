@@ -1235,6 +1235,6 @@ describe('reserved time', () => {
     const c = capacity(M, state, M.schedule(state), '2026-11-30', 2);
     expect(c.rows[0].months[0].overhead).toBeCloseTo(8); // Mon 30 Nov: two slots of 40 h / 10 slots
     expect(c.rows[0].months[0].total).toBeCloseTo(8 + 8 / 5); // with a day of the other Jira work
-    expect(c.insights.some(i => /8h more other work than time in the week of 30 Nov/.test(i.text))).toBe(true);
+    expect(c.insights.some(i => /8h more reserved time than free time in the week of 30 Nov/.test(i.text))).toBe(true);
   });
 });

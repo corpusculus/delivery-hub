@@ -128,7 +128,7 @@ export function capacity(M, state, plan, today, n) {
   }));
   const n0 = state.externalNoEstimate ?? 0;
   const notes = n0 ? [{ tone: 'info', text: n0 + ' other Jira issue' + (n0 === 1 ? ' has' : 's have') + ' no estimate and count as 0h.' }] : [];
-  const overflow = (plan.overflow ?? []).slice(0, 5).map(o => ({ tone: 'warn', text: M.who(o.who).name + ' has ' + o.hours + 'h more other work than time in the week of ' + M.fmt(o.week * M.weekSlots) + '.' }));
+  const overflow = (plan.overflow ?? []).slice(0, 5).map(o => ({ tone: 'warn', text: M.who(o.who).name + ' has ' + o.hours + 'h more reserved time than free time in the week of ' + M.fmt(o.week * M.weekSlots) + '.' }));
   return { months, target, rows, loads, external, totals, insights: [...insights(M, months, rows, loads, external, totals, target), ...overflow, ...notes] };
 }
 
