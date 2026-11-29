@@ -426,6 +426,9 @@ export function createModel(settings, todayIso) {
       if (!Number.isInteger(weeks) || weeks < 1 || weeks > 26) throw new UserError('Repeat for 1 to 26 weeks.');
       // Repeated blocks share a series id, so the later ones can be released together.
       const w = personIdx(v.who), start = slotIdx(v.start), series = weeks > 1 ? 's' + crypto.randomUUID().slice(0, 8) : old?.series;
+      // The plan's storage is size-limited, and members add private time themselves.
+      if (start + (weeks - 1) * weekSlots > now + 104 * weekSlots) throw new UserError('Choose private time within two years from today.');
+      if (!old && next.privateTime.filter(b => b.who === w).length + weeks > 500) throw new UserError(who(w).name + ' already has 500 private blocks. Release some before adding more.');
       const blocks = Array.from({ length: weeks }, (_, k) => ({ id: (!k && old?.id) || 'f' + crypto.randomUUID(), who: w, start: start + k * weekSlots, len, name, ...(series ? { series } : {}) }));
       next.privateTime = next.privateTime.filter(b => b.id !== old?.id).concat(blocks);
       summary = who(w).name + ' · Protected time · ' + span(start, start + len - 1) + (weeks > 1 ? ' · every week for ' + weeks + ' weeks' : '');
@@ -530,7 +533,10 @@ export function createModel(settings, todayIso) {
         req = { who: w, from, start: added.start, len: added.len, reason: added.reason ?? '' };
       }
       // A newer request for the same entry replaces the older one.
-      next.leaveRequests = next.leaveRequests.filter(r => from == null || r.who !== w || r.from !== from).concat({ id: 'r' + crypto.randomUUID().slice(0, 8), at: todayIso, ...req });
+      const kept = next.leaveRequests.filter(r => from == null || r.who !== w || r.from !== from);
+      // Capped: requests are kept inside the size-limited plan key.
+      if (kept.filter(r => r.who === w).length >= 20) throw new UserError(who(w).name + ' already has 20 open time-off requests. Wait for the team manager to handle them, or cancel some.');
+      next.leaveRequests = kept.concat({ id: 'r' + crypto.randomUUID().slice(0, 8), at: todayIso, ...req });
       message = 'Request sent. The team manager will approve or decline it.';
       summary = who(w).name + ' requested ' + (req.remove ? 'removing time off · ' : from != null ? 'moving time off to ' : (req.reason || 'time off') + ' · ') + leaveText(req);
     } else if (['approveRequest', 'declineRequest', 'cancelRequest'].includes(op.kind)) {

@@ -634,6 +634,21 @@ describe('service', () => {
     expect(after.privateTime.filter(b => b.name === 'Support duty').map(b => b.start)).toEqual([20, 30]);
   });
 
+  it('caps open time-off requests and private time per person, so one member cannot fill the plan', () => {
+    const settings = sampleSettings(), M = createModel(settings, TODAY), empty = () => ({ ...sampleState(settings), leave: [], privateTime: [], leaveRequests: [] });
+    let state = empty();
+    const ask = start => M.applyOp(state, { kind: 'requestLeave', v: { who: 0, start, len: 1 } }, { person: 0 }).next;
+    for (let k = 0; k < 20; k++) state = ask(k);
+    expect(() => ask(20)).toThrow(/20 open time-off requests/);
+    expect(M.applyOp(state, { kind: 'requestLeave', v: { who: 1, start: 0, len: 1 } }, { person: 1 }).next.leaveRequests).toHaveLength(21); // others still can
+    const block = (s, start, repeat = 26) => M.applyOp(s, { kind: 'draft', v: { kind: 'private', who: 0, start, hours: 4, name: 'Focus', repeat } }, { person: 0 }).next;
+    let p = empty();
+    const at = k => (k % 10) + Math.floor(k / 10) * 26 * M.weekSlots; // 26 weekly blocks each, none overlapping
+    for (let k = 0; k < 19; k++) p = block(p, at(k));
+    expect(() => block(p, at(19))).toThrow(/500 private blocks/);
+    expect(() => block(empty(), 100000, 1)).toThrow(/within two years/);
+  });
+
   it('moves a dragged task to the chosen person and day, if they cover it', () => {
     const settings = sampleSettings(), M = createModel(settings, TODAY), state = sampleState(settings), plan = M.schedule(state);
     const t = state.tasks.find(t => t.id === 'b5'), other = M.eligible(t).find(w => w !== plan.get('b5').who), nobody = [0, 1, 2, 3, 4].find(w => !M.eligible(t).includes(w));
