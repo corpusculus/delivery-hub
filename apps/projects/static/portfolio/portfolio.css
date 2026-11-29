@@ -1,10 +1,10 @@
 body{display:flex;flex-direction:column;overflow:hidden}
 main{flex:1;min-height:0}
-.notice{padding:7px 18px;background:#fff7d6}
+.notice{padding:7px 18px;background:#f6ecd6}
 .data input,.data select{width:100%;min-width:60px}
 .tl{background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:8px 10px;overflow:auto}
-.tl text{font-size:11px;fill:#172b4d}.tl .axis{fill:#5e6c84}
-.group-row td{background:#eef2f8;font-weight:600}
+.tl text{font-size:11px;fill:#1e332c}.tl .axis{fill:#56676e}
+.group-row td{background:#eef2ec;font-weight:600}
 .data input[type=checkbox]{width:auto;min-width:0}
 .tl{max-height:55vh;margin:0 0 4px}
 .tl svg{display:block;width:100%;height:auto;min-width:760px}

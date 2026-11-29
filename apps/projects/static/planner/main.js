@@ -159,7 +159,7 @@ function drawStatus(progress) {
     '<span><b>' + [...r.byId.values()].filter(x => x.critical && !x.summary).length + '</b> critical</span>',
     warn ? '<span><b>' + warn + '</b> with warnings</span>' : '',
     '<span>' + (progress ?? (S.scenario ? 'Scenario: <b>' + S.hist.log.length + '</b> edits, kept out of Jira' : n ? '<b>' + n + '</b> unsaved change' + (n === 1 ? '' : 's') + ' (Jira not updated yet)' : 'All changes are in Jira')) + '</span>',
-    '<span class="keys" aria-label="Bar colors"><span><i style="background:#cfe1fd;border-color:#85b8ff"></i>planned</span><span><i style="background:#7fb2ff;border-color:#85b8ff"></i>progress</span><span><i style="background:#d3f1e0;border-color:#6dc797"></i>done</span><span><i style="border-color:#c9372c;box-shadow:inset 0 -3px 0 #c9372c"></i>critical</span></span>'
+    '<span class="keys" aria-label="Bar colors"><span><i style="background:#d5e2ee;border-color:#8aa7c2"></i>planned</span><span><i style="background:#94afc9;border-color:#8aa7c2"></i>progress</span><span><i style="background:#dcefe6;border-color:#3a9e7e"></i>done</span><span><i style="border-color:#b5553c;box-shadow:inset 0 -3px 0 #b5553c"></i>critical</span></span>'
   ].join('');
 }
 

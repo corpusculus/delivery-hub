@@ -80,16 +80,16 @@ function roadmap() {
   const ps = P.projects, from = ps.map(p => p.plan.projectStart).sort()[0] ?? today, to = ps.map(p => p.result.finishDate).sort().at(-1) ?? today;
   const t0 = Date.parse(weekOf(from)), t1 = Date.parse(to) + 14 * 86400000, W = 900, L = 200, rh = 40, x = d => L + Math.round(((Date.parse(d) - t0) / (t1 - t0)) * W);
   let svg = '';
-  for (let m = from.slice(0, 7) + '-01'; Date.parse(m) <= t1; m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 10)) if (Date.parse(m) >= t0) svg += '<line x1="' + x(m) + '" x2="' + x(m) + '" y1="16" y2="' + (ps.length * rh + 24) + '" stroke="#ebecf0"/><text x="' + (x(m) + 3) + '" y="12" class="axis">' + new Date(m).toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' }) + '</text>';
-  svg += '<line x1="' + x(today) + '" x2="' + x(today) + '" y1="16" y2="' + (ps.length * rh + 24) + '" stroke="#0c66e4" stroke-width="2" opacity=".55"><title>Today</title></line>';
+  for (let m = from.slice(0, 7) + '-01'; Date.parse(m) <= t1; m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 10)) if (Date.parse(m) >= t0) svg += '<line x1="' + x(m) + '" x2="' + x(m) + '" y1="16" y2="' + (ps.length * rh + 24) + '" stroke="#e6ebe8"/><text x="' + (x(m) + 3) + '" y="12" class="axis">' + new Date(m).toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' }) + '</text>';
+  svg += '<line x1="' + x(today) + '" x2="' + x(today) + '" y1="16" y2="' + (ps.length * rh + 24) + '" stroke="#125c4b" stroke-width="2" opacity=".55"><title>Today</title></line>';
   ps.forEach((p, i) => {
     const y = 24 + i * rh, a = x(p.plan.projectStart), b = Math.max(a + 3, x(p.result.finishDate));
     svg += '<circle cx="10" cy="' + (y + 14) + '" r="4" fill="' + STATUS[p.health.status] + '"><title>Health: ' + p.health.status + '</title></circle><text x="20" y="' + (y + 18) + '"><tspan font-weight="600">' + esc(p.key) + '</tspan> ' + esc(p.name.slice(0, 24)) + '</text>' +
-      '<rect x="' + a + '" y="' + (y + 6) + '" width="' + (b - a) + '" height="16" rx="3" fill="#257de0"><title>' + esc(p.name + ': ' + fmtDate(p.plan.projectStart) + ' → ' + fmtDate(p.result.finishDate)) + '</title></rect>';
-    if (p.baseline?.size) { const bf = [...p.baseline.values()].map(r => r[2]).sort().at(-1); svg += '<rect x="' + a + '" y="' + (y + 25) + '" width="' + Math.max(2, x(bf) - a) + '" height="3" fill="#8590a2"><title>Baseline finish ' + fmtDate(bf) + '</title></rect>'; }
-    for (const t of p.plan.tasks.filter(t => t.milestone)) { const s = p.result.byId.get(t.id); if (!s) continue; const mx = x(s.finishDate); svg += '<path d="M' + mx + ',' + (y + 3) + ' l7,11 l-7,11 l-7,-11z" fill="' + (t.done ? '#0aac23' : s.ts < 0 ? '#dc3c3d' : '#44546f') + '" stroke="#fff"><title>' + esc(t.name + ' ' + fmtDate(s.finishDate)) + '</title></path>'; }
+      '<rect x="' + a + '" y="' + (y + 6) + '" width="' + (b - a) + '" height="16" rx="3" fill="#86a3c0"><title>' + esc(p.name + ': ' + fmtDate(p.plan.projectStart) + ' → ' + fmtDate(p.result.finishDate)) + '</title></rect>';
+    if (p.baseline?.size) { const bf = [...p.baseline.values()].map(r => r[2]).sort().at(-1); svg += '<rect x="' + a + '" y="' + (y + 25) + '" width="' + Math.max(2, x(bf) - a) + '" height="3" fill="#84948d"><title>Baseline finish ' + fmtDate(bf) + '</title></rect>'; }
+    for (const t of p.plan.tasks.filter(t => t.milestone)) { const s = p.result.byId.get(t.id); if (!s) continue; const mx = x(s.finishDate); svg += '<path d="M' + mx + ',' + (y + 3) + ' l7,11 l-7,11 l-7,-11z" fill="' + (t.done ? '#0aac23' : s.ts < 0 ? '#dc3c3d' : '#3f524b') + '" stroke="#fff"><title>' + esc(t.name + ' ' + fmtDate(s.finishDate)) + '</title></path>'; }
   });
-  return '<div class="tl"><svg viewBox="0 0 ' + (L + W + 20) + ' ' + (ps.length * rh + 30) + '" role="img" aria-label="Roadmap of all projects">' + svg + '</svg></div><p class="muted">Dot: health · blue: planned span · grey: baseline · diamonds: milestones (red = negative slack, green = done) · blue line: today.</p>';
+  return '<div class="tl"><svg viewBox="0 0 ' + (L + W + 20) + ' ' + (ps.length * rh + 30) + '" role="img" aria-label="Roadmap of all projects">' + svg + '</svg></div><p class="muted">Dot: health · slate: planned span · grey: baseline · diamonds: milestones (red = negative slack, green = done) · teal line: today.</p>';
 }
 function timeline(el) {
   const ps = P.projects;

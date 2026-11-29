@@ -1,31 +1,23 @@
-/* Identity of the full pages (planner, portfolio, settings): a drafting table. Navy frame with a faint grid, tinted canvas, white cards,
-   IBM Plex. The gadget and the issue panel sit inside Jira's own screens and do not load this file. Fonts are bundled, nothing loads from outside. */
-@import "@fontsource/ibm-plex-sans/latin-400.css";
-@import "@fontsource/ibm-plex-sans/latin-ext-400.css";
-@import "@fontsource/ibm-plex-sans/latin-500.css";
-@import "@fontsource/ibm-plex-sans/latin-ext-500.css";
-@import "@fontsource/ibm-plex-sans/latin-600.css";
-@import "@fontsource/ibm-plex-sans/latin-ext-600.css";
-@import "@fontsource/ibm-plex-mono/latin-500.css";
-:root{--sans:"IBM Plex Sans",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;--mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Consolas,monospace;--navy:#0b2447;--navy2:#17376b;--cyan:#62d2f5;--canvas:#f1f4f9}
-.mono{font-family:var(--mono)}
+/* Identity of the full pages (planner, portfolio, settings): the Delivery Hub frame shared with Systems and Teams. Dark green bar
+   with the mint mark, plain wash canvas, white cards. The gadget and the issue panel sit inside Jira's own screens and do not load this file. */
+:root{--dark:#163b31;--dark2:#193a36;--mint:#c2e9bb;--canvas:#f3f5f1}
 /* frame */
-.bar{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;padding:0 12px 0 6px;color:#a9bddb;
-  background:linear-gradient(#ffffff0b 1px,transparent 1px) 0 -1px/22px 22px,linear-gradient(90deg,#ffffff0b 1px,transparent 1px) -1px 0/22px 22px,linear-gradient(100deg,var(--navy),var(--navy2))}
-.bar h1{margin:0 8px 0 12px;font-size:16px;font-weight:600;color:#fff;letter-spacing:.01em}
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;padding:0 12px 0 16px;min-height:56px;color:#c4d4cd;background:var(--dark)}
+.bar .mark{width:28px;height:28px;flex:none;transform:rotate(-4deg)}
+.bar .brand,.bar h1{margin:0 6px 0 0;font-size:19px;letter-spacing:-.8px;font-weight:700;color:#f7fffb;white-space:nowrap}
 .bar .who{font-size:12px}
 .tabs{display:flex;flex-wrap:wrap;gap:2px;flex:1}
-.tabs button{border:0;border-radius:0;background:none;box-shadow:none;color:#a9bddb;padding:12px 12px 10px;border-bottom:2px solid transparent;gap:7px;transition:color .15s,background-color .15s}
+.tabs button{border:0;border-radius:0;background:none;box-shadow:none;color:#c4d4cd;padding:12px 12px 9px;border-bottom:3px solid transparent;gap:7px;transition:color .15s,background-color .15s}
 .tabs button:hover{background:#ffffff14;color:#fff}
-.tabs button.active{color:#fff;border-bottom-color:var(--cyan);font-weight:600}
-.bar :focus-visible{outline-color:var(--cyan)}
-.bar .group>button,.bar .menu>summary{background:#ffffff14;border-color:#ffffff30;color:#fff;box-shadow:none}
-.bar .group>button:hover,.bar .menu>summary:hover{background:#ffffff29}
-.bar .group>button.primary{background:var(--cyan);border-color:var(--cyan);color:var(--navy)}
-.bar .group>button.primary:hover{background:#93e1fa}
-.bar .menu>summary::after{color:#a9bddb}
+.tabs button.active{color:#fff;border-bottom-color:var(--mint);font-weight:610}
+.bar :focus-visible{outline-color:var(--mint)}
+.bar .group>button,.bar .menu>summary{background:transparent;border-color:#607b70;color:#fff;box-shadow:none}
+.bar .group>button:hover,.bar .menu>summary:hover{background:#ffffff14;border-color:#81958c}
+.bar .group>button.primary{background:var(--mint);border-color:var(--mint);color:var(--dark)}
+.bar .group>button.primary:hover{background:#d6f2d0}
+.bar .menu>summary::after{color:#c4d4cd}
 /* canvas: where cards sit */
-.canvas{background:var(--canvas) radial-gradient(#c3cee0 .8px,transparent 1px) 0 0/18px 18px}
+.canvas{background:var(--canvas)}
 /* icons: one mask per name, drawn in the text color. <button data-icon="undo"> */
 [data-icon]::before{content:"";width:16px;height:16px;flex:none;background:currentColor;-webkit-mask:var(--i) center/contain no-repeat;mask:var(--i) center/contain no-repeat}
 input[type=search]{background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%235e6c84' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='7' cy='7' r='4.5'/%3E%3Cpath d='m10.5 10.5 3 3'/%3E%3C/svg%3E") 8px center/14px no-repeat;padding-left:28px}

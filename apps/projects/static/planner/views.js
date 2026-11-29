@@ -53,7 +53,7 @@ function network(el, app) {
       '<text x="8" y="53" class="d">' + day(s.startDate) + ' → ' + day(s.finishDate) + ' · slack ' + formatDays(s.ts, per) + '</text><title>' + esc(t.name) + '</title></g>';
   }).join('');
   el.innerHTML = '<div class="section"><p class="muted">Tasks in dependency order, left to right, then on to the next line. Red: open tasks on the critical path. Green: done. Click a task to select it in the Gantt.</p>' +
-    (g.nodes.length ? '<div class="net"><svg width="' + W + '" height="' + H + '" role="img" aria-label="Network diagram"><defs><marker id="arrow" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8z" fill="#8590a2"/></marker><marker id="arrowc" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8z" fill="#c9372c"/></marker></defs>' + edges + nodes + '</svg></div>' : '<p>No scheduled tasks yet.</p>') + '</div>';
+    (g.nodes.length ? '<div class="net"><svg width="' + W + '" height="' + H + '" role="img" aria-label="Network diagram"><defs><marker id="arrow" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8z" fill="#84948d"/></marker><marker id="arrowc" viewBox="0 0 8 8" refX="8" refY="4" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0 L8,4 L0,8z" fill="#b5553c"/></marker></defs>' + edges + nodes + '</svg></div>' : '<p>No scheduled tasks yet.</p>') + '</div>';
   el.querySelectorAll('.node').forEach(n => (n.onclick = () => app.goTo(n.dataset.id)));
 }
 
@@ -253,7 +253,7 @@ function statusReport(app, { h, ins, milestones, metrics }) {
     '<h2>Milestones</h2>' + li(milestones.filter(m => !m.t.done).map(({ t, s, b }) => '<li>' + esc(t.name) + ': ' + s.finishDate + (b ? ' (baseline ' + b[2] + ')' : '') + (t.deadline ? ', deadline ' + t.deadline : '') + '</li>')) +
     '<h2>Top risks</h2>' + li(top.map(x => '<li>' + esc(x.key + ' ' + x.name) + ' — P' + x.probability + ' × I' + x.impact + (x.mitigation ? ': ' + esc(x.mitigation) : '') + '</li>')) +
     '<h2>Attention</h2>' + li(ins.slice(0, 8).map(x => '<li>' + esc(x.text) + '</li>'));
-  const doc = '<!doctype html><meta charset="utf-8"><title>Status report</title><style>body{font:14px/1.5 -apple-system,Segoe UI,sans-serif;max-width:760px;margin:24px auto;color:#172b4d}h1{font-size:20px}h2{font-size:15px;margin-top:20px}</style>' + html;
+  const doc = '<!doctype html><meta charset="utf-8"><title>Status report</title><style>body{font:14px/1.5 -apple-system,Segoe UI,sans-serif;max-width:760px;margin:24px auto;color:#1e332c}h1{font-size:20px}h2{font-size:15px;margin-top:20px}</style>' + html;
   dialog('Weekly status report', '<div class="report">' + html + '</div>', [['download', 'Download (HTML)'], ['copy', 'Copy text'], ['close', 'Close', true]]).then(c => {
     if (c === 'download') download(app.fileBase() + '-status.html', doc, 'text/html');
     if (c === 'copy') { const d = document.createElement('div'); d.innerHTML = html; navigator.clipboard?.writeText(d.innerText).then(() => toast('Copied.'), () => toast('Copy is blocked here; use Download.', 'error')); }
@@ -265,9 +265,9 @@ function printable(app) {
   const p = app.plan(), r = app.result(), rows = r.rows.filter(o => r.byId.get(o.task.id));
   const t0 = Date.parse(p.projectStart), t1 = Date.parse(r.finishDate) + 86400000, W = 700, rh = 20;
   const x = d => Math.round(((Date.parse(d) - t0) / (t1 - t0)) * W);
-  const bars = rows.map((o, i) => { const s = r.byId.get(o.task.id), y = i * rh + 4, a = x(s.startDate), b = Math.max(a + 2, x(isoAdd(s.finishDate, 1))); return o.task.milestone ? '<path d="M' + a + ',' + (y + 6) + ' l6,6 l-6,6 l-6,-6z" fill="#44546f"/>' : '<rect x="' + a + '" y="' + (y + 3) + '" width="' + (b - a) + '" height="' + (o.summary ? 6 : 12) + '" rx="2" fill="' + (s.critical ? '#dc3c3d' : o.summary ? '#44546f' : '#257de0') + '"/>'; }).join('');
+  const bars = rows.map((o, i) => { const s = r.byId.get(o.task.id), y = i * rh + 4, a = x(s.startDate), b = Math.max(a + 2, x(isoAdd(s.finishDate, 1))); return o.task.milestone ? '<path d="M' + a + ',' + (y + 6) + ' l6,6 l-6,6 l-6,-6z" fill="#3f524b"/>' : '<rect x="' + a + '" y="' + (y + 3) + '" width="' + (b - a) + '" height="' + (o.summary ? 6 : 12) + '" rx="2" fill="' + (s.critical ? '#b5553c' : o.summary ? '#3f524b' : '#86a3c0') + '"/>'; }).join('');
   const table = rows.map(o => { const s = r.byId.get(o.task.id); return '<tr><td>' + o.wbs + '</td><td>' + esc(o.task.key ?? '') + '</td><td style="padding-left:' + o.depth * 12 + 'px">' + esc(o.task.name) + '</td><td>' + s.startDate + '</td><td>' + s.finishDate + '</td></tr>'; }).join('');
-  return '<!doctype html><meta charset="utf-8"><title>' + esc(app.projectKey()) + ' plan</title><style>@page{size:A3 landscape;margin:10mm}body{font:11px -apple-system,Segoe UI,sans-serif;color:#172b4d}.wrap{display:flex;gap:8px}table{border-collapse:collapse}td{height:' + (rh - 1) + 'px;padding:0 6px;border-bottom:1px solid #eee;white-space:nowrap}</style>' +
+  return '<!doctype html><meta charset="utf-8"><title>' + esc(app.projectKey()) + ' plan</title><style>@page{size:A3 landscape;margin:10mm}body{font:11px -apple-system,Segoe UI,sans-serif;color:#1e332c}.wrap{display:flex;gap:8px}table{border-collapse:collapse}td{height:' + (rh - 1) + 'px;padding:0 6px;border-bottom:1px solid #eee;white-space:nowrap}</style>' +
     '<h2>' + esc(app.projectKey()) + ' — ' + p.projectStart + ' to ' + r.finishDate + ' (printed ' + app.today() + ')</h2><p>Red bars are critical. Use your browser\'s Print → Save as PDF.</p><div class="wrap"><table>' + table + '</table><svg width="' + W + '" height="' + rows.length * rh + '">' + bars + '</svg></div><script>print()</script>';
 }
 

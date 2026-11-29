@@ -12,5 +12,5 @@ legend+*{clear:both}
 .week input{width:100%}
 textarea{width:100%;min-height:90px;font-family:var(--mono);font-size:12px}
 /* Save stays in reach on a long form. */
-.actions{display:flex;gap:8px;justify-content:flex-end;position:sticky;bottom:0;background:#f1f4f9e6;backdrop-filter:blur(4px);padding:10px 0;border-top:1px solid var(--line)}
-.notice{padding:8px 12px;background:#ffeceb;border-radius:4px}
+.actions{display:flex;gap:8px;justify-content:flex-end;position:sticky;bottom:0;background:#f3f5f1e6;backdrop-filter:blur(4px);padding:10px 0;border-top:1px solid var(--line)}
+.notice{padding:8px 12px;background:#f8e3d9;border-radius:4px}

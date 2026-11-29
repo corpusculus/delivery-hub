@@ -1,11 +1,11 @@
 // Small SVG charts (no library). Colors from the validated reference palette: categorical slots in fixed order,
-// one blue ramp for magnitude, reserved status colors always paired with a label. Every chart has hover titles and a table.
+// one teal ramp for magnitude (the family accent), reserved status colors always paired with a label. Every chart has hover titles and a table.
 import { esc } from './ui.js';
 
 export const SERIES = ['#257de0', '#f47230', '#00b894']; // categorical slots 1–3 (pass all-pairs CVD checks)
 export const STATUS = { green: '#0aac23', amber: '#fbb315', serious: '#f18a59', red: '#dc3c3d' };
-const RAMP = ['#cce3fd', '#9dc8f7', '#6aabf1', '#338ced', '#2370cd', '#1757ac', '#0e3d7e'];
-/** Blue ramp step for 0..1 (magnitude). */
+const RAMP = ['#dcefe6', '#b2d9c6', '#86c2a6', '#5aa886', '#3a8d6d', '#256f54', '#16503c'];
+/** Teal ramp step for 0..1 (magnitude). */
 export const ramp = v => RAMP[Math.max(0, Math.min(RAMP.length - 1, Math.floor(v * RAMP.length)))];
 export const STATUS_ICON = { green: '●', amber: '▲', red: '■' };
 export const badge = (status, text) => '<span class="badge ' + status + '"><i style="color:' + STATUS[status] + '">' + STATUS_ICON[status] + '</i> ' + esc(text ?? status) + '</span>';
@@ -58,7 +58,7 @@ export function heatmap({ rows, cols, cell, rowLabel = r => r, colLabel = c => c
       const x = cell(r, c);
       if (!x) return '<td></td>';
       const bg = x.over ? STATUS.red : ramp(Math.min(1, x.value)), dark = x.over || x.value > 0.55;
-      return '<td title="' + esc(x.title) + '" style="background:' + bg + ';color:' + (dark ? '#fff' : '#172b4d') + '">' + (x.over ? '▲' : '') + esc(x.text) + '</td>';
+      return '<td title="' + esc(x.title) + '" style="background:' + bg + ';color:' + (dark ? '#fff' : '#1e332c') + '">' + (x.over ? '▲' : '') + esc(x.text) + '</td>';
     }).join('') + '</tr>').join('') + '</table></div>';
 }
 
