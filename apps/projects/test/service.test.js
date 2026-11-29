@@ -223,6 +223,12 @@ describe('phase 2 backend', () => {
     expect(ext).toMatchObject({ key: 'ADMS-12', mode: 'manual' });
     expect(changeCount(changes(res.plan, res.plan, schedule(res.plan)))).toBe(0);
   });
+  it('reads all external predecessors, past the 100 a Jira search returns with fields', async () => {
+    const { service, ctx, data } = setup(), to = data.issues.find(i => i.fields.project?.id === '10001' && !i.fields.labels?.length).id;
+    for (let n = 0; n < 150; n++) { const id = String(data.next++); data.issues.push({ id, key: 'ADMS-' + (900 + n), fields: { project: { id: DEMO_PROJECT }, summary: 'Upstream ' + n } }); data.links.push({ id: String(data.next++), from: id, to, type: 'Blocks' }); }
+    const res = await service.handle('getPlan', { ...ctx, projectId: '10001' });
+    expect(res.plan.tasks.filter(t => /^Upstream/.test(t.name))).toHaveLength(150);
+  });
   it('keeps scenarios, approvals and the audit log', async () => {
     const { call, service, ctx } = setup();
     const { scenario } = await call('saveScenario', { scenario: { name: 'Two more testers', cmds: [{ kind: 'set', id: '10101', field: 'duration', value: 960 }], status: 'submitted' } });

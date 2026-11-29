@@ -25,6 +25,7 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
   const changed = () => save(data);
   return {
     async search({ jql, maxResults = 50, nextPageToken, fields }) {
+      maxResults = Math.min(maxResults, 100); // Jira's most per page when fields are asked for
       // Any project the JQL names matches, as Jira does for "project = X AND (...) OR (project = Y".
       const ids = /id in \(([^)]*)\)/.exec(jql)?.[1].split(',').map(s => s.trim()), named = [...jql.matchAll(/project = (\d+)/g)].map(m => m[1]);
       const all = data.issues.filter(i => (!ids || ids.includes(i.id)) && (!named.length || named.includes(projectOf(i))) && (!/timespent > 0/.test(jql) || i.fields.timespent > 0)), from = Number(nextPageToken ?? 0), page = all.slice(from, from + maxResults);

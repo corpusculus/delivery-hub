@@ -138,7 +138,14 @@ export function createService({ store, jira, appJira = jira }) {
       const { tasks, links } = toPlan(issues, settings), cal = createCalendar(settings.calendar, settings.projectStart);
       // Predecessors in other projects are read (as the user, so only browsable ones) and shown as fixed tasks.
       const ext = externalLinks(issues, settings), extIds = [...new Set(ext.map(l => l.from))].slice(0, 200);
-      const extIssues = extIds.length ? (await jira.search({ jql: 'id in (' + extIds.join(',') + ')', fields: ['summary', 'status', 'duedate', ...(settings.startField ? [settings.startField] : [])], maxResults: 200 })).issues ?? [] : [];
+      const extIssues = [];
+      // Paged: Jira returns at most 100 issues a page when fields are asked for.
+      for (let nextPageToken, more = extIds.length > 0; more;) {
+        const page = await jira.search({ jql: 'id in (' + extIds.join(',') + ')', fields: ['summary', 'status', 'duedate', ...(settings.startField ? [settings.startField] : [])], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
+        extIssues.push(...(page.issues ?? []));
+        nextPageToken = page.nextPageToken;
+        more = !!nextPageToken && extIssues.length < extIds.length;
+      }
       const externals = extIssues.map(i => toExternal(i, settings, cal)), seen = new Set(externals.map(t => t.id));
       const [scenarios, sharedViews, directory] = await Promise.all([store.get(key(ctx, 'scenarios')), store.get(key(ctx, 'views')), org.directory(ctx)]);
       return { rev, settings, plan: { projectStart: settings.projectStart, calendar: settings.calendar, scheduleFrom: settings.scheduleFrom, projectFinish: settings.projectFinish, tasks: [...tasks, ...externals], links: [...links, ...ext.filter(l => seen.has(l.from))] },
