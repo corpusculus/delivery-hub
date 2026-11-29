@@ -80,6 +80,11 @@ describe('releases', () => {
     expect(() => readReleases('Product,Version\nComponent A,1\n', PRODUCTS)).toThrow(/"released"/);
     expect(() => readReleases('Product,Version,Released\nOther,1,2026-01-01\n', PRODUCTS)).toThrow(/No row names a tracked product \(found: Other\)/);
   });
+  it('reads release dates as YYYY-MM-DD only, and names the rows it skips', () => {
+    expect(() => readReleases('Product;Version;Released\nComponent A;5.2.0;15.01.2026\n', PRODUCTS)).toThrow(/YYYY-MM-DD.*Component A 5\.2\.0 \(15\.01\.2026\)/);
+    const r = readReleases('Product,Version,Released\nComponent A,4.2,01/02/2026\nComponent A,4.3,2026-02-01T09:30:00.123+01:00\n', PRODUCTS);
+    expect([r.products['Component A'], r.skipped]).toEqual([[{ version: '4.3', at: '2026-02-01T08:30:00.123Z' }], 1]); // not read as 2 January
+  });
   it('marks by the most serious rule a newer release breaks', () => {
     const list = [{ version: '3.9', at: ago(200) }, { version: '3.8.4', at: ago(60) }, { version: '3.8.3.567 CU9', at: ago(10) }, { version: '3.8.3.567 CU8', at: ago(40) }];
     expect(behind('3.8.3.567', list, RULES, now)).toEqual({ mark: 'alert', level: 'cu', version: '3.8.3.567 CU8', days: 40 });

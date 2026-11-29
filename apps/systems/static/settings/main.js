@@ -147,7 +147,7 @@ function guide(t) {
 }
 
 function releasesDialog() {
-  modal('Upload release list', '<p>A CSV with the columns Product, Version and Released (a date or time, such as JFrog’s <i>created</i>). Products in the file replace their stored versions; others keep theirs. The newest 150 versions per product are kept.</p>' +
+  modal('Upload release list', '<p>A CSV with the columns Product, Version and Released (a YYYY-MM-DD date or ISO time, such as JFrog’s <i>created</i>). Products in the file replace their stored versions; others keep theirs. The newest 150 versions per product are kept.</p>' +
     '<div class="form"><label class="field full">Release list<input type="file" id="file" accept=".csv,text/csv,text/plain"></label></div><div id="result"></div>' +
     '<div class="actions"><button id="cancel">Close</button><button class="primary" id="go">Upload</button></div>');
   $('cancel').onclick = closeModal;

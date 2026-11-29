@@ -5,9 +5,10 @@ import { fail, clip, MARKS } from './validate.js';
 
 // Newest versions kept per product: enough history for a system years behind, small enough for one storage key.
 export const KEEP = 150;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 
 /**
- * A CSV with the columns Product, Version, Released (any order, any case; Released is a date or ISO time).
+ * A CSV with the columns Product, Version, Released (any order, any case; Released is YYYY-MM-DD or an ISO time, as JFrog writes it).
  * Product names match tracked products like report software does. A version listed twice keeps its earliest date.
  */
 export function readReleases(text, products) {
@@ -16,15 +17,17 @@ export function readReleases(text, products) {
     const i = header.indexOf(c);
     return i >= 0 ? i : fail('The column "' + c + '" is not in the first row. A release list has the columns Product, Version, Released. Found: ' + (header.filter(Boolean).join(', ') || 'none') + '.');
   });
-  const match = productMatcher(products), found = {}, unknown = new Set();
+  const match = productMatcher(products), found = {}, unknown = new Set(), bad = [];
   let skipped = 0;
   for (const r of rows) {
-    const name = clip(r[p], 200), product = match(name), version = clip(r[v], 60), at = Date.parse(clip(r[d], 40));
+    // Only ISO dates: Date.parse also reads 01/02/2026 (as 2 January, local time) and refuses 15.01.2026.
+    const name = clip(r[p], 200), product = match(name), version = clip(r[v], 60), raw = clip(r[d], 40), at = ISO_DATE.test(raw) ? Date.parse(raw) : NaN;
     if (!product) { if (name) unknown.add(name); continue; }
-    if (!version || Number.isNaN(at)) { skipped++; continue; }
+    if (!version || Number.isNaN(at)) { if (skipped++ < 5) bad.push(name + ' ' + version + ' (' + (raw || 'no date') + ')'); continue; }
     const versions = (found[product] ??= new Map());
     versions.set(version, Math.min(at, versions.get(version) ?? Infinity));
   }
+  if (!Object.keys(found).length && skipped) fail('No row has a version and a Released date as YYYY-MM-DD. Skipped: ' + bad.join('; ') + (skipped > bad.length ? ' and ' + (skipped - bad.length) + ' more' : '') + '.');
   if (!Object.keys(found).length) fail('No row names a tracked product' + (unknown.size ? ' (found: ' + [...unknown].slice(0, 10).join(', ') + ')' : '') + '.');
   return {
     products: Object.fromEntries(Object.entries(found).map(([name, m]) => [name, [...m].sort((a, b) => compareVersions(b[0], a[0])).slice(0, KEEP).map(([version, at]) => ({ version, at: new Date(at).toISOString() }))])),

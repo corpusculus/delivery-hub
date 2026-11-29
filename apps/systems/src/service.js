@@ -156,7 +156,7 @@ export function createService({ store, jira }) {
     if (sizeOf(next) > KEY_LIMIT) fail('The release list is too large to store. Send fewer versions per product.');
     await store.set('releases', next);
     const versions = Object.values(r.products).reduce((n, v) => n + v.length, 0);
-    const result = plural(Object.keys(r.products).length, 'product') + ', ' + plural(versions, 'version') + (r.unknown.length ? '; not tracked: ' + r.unknown.slice(0, 5).join(', ') : '') + (r.skipped ? '; ' + plural(r.skipped, 'row') + ' without a version or date' : '');
+    const result = plural(Object.keys(r.products).length, 'product') + ', ' + plural(versions, 'version') + (r.unknown.length ? '; not tracked: ' + r.unknown.slice(0, 5).join(', ') : '') + (r.skipped ? '; ' + plural(r.skipped, 'row') + ' without a version or a YYYY-MM-DD date' : '');
     await recordImport({ at: next.updated, by, source, file, profile: '', systems: [RELEASES], ok: true, result });
     return { products: Object.keys(r.products), versions, unknown: r.unknown, skipped: r.skipped };
   }
