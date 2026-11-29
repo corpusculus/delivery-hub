@@ -485,10 +485,11 @@ export function createModel(settings, todayIso) {
       // A what-if: several changes previewed together, applied as one change (and undone as one).
       const list = Array.isArray(op.list) ? op.list : [], done = [];
       if (!list.length || list.length > 20) throw new UserError('A scenario holds 1 to 20 changes.');
+      let slots = plan; // each draft's plan is the next one's starting point, as the browser's replay() does
       for (const v of list) {
         if (!SCENARIO_KINDS.includes(v?.kind)) throw new UserError('Record finishes and blockers outside a scenario.');
-        const d = makeDraft(next, schedule(next), v);
-        next = d.next; done.push(d.summary);
+        const d = makeDraft(next, slots, v);
+        ({ next, slots } = d); done.push(d.summary);
       }
       // Capped: the change history is kept inside the size-limited plan key.
       summary = ('Scenario (' + done.length + ' change' + (done.length === 1 ? '' : 's') + '): ' + done.join('; ')).slice(0, 300);
