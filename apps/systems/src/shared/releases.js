@@ -1,6 +1,6 @@
 // Release lists (from JFrog, by web trigger or upload) and the marks systems get for running behind them.
 import { productMatcher, readTable } from './import.js';
-import { compareVersions, changeLevel } from './version.js';
+import { compareVersions, changeLevel, isPreRelease } from './version.js';
 import { fail, clip, MARKS } from './validate.js';
 
 // Newest versions kept per product: enough history for a system years behind, small enough for one storage key.
@@ -34,12 +34,12 @@ export function readReleases(text, products) {
 
 /**
  * The most serious mark the rules give an installed version, or null: { mark, level, version, days }.
- * Every newer release counts by its kind of step from `installed`; ties go to the release out longest.
+ * Every newer release counts by its kind of step from `installed`; ties go to the release out longest. Pre-releases do not count.
  */
 export function behind(installed, releases, rules, now = Date.now()) {
   let best = null;
   for (const r of releases ?? []) {
-    if (compareVersions(r.version, installed) <= 0) continue;
+    if (isPreRelease(r.version) || compareVersions(r.version, installed) <= 0) continue;
     const level = changeLevel(installed, r.version), rule = rules[level], days = Math.floor((now - Date.parse(r.at)) / 86400000);
     if (!rule || rule.mark === 'off' || days < rule.days) continue;
     const rank = MARKS.indexOf(rule.mark), bestRank = best ? MARKS.indexOf(best.mark) : -1;

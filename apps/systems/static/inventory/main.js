@@ -116,8 +116,8 @@ async function showSystem(id) {
   data.profiles = d.profiles;
   // Tracked products first, in settings order; then any the report had under a name no longer tracked.
   const products = [...d.products, ...new Set(s.servers.flatMap(x => Object.keys(x.products)).filter(p => !d.products.includes(p)))];
-  const newest = Object.fromEntries(products.map(p => [p, s.servers.map(x => x.products[p]).filter(Boolean).flatMap(v => v.split(' / ')).sort(compareVersions).at(-1)]));
-  const cell = (p, v) => (!v ? '<span class="none">—</span>' : '<code class="v' + (v !== newest[p] ? ' mixed" title="Behind ' + esc(newest[p]) + ' on other servers' : '') + '">' + esc(v) + '</code>' + behindMark(d.behind[p]?.[versionRange([v])[0]]));
+  const newest = Object.fromEntries(products.map(p => [p, versionRange(s.servers.map(x => x.products[p]).filter(Boolean))?.[1]]));
+  const cell = (p, v) => (!v ? '<span class="none">—</span>' : '<code class="v' + (compareVersions(versionRange([v])[1], newest[p]) < 0 ? ' mixed" title="Behind ' + esc(newest[p]) + ' on other servers' : '') + '">' + esc(v) + '</code>' + behindMark(d.behind[p]?.[versionRange([v])[0]]));
   const stale = ageDays(s.lastImport?.at) > d.staleDays;
   $('view').innerHTML =
     '<section class="hero"><div><div class="crumb"><button id="back">← Systems</button></div><h1>' + esc(s.name) + ' <span class="env ' + esc(s.environment) + '">' + esc(s.environment) + '</span>' + (s.archived ? ' <span class="tag">Archived</span>' : '') + '</h1></div>' +

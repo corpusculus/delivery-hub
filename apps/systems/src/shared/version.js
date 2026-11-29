@@ -2,9 +2,11 @@
 // 3.8.3.567 CU8 → 3, 8, 3, 567, "cu", 8. Numbers compare as numbers and a missing part counts as 0. A text part is a
 // pre-release (alpha, beta, rc, …: before the release) or an update (CU8, SP2, 8u202: after it). Values without digits compare as text.
 
-const parts = v => String(v).toLowerCase().match(/\d+|[a-z]+/g) ?? [];
+// A prefix before the first digit ("v5.2", "Release 5.2") is not part of the version.
+const parts = v => String(v).toLowerCase().replace(/^\D+(?=\d)/, '').match(/\d+|[a-z]+/g) ?? [];
 const isNum = p => /^\d/.test(p);
 const isPre = p => /^(a|alpha|b|beta|rc|cr|pre|preview|dev|snapshot|m|milestone|ea)$/.test(p);
+export const isPreRelease = v => parts(v).some(isPre);
 
 export function compareVersions(a, b) {
   a = String(a ?? '').trim(); b = String(b ?? '').trim();
@@ -35,6 +37,7 @@ export function versionRange(values) {
 /**
  * What kind of step leads from one version to another; the first part that differs decides:
  * 3.8 → 3.9 'release', 3.8.3 → 3.8.4 'sp' (service pack), 3.8.3.567 → 3.8.3.570 'hotfix', 3.8.3.567 → 3.8.3.567 CU9 'cu'.
+ * A text part decides by its name: SP (5.0 → 5.0 SP1, SP1 → SP2) is 'sp', any other update (CU, 8u202) is 'cu'.
  * Leaving a pre-release (5.2.0-rc2 → 5.2.0) counts as a release.
  */
 export function changeLevel(from, to) {
@@ -44,7 +47,8 @@ export function changeLevel(from, to) {
     const x = pa[i] ?? '0', y = pb[i] ?? '0';
     if (x === y || (isNum(x) && isNum(y) && Number(x) === Number(y))) { if (!isNum(x)) text = x; continue; }
     if (isPre(x) || isPre(y) || (text && isPre(text))) return 'release';
-    if (!isNum(x) || !isNum(y) || text) return 'cu';
+    const kind = [y, x, text].find(p => p && !isNum(p));
+    if (kind) return kind === 'sp' ? 'sp' : 'cu';
     return i < 2 ? 'release' : i === 2 ? 'sp' : 'hotfix';
   }
   return null;

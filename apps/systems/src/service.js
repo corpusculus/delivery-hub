@@ -90,8 +90,12 @@ export function createService({ store, jira }) {
     await store.set('log:' + id, kept);
   }
   // shortcut: read-modify-write without a claim, so two imports finishing together can lose one troubleshooting entry; fine for a log.
+  // Entries are trimmed to one key: the systems list to 10 names, then the oldest entries.
   async function recordImport(entry) {
-    await store.set('imports', [entry, ...((await store.get('imports')) ?? [])].slice(0, IMPORTS_MAX));
+    const systems = entry.systems.length > 10 ? [...entry.systems.slice(0, 10), '+' + (entry.systems.length - 10) + ' more'] : entry.systems;
+    let size = 2;
+    const list = [{ ...entry, systems }, ...((await store.get('imports')) ?? [])].slice(0, IMPORTS_MAX).filter(e => (size += sizeOf(e) + 1) <= KEY_LIMIT);
+    await store.set('imports', list);
   }
 
   // ---- import ----
@@ -123,13 +127,16 @@ export function createService({ store, jira }) {
       ids.add(id);
       return [s, { id, name: s.name, customer: '', environment: 'other', notes: '', archived: false, rev: 0 }];
     });
-    const saved = await Promise.all(todo.map(async ([s, sys]) => {
+    // allSettled: when one system fails, the others still finish and the imports entry names those that were saved.
+    const settled = await Promise.allSettled(todo.map(async ([s, sys]) => {
       const next = await saveSystem({ ...sys, servers: s.servers, lastImport: { at, by, source, file, profile: a.profile, servers: s.servers.length, rows: a.report.rows, changes: s.changes.length } }, s.rev);
       await addLog(next.id, { id: importId, at, by, source, file, changes: s.changes });
       return next;
     }));
-    const servers = saved.reduce((n, s) => n + s.servers.length, 0), changes = a.systems.reduce((n, s) => n + s.changes.length, 0);
-    await recordImport({ at, by, source, file, profile: a.profile, systems: saved.map(s => s.name), ok: true, result: plural(servers, 'server') + ', ' + plural(changes, 'change') });
+    const saved = settled.filter(r => r.status === 'fulfilled').map(r => r.value), failed = settled.find(r => r.status === 'rejected');
+    const servers = saved.reduce((n, s) => n + s.servers.length, 0), changes = saved.reduce((n, s) => n + s.lastImport.changes, 0);
+    if (saved.length) await recordImport({ at, by, source, file, profile: a.profile, systems: saved.map(s => s.name), ok: true, result: plural(servers, 'server') + ', ' + plural(changes, 'change') });
+    if (failed) throw failed.reason;
     return { systems: saved.map(s => ({ id: s.id, name: s.name })), servers, changes };
   }
 

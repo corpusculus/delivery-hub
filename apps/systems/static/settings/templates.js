@@ -11,8 +11,7 @@ const powershell = (url, file) => 'Invoke-RestMethod -Method Post -Uri ' + ps(ur
 const requests = (url, file) => ({ file, curl: curl(url, file), powershell: powershell(url, file) });
 
 /** A report a profile reads: its columns in its header row, a title above it when the header row is lower, two servers. */
-function sampleReport(p, products) {
-  const names = (products.length ? products.map(x => x.name) : ['Core Server']).slice(0, 3);
+function sampleReport(p, names) {
   const fixed = ['system', 'server', 'site', 'os'].filter(c => p.columns[c]);
   const servers = [EXAMPLE, { ...EXAMPLE, server: 'ALP-APP-02' }];
   const rows = p.shape === 'long'
@@ -27,7 +26,7 @@ export function requestTemplates(profiles, products, url = '<web trigger URL>', 
   const day = d => new Date(now - d * 86400000).toISOString().slice(0, 19) + 'Z';
   return [
     ...profiles.map((p, i) => ({
-      key: 'report-' + i, label: 'Report: ' + p.name, body: sampleReport(p, products),
+      key: 'report-' + i, label: 'Report: ' + p.name, body: sampleReport(p, names),
       ...requests(url + (p.columns.system ? '?' : '?system=' + EXAMPLE.system + '&') + 'profile=' + encodeURIComponent(p.name), 'report.csv')
     })),
     {

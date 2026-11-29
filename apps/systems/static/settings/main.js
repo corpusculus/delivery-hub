@@ -1,5 +1,5 @@
 // Delivery Hub Systems settings (Jira admins): tracked products, import profiles, the System field, access, the web trigger, recent imports.
-import { call, isLocal, openApp } from '../common/backend.js';
+import { call, openApp } from '../common/backend.js';
 import { $, esc, options, modal, closeModal, toast, day, readFile, LEVEL_NAMES } from '../common/ui.js';
 import { requestTemplates } from './templates.js';
 import { MAX_BYTES } from '../../src/shared/import.js';

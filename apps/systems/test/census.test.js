@@ -60,6 +60,13 @@ describe('versions', () => {
     expect(changeLevel('5.2.0-rc2', '5.2.0')).toBe('release');
     expect(changeLevel('5.2.0-rc1', '5.2.0-rc2')).toBe('release');
     expect(changeLevel('3.8', '3.8.0')).toBeNull();
+    expect([changeLevel('5.0 SP1', '5.0 SP2'), changeLevel('5.0', '5.0 SP1'), changeLevel('5.0 SP1', '5.0 SP1 CU1'), changeLevel('8', '8u202')]).toEqual(['sp', 'sp', 'cu', 'cu']);
+  });
+  it('ignores a prefix before the first digit', () => {
+    expect(compareVersions('v5.2.0', '5.1.3')).toBe(1);
+    expect(compareVersions('v5.1.3', '5.1.3')).toBe(0);
+    expect(changeLevel('5.1.3', 'v5.1.3')).toBeNull();
+    expect(compareVersions('n/a', 'v1')).not.toBe(0);
   });
 });
 
@@ -79,6 +86,9 @@ describe('releases', () => {
     expect(behind('3.8.3.567 CU9', list, RULES, now)).toEqual({ mark: 'notice', level: 'release', version: '3.9', days: 200 });
     expect(behind('3.8.3.567', list, { ...RULES, cu: { mark: 'off', days: 0 }, release: { mark: 'notice', days: 365 } }, now)).toBeNull();
     expect(behind('3.9', list, RULES, now)).toBeNull();
+  });
+  it('does not mark a system behind a pre-release', () => {
+    expect(behind('5.2.0', [{ version: '5.2.1-rc1', at: ago(100) }, { version: '5.3.0-beta', at: ago(400) }], RULES, now)).toBeNull();
   });
 });
 
@@ -267,6 +277,49 @@ describe('service', () => {
     const { call, store } = await setup();
     await store.set('systems', { rev: 3, systems: { old: { id: 'old', name: 'Old', products: {}, servers: 1 } } });
     expect((await call('boot')).systems.map(s => s.name)).toEqual(['Old']);
+  });
+
+  const BYSYS = { ...LONG, name: 'By system', columns: { ...LONG.columns, system: 'System' } };
+  const report = names => 'System,Server,Product,Version\n' + names.map(n => n + ',S1,Component B,1\n').join('');
+  const importAll = (call, names) => call('importReport', { csv: report(names), profile: 'By system', create: names, base: {} });
+  const withProfile = async store => store.set('settings', { ...(await store.get('settings')), profiles: [LONG, BYSYS] });
+
+  it('keeps the imports list in one storage key, newest first', async () => {
+    const { call, store } = await setup({ groups: ['editors'] });
+    await withProfile(store);
+    await store.set('imports', Array.from({ length: 200 }, (_, i) => ({ at: 'old' + i, systems: [], ok: false, error: 'x'.repeat(2000) })));
+    const names = Array.from({ length: 12 }, (_, i) => 'Sys' + i);
+    expect((await importAll(call, names)).servers).toBe(12);
+    const list = await store.get('imports');
+    expect(JSON.stringify(list).length).toBeLessThanOrEqual(230 * 1024);
+    expect(list[0].systems).toEqual([...names.slice(0, 10), '+2 more']);
+    expect(list.at(-1).at).toMatch(/^old/);
+  });
+
+  it('records the systems that saved when another one fails', async () => {
+    const { call, store } = await setup({ groups: ['editors'] });
+    await withProfile(store);
+    const claim = store.claim;
+    store.claim = async k => !k.startsWith('system-rev:bravo') && claim(k);
+    expect((await importAll(call, ['Alpha', 'Bravo'])).code).toBe('stale');
+    expect(await store.get('system:alpha')).toMatchObject({ rev: 1 });
+    expect(await store.get('system:bravo')).toBeUndefined();
+    expect((await store.get('imports')).map(i => [i.ok, i.systems])).toEqual([[false, []], [true, ['Alpha']]]);
+  });
+
+  it('gives a second new system with the same slug its own id', async () => {
+    const { call, store } = await setup({ groups: ['editors'] });
+    await withProfile(store);
+    expect((await importAll(call, ['Alpha Prod', 'Alpha-Prod'])).systems.map(s => s.id)).toEqual(['alpha-prod', 'alpha-prod-2']);
+  });
+
+  it('caps a log entry at 1,000 changes and refuses a system too large for one key', async () => {
+    const { call, store } = await setup({ groups: ['editors'] });
+    const servers = n => 'Server,Product,Version\n' + Array.from({ length: n }, (_, i) => 'S'.repeat(90) + i + ',Component B,1\n').join('');
+    await call('importReport', { csv: servers(501), system: 'Alpha', create: ['Alpha'], base: {} });
+    const [entry] = await store.get('log:alpha');
+    expect([entry.changes.length, entry.more]).toEqual([1000, 2]);
+    expect((await call('importReport', { csv: servers(2000), system: 'Bravo', create: ['Bravo'], base: {} })).error).toMatch(/Bravo is too large to store \(2000 servers\)/);
   });
 
   it('refuses a report with no servers instead of wiping the system', async () => {
