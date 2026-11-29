@@ -253,6 +253,19 @@ export function createModel(settings, todayIso) {
       for (const day of days) occupied[w].add(day);
       reservations.set(task.id, { who: w, start: fixed.start, end: days.at(-1) + 1, at: days });
     }
+    // Reserved time: whole slots per week, Fridays first, then back through the week; part of a slot carries to the next week.
+    // Started and fixed work is already in place; queued tasks pause over these slots.
+    const held = people.map(() => new Set()), overflow = [], carry = people.map(() => 0);
+    for (const r of state.reserve ?? reserveOf(state)) {
+      const w = r.who;
+      if (!held[w]) continue;
+      const total = r.hours + carry[w];
+      let n = Math.floor(total / slotH + 1e-9);
+      carry[w] = Math.max(0, total - n * slotH);
+      for (let s = (r.week + 1) * weekSlots - 1; s >= r.week * weekSlots && n > 0; s--) if (s >= now && !off(w, s) && !occupied[w].has(s)) { held[w].add(s); n--; }
+      if (n) overflow.push({ who: w, week: r.week, hours: n * slotH });
+    }
+    const skip = (w, t) => s => held[w].has(s) || (production(t) && friday(s));
     const ids = new Set(state.tasks.map(t => t.id)), deps = t => (t.deps ?? []).filter(id => ids.has(id));
     const queue = state.tasks.slice().sort((a, b) => a.rank - b.rank);
     while (queue.length) {
@@ -273,8 +286,8 @@ export function createModel(settings, todayIso) {
       const ready = Math.max(prereq, now);
       let best = null;
       for (const w of eligible(t)) {
-        let work = take(w, Math.max(ready, availableFrom[w]), remaining(t), fridays(t)), clash;
-        while ((clash = work.find(d => occupied[w].has(d))) !== undefined) work = take(w, clash + 1, remaining(t), fridays(t));
+        let work = take(w, Math.max(ready, availableFrom[w]), remaining(t), skip(w, t)), clash;
+        while ((clash = work.find(d => occupied[w].has(d))) !== undefined) work = take(w, clash + 1, remaining(t), skip(w, t));
         // Earliest finish wins, so a part-time contact does not get work a full-time one would finish sooner.
         if (!best || work.at(-1) < best.work.at(-1)) best = { who: w, work };
       }
@@ -282,6 +295,8 @@ export function createModel(settings, todayIso) {
       slots.set(t.id, { who: best.who, start: best.work[0], end: best.work.at(-1) + 1, at: best.work });
       for (const d of best.work) occupied[best.who].add(d);
     }
+    slots.reserved = held; // per person: Set of reserved slots, for the calendar and capacity
+    slots.overflow = overflow;
     return slots;
   }
 

@@ -1179,4 +1179,31 @@ describe('reserved time', () => {
     expect(row(M, state, 0, 0).parts.support).toBeCloseTo(3);
     expect(row(M, state, 0, 1).parts.support).toBeCloseTo(5);
   });
+
+  const held = (plan, w, from, to) => [...plan.reserved[w]].filter(s => s >= from && s < to).sort((a, b) => a - b);
+
+  it('places reserved time as whole slots, Fridays first, carrying part of a slot to the next week', () => {
+    const { M, state } = setup({ overheadHours: 10 });
+    const plan = M.schedule(state);
+    expect(held(plan, 0, 0, 10)).toEqual([8, 9]);       // 8 h, 2 h carried
+    expect(held(plan, 0, 10, 20)).toEqual([17, 18, 19]); // 12 h: Friday, then Thursday afternoon
+  });
+
+  it('plans queued work around reserved time instead of pushing it out', () => {
+    const { M, state } = setup({ overheadHours: 8 }, { tasks: [task('big', 10)] });
+    const plan = M.schedule(state), x = plan.get('big');
+    expect(x.at).toHaveLength(10);
+    expect(x.at.some(s => plan.reserved[x.who].has(s))).toBe(false);
+    expect(x.end).toBeLessThan(2 * M.weekSlots); // finishes in week 1, not months later
+  });
+
+  it('reports a week with more reserved time than free time', () => {
+    const { M, state } = setup({ overheadHours: 40 }, { external: [{ key: 'OPS-1', who: 0, hours: 8, to: '2026-12-04' }] });
+    expect(M.schedule(state).overflow).toContainEqual({ who: 0, week: 0, hours: 8 });
+  });
+
+  it('uses reserved hours sent by the server when the Jira work behind them is hidden', () => {
+    const { M, state } = setup({}, { reserve: [{ who: 1, week: 0, hours: 8 }] });
+    expect(held(M.schedule(state), 1, 0, 10)).toEqual([8, 9]);
+  });
 });
