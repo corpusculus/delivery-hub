@@ -15,7 +15,7 @@ let settings, today, me, M, people, projects, systems, types, state, plan, likel
 let teams = [], undo = null, scenario = null, sync = [], sourceFilter = 'all', releases = [], releaseFilter = 'all'; // scenario: unsaved what-if { list, summaries, next, slots }
 try { session.team ??= sessionStorage.getItem('relay.team') ?? undefined; } catch {} // ??=: the other side of this page (planner or settings) may have picked a team already
 let fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, effectiveWork, duration, spent, statusOf, eligible, finish, off;
-let spd, slotH, weekSlots, timeInJira = false, logsWarning = '';
+let spd, slotH, weekSlots, timeInJira = false, logsWarning = '', refreshFailed = null;
 // View state
 let role = 'member', pmProject = 0, member = 2;
 try { const last = sessionStorage.getItem('relay.preview.role'); if (['member', 'team', 'pm'].includes(last)) role = last; const w = sessionStorage.getItem('relay.preview.member'); if (w !== null) member = Number(w); } catch {}
@@ -35,6 +35,7 @@ function useWorkspace(ws) {
   if (scenario) scenario = replay(scenario.list);
   timeInJira = !!ws.timeInJira;
   logsWarning = ws.logsWarning ?? '';
+  refreshFailed = ws.refreshFailed ?? null; // team manager only
   if (!booted) { booted = true; setPeriod('week', anchorDay()); tab = role === 'pm' ? 'outlook' : 'home'; }
 }
 const demoCtx = () => ({ role, member });
@@ -174,7 +175,7 @@ function render() {
   $('settingsLink').hidden = !isLocal && (me.demo || role !== 'team');
   $('sapLink').hidden = role === 'member'; // team and project managers (the demo too: the page says it needs a live team); the SAP person also opens it from the no-team page
   $('reset').hidden = !(me.demo && role === 'team');
-  $('footnote').textContent = me.demo ? 'Demo portfolio · Fictional data · Switch to live mode in Delivery Hub Teams settings' : 'Live plan · ' + (state.refreshedAt ? 'Jira refreshed ' + new Date(state.refreshedAt).toLocaleString('en-GB') : 'Not refreshed from Jira yet') + (state.unmapped.length && role === 'team' ? ' · ' + state.unmapped.length + ' Jira issues need mapping (see settings)' : '');
+  $('footnote').textContent = me.demo ? 'Demo portfolio · Fictional data · Switch to live mode in Delivery Hub Teams settings' : 'Live plan · ' + (state.refreshedAt ? 'Jira refreshed ' + new Date(state.refreshedAt).toLocaleString('en-GB') : 'Not refreshed from Jira yet') + (refreshFailed ? ' · Automatic refresh failed, tried again hourly: ' + refreshFailed : '') + (state.unmapped.length && role === 'team' ? ' · ' + state.unmapped.length + ' Jira issues need mapping (see settings)' : '');
   $('simulate').hidden = !(role === 'team' && ['home', 'queue', 'schedule', 'coverage', 'capacity'].includes(tab) || personal && ['home', 'sheet', 'schedule'].includes(tab));
   $('simulate').textContent = personal ? (tab === 'schedule' ? 'Protect time' : '＋ Log time') : scenario && role === 'team' ? '＋ Add task to what-if' : '＋ Add task';
   $('whatIf').hidden = $('simulate').hidden || role !== 'team' || !!scenario;

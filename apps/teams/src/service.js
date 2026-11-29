@@ -2,7 +2,8 @@
 // Storage keys: 'settings', 'plan' (tasks and planning records), 'history' (finished work, for estimates), 'plan-rev:N' (short-lived save claims),
 // 'releases' (Jira versions of the connected projects, read every 5 minutes), 'sync' (the last runs of scripts that copy other tools into Jira, read every 5 minutes; kept apart so it never races a plan save),
 // 'logs:YYYY-MM' (demo timesheets only — in live mode time is logged as Jira work logs), 'plan-undo' (the plan before the last change),
-// 'loads-failed' (the day the scheduled monthly load measurement last failed, so it retries once a day).
+// 'loads-failed' (the day the scheduled monthly load measurement last failed, so it retries once a day),
+// 'refresh-failed' ({ at, error } of the last automatic refresh if it failed; {} once a refresh succeeds).
 // Several teams: 'teams' lists them; the first team uses the keys above, team tN the same keys prefixed 'tN:'.
 import { createModel, normalize, emptyState, applyLogOp, leaveMode, absenceOf, absenceIssue, dateStatus, LEAVE_REASONS, UserError, DAY_MS } from './shared/model.js';
 import { sampleSettings, sampleState, liveSettings, sampleReleases, sampleSync } from './shared/defaults.js';
@@ -259,7 +260,8 @@ function createTeamService({ store, jira, today }) {
     state.logs = logs;
     const undo = me.access === 'team' ? await store.get('plan-undo') : null, sync = !settings.sources?.length ? [] : settings.demo ? sampleSync() : me.access === 'team' ? (await store.get('sync')) ?? [] : []; // the demo lets anyone preview the manager's view
     const releases = settings.demo ? sampleReleases(settings, ctx.today) : (await store.get('releases')) ?? [];
-    return { settings, state: await redact(state, me, createModel(settings, ctx.today)), me, today: ctx.today, range: period, timeInJira: liveTime(settings), undo: undo?.rev === state.rev ? undo.what : null, logsWarning: warning, sync, releases };
+    const refreshFailed = !settings.demo && me.access === 'team' ? (await store.get('refresh-failed'))?.error ?? null : null;
+    return { settings, state: await redact(state, me, createModel(settings, ctx.today)), me, today: ctx.today, range: period, timeInJira: liveTime(settings), undo: undo?.rev === state.rev ? undo.what : null, logsWarning: warning, sync, releases, refreshFailed };
   }
 
   function authorize(me, op, model, state, settings) {
@@ -326,6 +328,7 @@ function createTeamService({ store, jira, today }) {
     model.schedule(next);
     if (by !== 'Automatic refresh') logChange(next, by, 'Refreshed from Jira: ' + tasks.length + ' issues planned, ' + unmapped.length + ' need mapping');
     await savePlan(next, settings, day, state.rev);
+    if ((await store.get('refresh-failed'))?.at) await store.set('refresh-failed', {});
   }
 
   /**
@@ -686,14 +689,22 @@ function createTeamService({ store, jira, today }) {
   async function autoRefresh(now = Date.now()) {
     const day = today(), { settings, state } = await load(day), active = activeProjects(settings);
     if (settings.demo || !jira || !active.length) return { skipped: true };
-    const minutes = Math.ceil((now - (Date.parse(state.refreshedAt ?? '') || 0)) / 60000);
+    // After a failure the next try waits the hour too, whatever changed in Jira: a refresh that keeps failing would rerun every 5 minutes.
+    const failed = await store.get('refresh-failed'), minutes = Math.ceil((now - Math.max(Date.parse(state.refreshedAt ?? '') || 0, Date.parse(failed?.at ?? '') || 0)) / 60000);
     let changed = minutes >= 60;
-    if (!changed) {
-      // Other Jira projects are left out (the hourly refresh reads them): a mistyped or deleted key would fail this search.
-      const scope = 'project in (' + active.map(p => '"' + p.jiraKey + '"').join(',') + ')';
-      changed = !!(await jira.search({ jql: scope + ' AND updated >= -' + (minutes + 1) + 'm', fields: ['id'], maxResults: 1 })).issues?.length;
+    try {
+      if (!changed && !failed?.at) {
+        // Other Jira projects are left out (the hourly refresh reads them): a mistyped or deleted key would fail this search.
+        const scope = 'project in (' + active.map(p => '"' + p.jiraKey + '"').join(',') + ')';
+        changed = !!(await jira.search({ jql: scope + ' AND updated >= -' + (minutes + 1) + 'm', fields: ['id'], maxResults: 1 })).issues?.length;
+      }
+      if (changed) await doRefresh(settings, state, day, active, 'Automatic refresh');
+    } catch (e) {
+      // Sync and releases are still read below. A save race just retries in 5 minutes; anything else is shown to the team manager.
+      console.error('autoRefresh', e);
+      if (e.code !== 'stale') await store.set('refresh-failed', { at: new Date(now).toISOString(), error: e instanceof UserError ? e.message : 'Something went wrong. Ask an admin to check the app logs.' });
+      changed = false;
     }
-    if (changed) await doRefresh(settings, state, day, active, 'Automatic refresh');
     await readSync(settings).catch(e => console.error('readSync', e));
     await readReleases(settings).catch(e => console.error('readReleases', e));
     // Monthly loads are measured once a month, after it closes; a failing measurement (too many issues, say) is tried again the next day.

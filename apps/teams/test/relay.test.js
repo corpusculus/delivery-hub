@@ -442,6 +442,31 @@ describe('service', () => {
     expect(await svc.autoRefresh(later)).toEqual({ refreshed: true }); // hourly full refresh even without changes
   });
 
+  it('waits an hour after a failed automatic refresh, still reads sync, and tells the team manager', async () => {
+    const store = await jiraStore(), st = await store.get('settings'), now = Date.parse('2026-11-26T10:00:00Z');
+    st.sources = [{ name: 'Bugzilla', label: 'from-bugzilla', issue: 'INT-9', every: 15 }];
+    await store.set('settings', st);
+    let full = 0, fail = true;
+    const issue = { id: '100', key: 'PA-1', fields: { project: { key: 'PA' }, summary: 'Changed', issuetype: { name: 'Task' }, components: [{ name: 'Integration' }] } };
+    const jira = { worklogs: async () => [], versions: async () => [], search: async b => {
+      if (b.properties) return { issues: [{ key: 'INT-9', properties: { 'relay.sync': { at: '2026-11-26T09:58:00Z' } } }] };
+      if (b.jql.includes('updated >=')) return { issues: [issue] }; // Jira keeps changing
+      if (b.jql.includes('worklogDate')) return { issues: [], isLast: true };
+      full++;
+      if (fail) throw new UserError('Jira request failed (HTTP 400).');
+      return { issues: [issue], isLast: true };
+    } };
+    const svc = createService({ store, jira, today: () => TODAY });
+    for (const m of [0, 5, 10]) expect(await svc.autoRefresh(now + m * 60000)).toEqual({ skipped: true });
+    expect(full).toBe(1);
+    expect((await store.get('sync'))[0].at).toBe('2026-11-26T09:58:00.000Z');
+    expect((await svc.handle('getWorkspace', ctx('max'), {})).refreshFailed).toBe('Jira request failed (HTTP 400).');
+    expect((await svc.handle('getWorkspace', ctx('ana'), {})).refreshFailed).toBeNull();
+    fail = false;
+    expect(await svc.autoRefresh(now + 61 * 60000)).toEqual({ refreshed: true });
+    expect((await svc.handle('getWorkspace', ctx('max'), {})).refreshFailed).toBeNull();
+  });
+
   it('plans each issue of a shared Jira project under its component\'s planning project', async () => {
     const store = liveStore(), s = await store.get('settings');
     Object.assign(s.projects[0], { jiraKey: 'SUP', components: 'Acme' });
