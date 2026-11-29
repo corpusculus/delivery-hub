@@ -1,5 +1,5 @@
 // Planner page: holds the plan, runs every edit as a command, recalculates with the engine and redraws.
-import { call, openIssue, isLocal } from '../common/backend.js';
+import { call, openIssue, openPage, isLocal } from '../common/backend.js';
 import { $, esc, options, dialog, toast, download, pickFile, fmtDate, markTab } from '../common/ui.js';
 import { schedule, tree, LINK_TYPES } from '../../src/scheduler/schedule.js';
 import { history, apply, CONSTRAINTS } from '../../src/scheduler/commands.js';
@@ -809,6 +809,10 @@ addEventListener('keydown', e => {
   else if (e.key === 'Insert') addTask(false);
   else if (e.key === 'Delete' && chart.selected()) removeSelected();
 });
+$('portfolioLink').onclick = async () => {
+  if (S.pending && changeCount(S.pending) && (await dialog('Unsaved changes', '<p>Your changes to this plan are not saved to Jira yet. Leave anyway?</p>', [['cancel', 'Stay'], ['ok', 'Leave', true]])) !== 'ok') return;
+  openPage('pm-planner-portfolio');
+};
 addEventListener('beforeunload', e => { if (S.pending && changeCount(S.pending)) e.preventDefault(); });
 
 load().catch(e => { setNotice(e.message, 'error'); $('gantt').innerHTML = ''; });

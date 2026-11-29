@@ -101,3 +101,25 @@ body:not([data-tab=gantt]) .status .keys{display:none}
 .net .edge{fill:none;stroke:#84948d;stroke-width:1.5}.net .edge.crit{stroke:#b5553c;stroke-width:2}
 .drawer .list td{font-size:12px}
 .report h1{font-size:18px}.report h2{font-size:14px;margin:14px 0 4px}
+/* Resources: overbooked stretches as bars (other projects, this project, over) against what the person has. */
+.overbook{background:#fff;border:1px solid var(--line);border-radius:10px;padding:12px 16px;margin:12px 0;box-shadow:var(--shadow)}
+.ob-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-bottom:8px}
+.ob-legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--muted)}
+.ob-legend span{display:inline-flex;align-items:center;gap:5px}
+.ob-legend i{width:12px;height:10px;border-radius:2px}
+
+.overbook ul{list-style:none;margin:0;padding:0}
+.overbook li{display:grid;grid-template-columns:minmax(120px,200px) minmax(120px,1fr) minmax(160px,auto);align-items:center;gap:6px 16px;padding:7px 0;border-top:1px solid var(--line)}
+.overbook li:first-child{border-top:0}
+.ob-who{display:flex;flex-direction:column;min-width:0}
+.ob-who b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ob-who small,.ob-text{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.ob-bar{position:relative;display:flex;height:14px;border-radius:4px;background:#f1f4f0;overflow:visible}
+.ob-bar i:first-child{border-radius:4px 0 0 4px}
+.ob-bar i:last-of-type{border-radius:0 4px 4px 0}
+.overbook .other{background:#b7c3be}
+.overbook .fits{background:var(--teal)}
+.overbook .over{background:repeating-linear-gradient(135deg,#dc3c3d 0 4px,#e86a6b 4px 8px)}
+.overbook .limit{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--ink);border-radius:1px}
+.overbook .ob-legend .limit{position:static;display:inline-block;width:2px;height:12px;margin:0}
+@media (max-width:720px){.overbook li{grid-template-columns:1fr}}

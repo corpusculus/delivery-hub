@@ -114,7 +114,7 @@ export function insights(plan, result, { today, baseline, overallocations = [], 
   if (overallocations.length) {
     const res = [...new Set(overallocations.map(o => o.resource))], nameOf = id => plan.resources?.find(r => r.id === id)?.name ?? id;
     const peak = Math.max(...overallocations.map(o => o.peak));
-    out.push({ severity: 'medium', kind: 'overallocation', text: 'Engineer is overbooked: ' + res.map(nameOf).join(', ') + ' (peak ' + peak + '%).', ids: res });
+    out.push({ severity: 'medium', kind: 'overallocation', text: 'Engineer is overbooked: ' + res.map(nameOf).join(', ') + (Number.isFinite(peak) ? ' (peak ' + peak + '%).' : ' (no time left on some days).'), ids: res });
   }
   add('medium', 'cost-overrun', leaves.filter(t => (t.spent ?? 0) > (t.estimate ?? Infinity)), n => 'Potential cost overrun: ' + n + ' have spent more than estimated.');
   if (today) {

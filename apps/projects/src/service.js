@@ -459,7 +459,8 @@ export function createService({ store, jira, appJira = jira }) {
 
   /**
    * Plans of several projects for the portfolio page and the dashboard gadget, read as the user.
-   * Projects the caller cannot browse are left out. Returns [{ id, settings, plan, raid, baseline (latest approved, else latest) }].
+   * Projects the caller cannot browse are left out. Returns [{ id, settings, plan, raid, baseline (latest approved, else latest),
+   * external (links from issues of other projects: what this plan waits for) }].
    */
   async function getProjectsData(ctx, { ids }) {
     if (!Array.isArray(ids) || ids.length > 40 || !ids.every(id => /^\d+$/.test(String(id)))) throw new UserError('Choose up to 40 projects.');
@@ -470,7 +471,7 @@ export function createService({ store, jira, appJira = jira }) {
       const settings = await settingsOf(pctx), { issues } = await searchAll(settings, pctx), { tasks, links } = toPlan(issues, settings);
       const baselines = (await store.get(key(pctx, 'baselines'))) ?? [], pick = baselines.filter(b => b.approvedBy).at(-1) ?? baselines.at(-1);
       const baseline = pick ? (await api.getBaseline(pctx, { id: pick.id })).rows : null;
-      out.push({ id: pctx.projectId, settings, plan: { projectStart: settings.projectStart, calendar: settings.calendar, scheduleFrom: settings.scheduleFrom, projectFinish: settings.projectFinish, tasks, links }, raid: toRaid(issues), baseline, baselineName: pick?.name ?? null });
+      out.push({ id: pctx.projectId, settings, plan: { projectStart: settings.projectStart, calendar: settings.calendar, scheduleFrom: settings.scheduleFrom, projectFinish: settings.projectFinish, tasks, links }, raid: toRaid(issues), baseline, baselineName: pick?.name ?? null, external: externalLinks(issues, settings) });
     }
     return { projects: out };
   }

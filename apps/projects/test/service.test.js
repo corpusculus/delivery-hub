@@ -181,6 +181,10 @@ describe('phase 2 backend', () => {
     expect((await call('getPlan')).plan.tasks.find(t => t.id === gate.id).gate.status).toBe('approved');
     const { projects } = await call('getProjectsData', { ids: ['10000', '10001', '99999'] });
     expect(projects.map(p => p.id)).toEqual(['10000', '10001']);
+    // The SCADA integration test waits for an ADMS task: the portfolio lists it.
+    expect(projects[0].external).toEqual([]);
+    expect(projects[1].external).toEqual([expect.objectContaining({ from: expect.any(String), type: 'FS' })]);
+    expect(projects[0].plan.tasks.some(t => t.id === projects[1].external[0].from)).toBe(true);
   });
   it('limits the resource directory and rates by role', async () => {
     const { store, service, ctx } = setup();

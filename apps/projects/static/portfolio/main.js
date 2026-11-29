@@ -1,6 +1,6 @@
 // Portfolio page (Jira global page): every project the user can browse that belongs to the portfolio, scheduled with the same engine.
 // Cross-project views: health, timeline and milestones, consolidated resources, capacity vs demand, prioritization, OKRs, scenarios.
-import { call } from '../common/backend.js';
+import { call, openPage } from '../common/backend.js';
 import { $, esc, options, dialog, toast, fmtDate, markTab } from '../common/ui.js';
 import { chart, heatmap, tiles, badge, meter, STATUS } from '../common/charts.js';
 import { schedule } from '../../src/scheduler/schedule.js';
@@ -42,6 +42,9 @@ async function load() {
   if (!ids.length) notice('No portfolio is set up yet, so the first projects you can see are shown. Portfolio managers organise them under Directory & access → Portfolio structure.');
   draw();
 }
+/** A project name that opens its plan (clicks are handled once, on the view). */
+const planLink = (key, html) => '<button class="link" data-plan="' + esc(key) + '" title="Open the project plan">' + html + '</button>';
+$('view').addEventListener('click', e => { const b = e.target.closest('[data-plan]'); if (b) openPage('pm-planner', b.dataset.plan); });
 const notice = text => { $('notice').hidden = !text; $('notice').textContent = text ?? ''; };
 const nodeOf = projectId => P.portfolio.nodes.find(n => n.projects.includes(projectId));
 async function savePortfolio(next) {
@@ -61,7 +64,7 @@ function overview(el) {
   const row = p => {
     const m = p.metrics, next = p.plan.tasks.filter(t => t.milestone && !t.done).map(t => [t, p.result.byId.get(t.id)]).filter(x => x[1]).sort((a, b) => (a[1].finishDate < b[1].finishDate ? -1 : 1))[0];
     const spiLike = p.elapsed ? Math.round((m.percentComplete / 100) / p.elapsed * 100) / 100 : null;
-    return '<tr><td class="l"><b>' + esc(p.key) + '</b> ' + esc(p.name) + '</td><td class="l">' + badge(p.health.status, p.health.status) + '</td><td>' + fmtDate(p.plan.projectStart) + '</td><td>' + fmtDate(p.result.finishDate) + '</td><td>' + (m.finishVarianceDays == null ? '–' : (m.finishVarianceDays > 0 ? '+' : '') + m.finishVarianceDays + 'd') + '</td><td>' + meter(m.percentComplete) + m.percentComplete + '%</td><td>' + (spiLike ?? '–') + '</td>' +
+    return '<tr><td class="l">' + planLink(p.key, '<b>' + esc(p.key) + '</b> ' + esc(p.name)) + '</td><td class="l">' + badge(p.health.status, p.health.status) + '</td><td>' + fmtDate(p.plan.projectStart) + '</td><td>' + fmtDate(p.result.finishDate) + '</td><td>' + (m.finishVarianceDays == null ? '–' : (m.finishVarianceDays > 0 ? '+' : '') + m.finishVarianceDays + 'd') + '</td><td>' + meter(m.percentComplete) + m.percentComplete + '%</td><td>' + (spiLike ?? '–') + '</td>' +
       '<td class="l">' + (next ? esc(next[0].name) + ' <span class="muted">' + fmtDate(next[1].finishDate) + '</span>' : '') + '</td><td>' + m.highRisks + '</td>' + (P.roles.seeCosts ? '<td>' + money(p.settings.budget) + '</td><td>' + money(p.cost?.total) + '</td>' : '') + '<td>' + p.priority + '</td><td>' + (weighted(p.id) ?? '–') + '</td></tr>';
   };
   const reds = ps.filter(p => p.health.status === 'red').length, ambers = ps.filter(p => p.health.status === 'amber').length;
@@ -94,10 +97,10 @@ function roadmap() {
 function timeline(el) {
   const ps = P.projects;
   const ms = ps.flatMap(p => p.plan.tasks.filter(t => t.milestone && !t.done).map(t => ({ p, t, s: p.result.byId.get(t.id), b: p.baseline?.get(t.id) }))).filter(x => x.s).sort((a, b) => (a.s.finishDate < b.s.finishDate ? -1 : 1));
-  const cross = ps.flatMap(p => p.plan.links.filter(l => !p.plan.tasks.some(t => t.id === l.from)).map(l => ({ p, l })));
+  const cross = ps.flatMap(p => (p.external ?? []).map(l => ({ p, l })));
   el.innerHTML = roadmap() + '<div class="panel-grid"><div><h3>Upcoming milestones across projects</h3>' + (ms.length ? '<table class="data"><tr><th class="l">Project</th><th class="l">Milestone</th><th>Planned</th><th>Baseline</th><th>Deadline</th><th class="l">Status</th></tr>' +
-    ms.slice(0, 100).map(({ p, t, s, b }) => '<tr><td class="l">' + esc(p.key) + '</td><td class="l">' + esc(t.name) + '</td><td>' + fmtDate(s.finishDate) + '</td><td>' + (fmtDate(b?.[2]) || '–') + '</td><td>' + fmtDate(t.deadline) + '</td><td class="l">' + (s.ts < 0 || (t.deadline && s.finishDate > t.deadline) ? badge('red', 'at risk') : b && s.finishDate > b[2] ? badge('amber', 'slipped') : badge('green', 'on track')) + '</td></tr>').join('') + '</table>' : '<p class="muted">No open milestones.</p>') +
-    '</div><div><h3>Cross-project dependencies</h3>' + (cross.length ? '<table class="data"><tr><th class="l">Waiting project</th><th class="l">Task</th><th class="l">Waits for</th></tr>' + cross.map(({ p, l }) => '<tr><td class="l">' + esc(p.key) + '</td><td class="l">' + esc(p.plan.tasks.find(t => t.id === l.to)?.name ?? l.to) + '</td><td class="l">' + esc(P.projects.flatMap(q => q.plan.tasks).find(t => t.id === l.from)?.key ?? 'issue ' + l.from) + ' (' + l.type + ')</td></tr>').join('') + '</table>' : '<p class="muted">None.</p>') + '</div></div>';
+    ms.slice(0, 100).map(({ p, t, s, b }) => '<tr><td class="l">' + planLink(p.key, esc(p.key)) + '</td><td class="l">' + esc(t.name) + '</td><td>' + fmtDate(s.finishDate) + '</td><td>' + (fmtDate(b?.[2]) || '–') + '</td><td>' + fmtDate(t.deadline) + '</td><td class="l">' + (s.ts < 0 || (t.deadline && s.finishDate > t.deadline) ? badge('red', 'at risk') : b && s.finishDate > b[2] ? badge('amber', 'slipped') : badge('green', 'on track')) + '</td></tr>').join('') + '</table>' : '<p class="muted">No open milestones.</p>') +
+    '</div><div><h3>Cross-project dependencies</h3>' + (cross.length ? '<table class="data"><tr><th class="l">Waiting project</th><th class="l">Task</th><th class="l">Waits for</th></tr>' + cross.map(({ p, l }) => '<tr><td class="l">' + planLink(p.key, esc(p.key)) + '</td><td class="l">' + esc(p.plan.tasks.find(t => t.id === l.to)?.name ?? l.to) + '</td><td class="l">' + esc(P.projects.flatMap(q => q.plan.tasks).find(t => t.id === l.from)?.key ?? 'issue ' + l.from) + ' (' + l.type + ')</td></tr>').join('') + '</table>' : '<p class="muted">None.</p>') + '</div></div>';
 }
 
 // ---------------------------------------------------------------- consolidated resources
@@ -131,7 +134,7 @@ function resources(el) {
     const combined = { projectStart: P.projects.map(p => p.plan.projectStart).sort()[0], calendar: first.plan.calendar, links: P.projects.flatMap(p => p.plan.links), tasks: P.projects.flatMap(p => p.plan.tasks.filter(t => !t.external).map(t => ({ ...t, projectPriority: p.priority, snet: t.snet ?? (p.plan.projectStart > first.plan.projectStart ? p.plan.projectStart : undefined) }))) };
     const { delays, unresolved } = level(combined, dir, { today, absences: absenceMap(dir) }), keyOf = id => P.projects.find(p => p.plan.tasks.some(t => t.id === id));
     const moved = [...delays].filter(([, d]) => d > 0);
-    el.querySelector('#pfLevelOut').innerHTML = '<h3>Proposal: who waits, by project priority</h3>' + (moved.length ? '<table class="data"><tr><th class="l">Project (priority)</th><th class="l">Task</th><th>Delay</th></tr>' + moved.map(([id, d]) => { const p = keyOf(id), t = p.plan.tasks.find(x => x.id === id); return '<tr><td class="l">' + esc(p.key) + ' (' + p.priority + ')</td><td class="l">' + esc((t.key ?? '') + ' ' + t.name) + '</td><td>' + Math.round(d / first.plan.calendar.dayMinutes * 10) / 10 + 'd</td></tr>'; }).join('') + '</table><p class="muted">To apply, open each project and level there (Resources tab): its own plan saves to its Jira issues.</p>' : '<p>No delays needed.</p>') + (unresolved.length ? '<p>' + unresolved.length + ' clashes are on fixed tasks.</p>' : '');
+    el.querySelector('#pfLevelOut').innerHTML = '<h3>Proposal: who waits, by project priority</h3>' + (moved.length ? '<table class="data"><tr><th class="l">Project (priority)</th><th class="l">Task</th><th>Delay</th></tr>' + moved.map(([id, d]) => { const p = keyOf(id), t = p.plan.tasks.find(x => x.id === id); return '<tr><td class="l">' + planLink(p.key, esc(p.key)) + ' (' + p.priority + ')</td><td class="l">' + esc((t.key ?? '') + ' ' + t.name) + '</td><td>' + Math.round(d / first.plan.calendar.dayMinutes * 10) / 10 + 'd</td></tr>'; }).join('') + '</table><p class="muted">To apply, open each project\'s plan (click its key) and level there on its Resources tab: each plan saves to its own Jira issues.</p>' : '<p>No delays needed.</p>') + (unresolved.length ? '<p>' + unresolved.length + ' clashes are on fixed tasks.</p>' : '');
   };
 }
 

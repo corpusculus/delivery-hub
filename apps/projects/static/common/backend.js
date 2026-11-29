@@ -12,4 +12,11 @@ export async function openIssue(key) {
   (await import('@forge/bridge')).router.open('/browse/' + encodeURIComponent(key));
 }
 
+/** Open another page of this app: the portfolio, or a project's plan (moduleKey 'pm-planner' with its key). */
+export async function openPage(moduleKey, projectKey) {
+  // shortcut: the local preview has one plan page (ADMS), so every project opens that one.
+  if (import.meta.env.DEV) return location.assign(moduleKey === 'pm-planner-portfolio' ? '../portfolio/' : '../planner/');
+  (await import('@forge/bridge')).router.navigate({ target: 'module', moduleKey, ...(projectKey ? { projectKey } : {}) });
+}
+
 export const isLocal = import.meta.env.DEV;

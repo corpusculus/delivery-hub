@@ -72,7 +72,7 @@ function resources(el, app) {
   el.innerHTML = '<div class="section">' +
     '<div class="row-actions"><label>Per <select id="resUnit">' + options([['week', 'Week'], ['month', 'Month']], unit) + '</select></label><label class="check"><input type="checkbox" id="resAll"' + (app.ui.resAll ? ' checked' : '') + '> Everyone in the directory</label>' +
     '<button id="levelBtn">Level resources</button><button id="clearLevel">Clear leveling</button><button id="bookBtn">Request booking</button></div>' +
-    (over.length ? '<p>' + badge('red', over.length + ' overallocated stretch' + (over.length > 1 ? 'es' : '')) + ' ' + over.slice(0, 6).map(o => esc(app.resName(o.resource) + ' ' + fmtDate(o.from) + ' → ' + fmtDate(o.to) + ' (' + o.peak + '%)')).join(', ') + '</p>' : '<p>' + badge('green', 'No one is overallocated') + '</p>') +
+    overbooked(over, load, app) +
     '<h3>Workload (% of capacity)</h3>' +
     heatmap({ rows: shown.map(x => x.id), cols: b.buckets, rowLabel: id => list.find(x => x.id === id)?.name ?? id, colLabel: c => (unit === 'month' ? c : c.slice(5)),
       cell: (id, c) => { const row = b.rows.get(id), i = b.buckets.indexOf(c), d = row.demand[i], cap = row.capacity[i], other = row.elsewhere[i], note = other ? ' (' + Math.round(other / 60) + ' h taken by other projects)' : ''; if (!d && cap) return { value: 0, text: '', title: Math.round(cap / 60) + ' h free' + note }; const pct = cap ? Math.round(d / cap * 100) : Infinity; return { value: cap ? d / cap : 1, over: d > cap + 1, text: cap ? pct + '' : other ? 'full' : 'away', title: (unit === 'month' ? c : 'Week of ' + c) + ': ' + Math.round(d / 60) + ' h planned / ' + Math.round(cap / 60) + ' h available' + note }; } }) +
@@ -113,6 +113,25 @@ function resources(el, app) {
     const [id, decision] = btn.dataset.decide.split(':');
     try { await app.call('decideBooking', { id, decision }); await app.reloadOrg(); resources(el, app); } catch (e) { toast(e.message, 'error'); }
   }));
+}
+
+/** Overbooked stretches, worst first: what other projects take, what this plan fits and what is over, against the time the person has. */
+function overbooked(over, load, app) {
+  if (!over.length) return '<p>' + badge('green', 'No one is overallocated') + '</p>';
+  const h = m => Math.round(m / 60) + ' h', sum = (row, k, o) => { let x = 0; for (let i = load.days.indexOf(o.from); i <= load.days.indexOf(o.to); i++) x += row[k][i]; return x; };
+  const rows = over.map(o => { const row = load.rows.get(o.resource); return { o, need: sum(row, 'demand', o), has: sum(row, 'capacity', o), other: sum(row, 'elsewhere', o) }; }).sort((a, b) => (b.need - b.has) - (a.need - a.has));
+  const pct = (v, total) => (v / total * 100).toFixed(1) + '%';
+  const item = ({ o, need, has, other }) => {
+    const total = Math.max(other + need, other + has, 1), fits = Math.min(need, has);
+    return '<li><span class="ob-who"><b>' + esc(app.resName(o.resource)) + '</b><small>' + fmtDate(o.from) + (o.to !== o.from ? ' → ' + fmtDate(o.to) : '') + '</small></span>' +
+      '<span class="ob-bar" role="img" aria-label="' + esc(h(other) + ' on other projects, ' + h(need) + ' planned here, ' + h(has) + ' available here') + '">' +
+      (other ? '<i class="other" style="width:' + pct(other, total) + '"></i>' : '') + (fits ? '<i class="fits" style="width:' + pct(fits, total) + '"></i>' : '') + '<i class="over" style="width:' + pct(need - fits, total) + '"></i>' +
+      '<b class="limit" style="left:' + pct(other + has, total) + '"></b></span>' +
+      '<span class="ob-text">' + h(need) + ' planned, ' + (has ? h(has) + ' free' : other ? 'no time left' : 'away') + (other ? ' · ' + h(other) + ' on other projects' : '') + '</span></li>';
+  };
+  return '<div class="overbook"><div class="ob-head">' + badge('red', over.length + ' overbooked stretch' + (over.length > 1 ? 'es' : '')) +
+    '<span class="ob-legend"><span><i class="other"></i>Other projects</span><span><i class="fits"></i>This project</span><span><i class="over"></i>Over</span><span><b class="limit"></b>What the person has</span></span></div>' +
+    '<ul>' + rows.slice(0, 8).map(item).join('') + '</ul>' + (rows.length > 8 ? '<p class="muted">…and ' + (rows.length - 8) + ' more.</p>' : '') + '</div>';
 }
 
 // ---------------------------------------------------------------- costs

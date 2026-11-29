@@ -2,8 +2,9 @@
 
 Microsoft Project–style planning inside Jira Cloud (Atlassian Forge app). The plan lives on the Jira issues.
 
-- **Project plan** (project tab): WBS grid and Gantt, network diagram, resources, costs, risks and gates, reports, history and approvals.
-- **Delivery Hub Projects** (Apps menu, the portfolio): health of every project, timeline and milestones, consolidated resources, capacity vs demand,
+- **Project plan** (project tab): one project's WBS grid and Gantt, network diagram, resources, costs, risks and gates, reports, history and approvals.
+  The header's **Portfolio** button opens the portfolio; project keys there open their plan.
+- **Portfolio** (Apps menu → Delivery Hub Projects): health of every project, timeline and milestones, people across projects, capacity vs demand,
   prioritization, objectives (OKRs), portfolio scenarios, resource directory and access.
 - **Dashboard gadget**: one project's health, finish, progress, milestones and risks.
 - **Issue panel and issue action** ("Plan in Delivery Hub Projects"): the issue's place in the plan, add an excluded issue back, open the Gantt.
