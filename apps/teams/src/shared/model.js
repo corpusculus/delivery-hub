@@ -1,8 +1,11 @@
 // Planning model shared by the browser (previews) and the Forge backend (authoritative apply).
 // Time is counted in slots: settings.general.slotHours each, workdayHours/slotHours per workday, Mon–Fri.
 import { toSlots, multiplier } from './estimate.js';
+import { monthlyLoad } from './capacity.js';
 
 export const DAY_MS = 86400000;
+/** Weeks ahead, from today's week, that reserved time is worked out for. */
+export const RESERVE_WEEKS = 26;
 export class UserError extends Error {
   constructor(message, code) { super(message); this.code = code; }
 }
@@ -163,6 +166,45 @@ export function createModel(settings, todayIso) {
   const production = t => noFriday.size > 0 && [...(t.factors ?? []), ...(projects[t.p]?.factors ?? [])].some(id => noFriday.has(id));
   const friday = s => Math.floor(s / spd) % 5 === 4;
   const fridays = t => (production(t) ? friday : null);
+
+  /**
+   * Hours per person and week the plan keeps free for work it does not schedule: overhead (scaled by the slots the person
+   * works), other Jira work (spread over the weekdays to its due date) and monthly support loads (the lead; the backup on days
+   * the lead is away). From today on. Returns [{ who, week, hours, parts: { overhead, other, support } }], weeks ascending.
+   */
+  function reserveOf(state) {
+    const d0 = Math.floor(now / spd), d1 = (Math.floor(d0 / 5) + RESERVE_WEEKS) * 5 - 1;
+    const away = people.map(() => new Set());
+    for (const l of state.leave ?? []) for (let s = l.start; s < l.start + l.len; s++) away[l.who]?.add(s);
+    const worked = (w, d) => { let n = 0; for (let s = d * spd; s < (d + 1) * spd; s++) if (!off(w, s) && !away[w].has(s)) n++; return n; };
+    const active = w => w != null && people[w] && !people[w].archived;
+    const rows = new Map();
+    const add = (w, d, part, h) => {
+      if (!h || !active(w)) return;
+      const week = Math.floor(d / 5), k = w + ':' + week;
+      if (!rows.has(k)) rows.set(k, { who: w, week, hours: 0, parts: { overhead: 0, other: 0, support: 0 } });
+      const r = rows.get(k); r.parts[part] += h; r.hours += h;
+    };
+    const perSlot = (g.overheadHours ?? 0) / weekSlots;
+    if (perSlot) for (let d = d0; d <= d1; d++) people.forEach((_, w) => add(w, d, 'overhead', perSlot * worked(w, d)));
+    const today = cal.isoOfDay(d0), last = cal.isoOfDay(d1);
+    for (const e of state.external ?? []) {
+      const to = !e.to ? last : e.to < today ? today : e.to, b = Math.min(d1, cal.dayIndex(to));
+      for (let d = d0; d <= b; d++) add(e.who, d, 'other', e.hours / (b - d0 + 1));
+    }
+    // Weekdays in the month of an ISO date (holidays included, as capacity() counts them).
+    const weekdays = new Map(), daysIn = iso => {
+      const k = iso.slice(0, 7);
+      if (!weekdays.has(k)) { const [y, m] = k.split('-').map(Number); weekdays.set(k, cal.dayIndex(new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)) - cal.dayIndex(k + '-01', true) + 1); }
+      return weekdays.get(k);
+    };
+    projects.forEach((proj, p) => {
+      const load = monthlyLoad(settings, state.loadHistory, p);
+      if (!load?.hours) return;
+      for (let d = d0; d <= d1; d++) add([proj.lead, proj.back].find(w => active(w) && worked(w, d)), d, 'support', load.hours / daysIn(cal.isoOfDay(d)));
+    });
+    return [...rows.values()].sort((a, b) => a.week - b.week || a.who - b.who);
+  }
 
   function schedule(state) {
     const occupied = people.map(() => new Set()), slots = new Map();
@@ -485,6 +527,6 @@ export function createModel(settings, todayIso) {
   return {
     settings, people, projects, systems, types, cal, spd, slotH, weekSlots, now,
     fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, fmtIso, missesFinal,
-    effectiveWork, duration, spent, remaining, statusOf, eligible, schedule, likelySchedule, finish, startBlocker, makeDraft, applyOp, off, isHoliday, take, production
+    effectiveWork, duration, spent, remaining, statusOf, eligible, schedule, likelySchedule, finish, startBlocker, makeDraft, applyOp, off, isHoliday, take, production, reserve: reserveOf
   };
 }

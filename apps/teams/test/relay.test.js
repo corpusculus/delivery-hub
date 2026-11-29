@@ -1151,4 +1151,32 @@ describe('reserved time', () => {
     const { next } = M.applyOp(state, { kind: 'draft', v: { kind: 'queued', p: 0, s: 0, type: 0, name: 'Patch prod', hours: 8, buffer: 0, start: 0, production: 'on' } }, { person: 0 });
     expect(next.tasks.at(-1).factors).toEqual(['prod']);
   });
+
+  const row = (M, state, who, week) => M.reserve(state).find(r => r.who === who && r.week === week);
+
+  it('reserves overhead per week, less for time off and before today', () => {
+    const { M, state } = setup({ overheadHours: 10 }, { leave: [{ who: 0, start: 0, len: 4 }] }); // person 0 off Mon–Tue
+    expect(row(M, state, 0, 0).parts.overhead).toBeCloseTo(6);
+    expect(row(M, state, 1, 0).parts.overhead).toBeCloseTo(10);
+    const late = setup({ overheadHours: 10 }, {}, '2026-12-02'); // Wednesday
+    expect(row(late.M, late.state, 1, 0).parts.overhead).toBeCloseTo(6);
+  });
+
+  it('spreads other Jira work to its due date; overdue work counts today', () => {
+    const { M, state } = setup({}, { external: [{ key: 'OPS-1', who: 1, hours: 10, to: '2026-12-04' }, { key: 'OPS-2', who: 0, hours: 3, to: '2026-11-01' }] });
+    expect(row(M, state, 1, 0).parts.other).toBeCloseTo(10);
+    expect(row(M, state, 1, 1)).toBeUndefined();
+    expect(row(M, state, 0, 0).parts.other).toBeCloseTo(3);
+  });
+
+  it('gives monthly support to the lead, and to the backup while the lead is away', () => {
+    // 23 h a month: 23/21 h a day in November (21 weekdays), 1 h a day in December (23). Lead away Mon 30 Nov and Tue 1 Dec.
+    const { settings, state } = setup({}, { leave: [{ who: 0, start: 0, len: 4 }] });
+    settings.projects[0] = { ...settings.projects[0], load: 'fixed', loadHours: 23 };
+    settings.holidays = [];
+    const M = createModel(settings, '2026-11-30');
+    expect(row(M, state, 1, 0).parts.support).toBeCloseTo(23 / 21 + 1); // backup covers the lead's two days
+    expect(row(M, state, 0, 0).parts.support).toBeCloseTo(3);
+    expect(row(M, state, 0, 1).parts.support).toBeCloseTo(5);
+  });
 });
