@@ -165,7 +165,8 @@ export function createModel(settings, todayIso) {
   const noFriday = new Set((settings.factors ?? []).filter(f => f.noFriday).map(f => f.id));
   const production = t => noFriday.size > 0 && [...(t.factors ?? []), ...(projects[t.p]?.factors ?? [])].some(id => noFriday.has(id));
   const friday = s => Math.floor(s / spd) % 5 === 4;
-  const fridays = t => (production(t) ? friday : null);
+  // Not for someone who works only Fridays: skipping those would leave them no working time.
+  const fridays = (w, t) => (production(t) && !(people[w]?.days ?? [0, 1, 2, 3, 4]).every(d => d === 4) ? friday : null);
 
   /**
    * Hours per person and week the plan keeps free for work it does not schedule: overhead (scaled by the slots the person
@@ -226,7 +227,7 @@ export function createModel(settings, todayIso) {
     }
     for (const t of state.tasks.filter(t => t.started)) {
       // A started task is not dropped for time off or private time: it pauses over them and ends later.
-      const { who: w, start } = t.started, work = take(w, start, remaining(t), s => away[w].has(s) || (production(t) && friday(s))), end = work.at(-1) + 1;
+      const { who: w, start } = t.started, fri = fridays(w, t), work = take(w, start, remaining(t), s => away[w].has(s) || !!fri?.(s)), end = work.at(-1) + 1;
       for (const d of work) {
         if (occupied[w].has(d)) throw new UserError(who(w).short + ' has a conflict on ' + fmt(d) + ' with ' + t.name + '. Check the recorded work or availability.');
         occupied[w].add(d);
@@ -247,9 +248,9 @@ export function createModel(settings, todayIso) {
       }
       const contacts = eligible(task);
       if (contacts.includes(fixed.preferred)) contacts.sort((a, b) => Number(b === fixed.preferred) - Number(a === fixed.preferred));
-      const w = contacts.find(c => fixed.start >= availableFrom[c] && !off(c, fixed.start) && take(c, fixed.start, duration(task), fridays(task)).every(d => !occupied[c].has(d)));
+      const w = contacts.find(c => fixed.start >= availableFrom[c] && !off(c, fixed.start) && take(c, fixed.start, duration(task), fridays(c, task)).every(d => !occupied[c].has(d)));
       if (w === undefined) throw new UserError('No qualified contact is available for ' + projects[task.p].name + ' · ' + task.name + ' on its fixed start date, ' + fmt(fixed.start) + '.');
-      const days = take(w, fixed.start, duration(task), fridays(task));
+      const days = take(w, fixed.start, duration(task), fridays(w, task));
       for (const day of days) occupied[w].add(day);
       reservations.set(task.id, { who: w, start: fixed.start, end: days.at(-1) + 1, at: days });
     }
@@ -265,7 +266,7 @@ export function createModel(settings, todayIso) {
       for (let s = (r.week + 1) * weekSlots - 1; s >= r.week * weekSlots && n > 0; s--) if (s >= now && !off(w, s) && !occupied[w].has(s)) { held[w].add(s); n--; }
       if (n) overflow.push({ who: w, week: r.week, hours: n * slotH });
     }
-    const skip = (w, t) => s => held[w].has(s) || (production(t) && friday(s));
+    const skip = (w, t) => { const fri = fridays(w, t); return s => held[w].has(s) || !!fri?.(s); };
     const ids = new Set(state.tasks.map(t => t.id)), deps = t => (t.deps ?? []).filter(id => ids.has(id));
     const queue = state.tasks.slice().sort((a, b) => a.rank - b.rank);
     while (queue.length) {

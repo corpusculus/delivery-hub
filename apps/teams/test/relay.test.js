@@ -1175,6 +1175,12 @@ describe('reserved time', () => {
     expect(server.get('fri').at).toEqual([8, 9]);
   });
 
+  it('lets someone who works only Fridays do production work on them', () => {
+    const { settings, state } = setup({}, { leave: [{ who: 0, start: 0, len: 20 }], tasks: [task('p', 2, { factors: ['prod'] })] });
+    settings.people[1].days = [4];
+    expect(createModel(settings, '2026-11-30').schedule(state).get('p')).toMatchObject({ who: 1, at: [8, 9] });
+  });
+
   const row = (M, state, who, week) => M.reserve(state).find(r => r.who === who && r.week === week);
 
   it('reserves overhead per week, less for time off and before today', () => {
