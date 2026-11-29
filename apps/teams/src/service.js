@@ -37,8 +37,8 @@ const adf = text => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', c
 /** A Jira comment that mentions these accounts, then the text. */
 const mentionDoc = (ids, text) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [...ids.flatMap(id => [{ type: 'mention', attrs: { id } }, { type: 'text', text: ' ' }]), { type: 'text', text }] }] });
 
-/** What a caller may not see of a task: its Jira title, key, assignee and blocker text. */
-const hideTask = (t, name) => ({ ...t, name, key: undefined, factors: [], source: '', assignee: null, wait: t.wait ? { who: t.wait.who, reason: '', shared: false } : undefined });
+/** What a caller may not see of a task: its Jira title, key, assignee and blocker text. `prod` (noFriday factor ids) stays: the caller's plan must skip Fridays as the server's does. */
+const hideTask = (t, name, prod) => ({ ...t, name, key: undefined, factors: (t.factors ?? []).filter(id => prod.has(id)), source: '', assignee: null, wait: t.wait ? { who: t.wait.who, reason: '', shared: false } : undefined });
 
 // Forge storage holds at most 240 KB per key; the plan stays under it with room for the save's own fields.
 const PLAN_LIMIT = 230 * 1024;
@@ -201,7 +201,7 @@ function createTeamService({ store, jira, today }) {
    */
   async function redact(state, me, model) {
     if (me.demo) return state;
-    const s = structuredClone(state);
+    const s = structuredClone(state), prod = new Set((model.settings.factors ?? []).filter(f => f.noFriday).map(f => f.id));
     s.ops = [];
     s.privateTime = s.privateTime.map(b => (me.access === 'member' && b.who === me.person ? b : { ...b, name: 'Private time' }));
     if (me.access === 'team') s.logs = s.logs.map(e => ({ ...e, note: '' }));
@@ -214,7 +214,7 @@ function createTeamService({ store, jira, today }) {
     if (me.access === 'member') {
       const plan = model.schedule(state);
       const mine = t => plan.get(t.id)?.who === me.person || t.wait?.who === me.person || t.history?.some(h => h.who === me.person);
-      s.tasks = s.tasks.map(t => (mine(t) ? t : hideTask(t, 'Team work')));
+      s.tasks = s.tasks.map(t => (mine(t) ? t : hideTask(t, 'Team work', prod)));
       s.logs = s.logs.filter(e => e.who === me.person);
       s.completed = [];
       s.unmapped = [];
@@ -224,8 +224,8 @@ function createTeamService({ store, jira, today }) {
       const ids = s.tasks.filter(t => mine.has(t.p) && t.key).map(t => t.id.slice('jira-'.length));
       const allowed = jira && ids.length ? await jira.canBrowse(ids) : null;
       s.tasks = s.tasks.map(t => {
-        if (!mine.has(t.p)) return hideTask(t, 'Other team work');
-        if (allowed && t.key && !allowed.has(t.id.slice('jira-'.length))) return hideTask(t, 'Restricted issue');
+        if (!mine.has(t.p)) return hideTask(t, 'Other team work', prod);
+        if (allowed && t.key && !allowed.has(t.id.slice('jira-'.length))) return hideTask(t, 'Restricted issue', prod);
         return t.wait && !t.wait.shared ? { ...t, wait: { ...t.wait, reason: 'Waiting' } } : t;
       });
       s.logs = s.logs.filter(e => mine.has(e.p)).map(e => ({ ...e, note: '', who: -1, label: '' }));

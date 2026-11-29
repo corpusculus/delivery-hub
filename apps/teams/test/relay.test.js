@@ -1158,6 +1158,23 @@ describe('reserved time', () => {
     expect(next.tasks.at(-1).factors).toEqual(['prod']);
   });
 
+  it('keeps the production flag on tasks a PM may not see, so their plan matches the server\'s', async () => {
+    // Ana covers both projects; Pia is the PM of Grid only, so Ops' production task reaches her hidden.
+    const { settings } = setup();
+    settings.demo = false;
+    settings.people = [{ ...settings.people[0], access: 'member', accountId: 'ana', pmProjects: [] }, { ...settings.people[1], skills: [], access: 'pm', accountId: 'pia', pmProjects: [0] }];
+    settings.projects = [settings.projects[0], { ...settings.projects[0], name: 'Ops' }].map(p => ({ ...p, back: null }));
+    const tasks = [task('prod', 6, { p: 1, ready: 4, factors: ['prod'] }), task('fri', 2, { ready: 8, rank: 2 })]; // Wednesday; Friday
+    const svc = createService({ store: memStore({ settings, plan: { ...emptyState(settings), tasks } }), jira: null, today: () => '2026-11-30' });
+    const server = createModel(settings, '2026-11-30').schedule(normalize({ ...emptyState(settings), tasks }, settings));
+    for (const id of ['pia', 'ana']) {
+      const ws = await svc.handle('getWorkspace', { accountId: id, isAdmin: async () => false }, {});
+      const plan = createModel(ws.settings, ws.today).schedule(ws.state);
+      expect(tasks.map(t => plan.get(t.id).at)).toEqual(tasks.map(t => server.get(t.id).at));
+    }
+    expect(server.get('fri').at).toEqual([8, 9]);
+  });
+
   const row = (M, state, who, week) => M.reserve(state).find(r => r.who === who && r.week === week);
 
   it('reserves overhead per week, less for time off and before today', () => {
