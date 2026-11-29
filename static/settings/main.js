@@ -300,22 +300,22 @@ function toolsPanel(lock, locked) {
  * They match what scripts/sync.mjs sends, so a home-made script and Relay agree.
  */
 function examplesPanel() {
-  const key = s.projects.find(p => p.jiraKey && !p.archived)?.jiraKey || 'CLD', issue = key + '-210', ext = 'customfield_10077';
+  const key = s.projects.find(p => p.jiraKey && !p.archived)?.jiraKey || 'CLD', issue = key + '-210';
   const tool = (match, label, sync) => { const x = s.sources.find(x => match.test(x.name)); return { label: x?.label || label, sync: x?.issue || sync }; };
   const bz = tool(/bugzilla/i, 'from-bugzilla', 'INT-9'), srv = tool(/server/i, 'from-jira-server', 'INT-10'), jf = tool(/jfrog/i, '', 'INT-11');
   const doc = text => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
   const run = sync => ['Record the run', 'At the end of every run, even when nothing changed. Relay reads it every 5 minutes and shows it under Sync from other tools; no run for twice the interval shows as late.', 'PUT', '/rest/api/3/issue/' + sync + '/properties/relay.sync', { at: '2026-11-29T10:42:00Z', created: 3, updated: 5, closed: 1, conflicts: 0, errors: 0, note: '' }];
   const tickets = (name, label, id, title, url) => [
-    ['Find what you copied before', 'Start of each run: every Jira issue with the label. Match them to the tickets by External ID, so nothing is created twice. Page with nextPageToken.', 'POST', '/rest/api/3/search/jql', { jql: 'labels = "' + label + '"', fields: ['summary', 'status', 'resolutiondate', 'fixVersions', ext], maxResults: 100 }],
-    ['Copy a new ticket', 'An open ticket with no Jira issue yet. The label tells Relay where it comes from.', 'POST', '/rest/api/3/issue', { fields: { project: { key }, issuetype: { name: 'Task' }, summary: title, labels: [label], [ext]: id, description: doc('From ' + name + ': ' + url) } }],
+    ['Find what you copied before', 'Start of each run: every Jira issue with the label, with the original ticket’s id (the hidden property relay.original). Match them to the tickets by that id, so nothing is created twice. Page with nextPageToken.', 'POST', '/rest/api/3/search/jql', { jql: 'labels = "' + label + '"', fields: ['summary', 'status', 'resolutiondate', 'fixVersions'], properties: ['relay.original'], maxResults: 100 }],
+    ['Copy a new ticket', 'An open ticket with no Jira issue yet. The label tells Relay where it comes from.', 'POST', '/rest/api/3/issue', { fields: { project: { key }, issuetype: { name: 'Task' }, summary: title, labels: [label], description: doc('From ' + name + ': ' + url) }, properties: [{ key: 'relay.original', value: { id } }] }],
     ['Link back to the original', 'Right after creating it. The same globalId updates the link instead of adding a second one.', 'POST', '/rest/api/3/issue/' + issue + '/remotelink', { globalId: label + ':' + id, object: { url, title: 'Open in ' + name + ' (' + id + ')' } }],
     ['Keep the title current', 'The title changed in ' + name + '. Only the title: assignee, estimate, dates and work logs belong to Jira.', 'PUT', '/rest/api/3/issue/' + issue, { fields: { summary: title + ' (renamed)' } }],
     ['Close it in Jira', 'Closed in ' + name + '. First GET /rest/api/3/issue/' + issue + '/transitions and take the one whose to.statusCategory.key is "done".', 'POST', '/rest/api/3/issue/' + issue + '/transitions', { transition: { id: '31' } }],
     run(name === 'Bugzilla' ? bz.sync : srv.sync)
   ];
   const groups = [
-    ['🐞', 'Bugzilla tickets → Jira tasks', 'Label ' + bz.label + ', External ID = the bug number.', tickets('Bugzilla', bz.label, '4512', 'Login fails on Safari', 'https://bugzilla.yourcompany/show_bug.cgi?id=4512')],
-    ['🔁', 'Jira Server tickets → Jira tasks', 'Label ' + srv.label + ', External ID = the Jira Server key.', tickets('Jira Server', srv.label, 'SRV-881', 'Export report times out', 'https://jira.yourcompany/browse/SRV-881')],
+    ['🐞', 'Bugzilla tickets → Jira tasks', 'Label ' + bz.label + '; the bug number is kept on the issue (relay.original) and in its link.', tickets('Bugzilla', bz.label, '4512', 'Login fails on Safari', 'https://bugzilla.yourcompany/show_bug.cgi?id=4512')],
+    ['🔁', 'Jira Server tickets → Jira tasks', 'Label ' + srv.label + '; the Jira Server key is kept on the issue (relay.original) and in its link.', tickets('Jira Server', srv.label, 'SRV-881', 'Export report times out', 'https://jira.yourcompany/browse/SRV-881')],
     ['📦', 'JFrog releases → Jira versions', 'One version per release artifact; the description is just its JFrog link.', [
       ['Read the versions you have', 'Start of each run, per Jira project: match releases by name.', 'GET', '/rest/api/3/project/' + key + '/versions', null],
       ['Create the release', 'A new release artifact. projectId comes from GET /rest/api/3/project/' + key + ' (its id). The sync account needs Administer projects.', 'POST', '/rest/api/3/version', { name: 'Portal 2.4.1', projectId: 10001, released: true, releaseDate: '2026-11-27', description: 'https://jfrog.yourcompany/artifactory/releases-local/portal/2.4.1/' }],
@@ -328,7 +328,7 @@ function examplesPanel() {
     const text = method + ' ' + path + (body ? '\n' + JSON.stringify(body, null, 2) : '');
     return '<div class="ex-step"><div class="ex-head"><span class="time-n">' + (n + 1) + '</span><div><b>' + esc(title) + '</b><span class="hint">' + esc(when) + '</span></div><button type="button" data-copy="' + esc(text) + '">Copy</button></div><div class="ex-call"><span class="ex-m ex-' + method.toLowerCase() + '">' + method + '</span><code>' + esc(path) + '</code></div>' + (body ? '<pre class="ex-body">' + esc(JSON.stringify(body, null, 2)) + '</pre>' : '') + '</div>';
   };
-  return panel('Examples for your script', 'The Jira calls a sync script makes, in order, filled in with your settings. Every call goes to your site (https://your-site.atlassian.net) with the headers <code>Authorization: Basic base64(email:api-token)</code> and <code>Content-Type: application/json</code>. Replace <code>' + ext + '</code> with your External ID field. The template scripts/sync.mjs already makes all of these calls, and scripts/check-jira.mjs tests them against your Jira.',
+  return panel('Examples for your script', 'The Jira calls a sync script makes, in order, filled in with your settings. Every call goes to your site (https://your-site.atlassian.net) with the headers <code>Authorization: Basic base64(email:api-token)</code> and <code>Content-Type: application/json</code>. The template scripts/sync.mjs already makes all of these calls, and scripts/check-jira.mjs tests them against your Jira.',
     groups.map(([icon, title, sub, steps]) => '<details class="ex-group"><summary><span class="rs-icon" aria-hidden="true">' + icon + '</span><span><b>' + title + '</b><span class="hint">' + esc(sub) + '</span></span></summary>' + steps.map(step).join('') + '</details>').join(''));
 }
 

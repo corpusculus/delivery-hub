@@ -62,7 +62,8 @@ const since = days => new Date(Date.now() - days * DAY).toISOString();
 
 const cloud = () => {
   const url = need('JIRA_CLOUD_URL'), auth = { Authorization: 'Basic ' + Buffer.from(need('JIRA_CLOUD_EMAIL') + ':' + need('JIRA_CLOUD_TOKEN')).toString('base64') };
-  const idField = need('EXTERNAL_ID_FIELD'), api = (path, opts) => http(url, '/rest/api/3' + path, auth, opts);
+  // The original's id is kept on each copied issue as the hidden property relay.original, so no custom field is needed.
+  const api = (path, opts) => http(url, '/rest/api/3' + path, auth, opts);
   const doc = text => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
   /** A transition into the Done category, or into an open one; null when the workflow has none from here. */
   const move = async (key, category) => {
@@ -76,15 +77,15 @@ const cloud = () => {
       const out = [];
       let nextPageToken;
       do {
-        const page = await api('/search/jql', { method: 'POST', body: { jql: 'labels = "' + label + '"', fields: ['summary', 'status', 'resolutiondate', 'fixVersions', idField], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) } });
-        for (const i of page.issues ?? []) out.push({ key: i.key, extId: String(i.fields[idField] ?? ''), summary: i.fields.summary, done: i.fields.status?.statusCategory?.key === 'done', resolved: i.fields.resolutiondate ?? null, fixVersions: (i.fields.fixVersions ?? []).map(v => v.name) });
+        const page = await api('/search/jql', { method: 'POST', body: { jql: 'labels = "' + label + '"', fields: ['summary', 'status', 'resolutiondate', 'fixVersions'], properties: ['relay.original'], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) } });
+        for (const i of page.issues ?? []) out.push({ key: i.key, extId: String(i.properties?.['relay.original']?.id ?? ''), summary: i.fields.summary, done: i.fields.status?.statusCategory?.key === 'done', resolved: i.fields.resolutiondate ?? null, fixVersions: (i.fields.fixVersions ?? []).map(v => v.name) });
         nextPageToken = page.isLast ? undefined : page.nextPageToken;
       } while (nextPageToken);
       return out;
     },
     async create(source, it) {
-      const fields = { project: { key: need('CLOUD_PROJECT') }, issuetype: { name: env.CLOUD_ISSUE_TYPE || 'Task' }, summary: it.title.slice(0, 250), labels: [source.label], [idField]: it.id, description: doc('From ' + source.name + ': ' + it.url) };
-      const { key } = await api('/issue', { method: 'POST', body: { fields } });
+      const fields = { project: { key: need('CLOUD_PROJECT') }, issuetype: { name: env.CLOUD_ISSUE_TYPE || 'Task' }, summary: it.title.slice(0, 250), labels: [source.label], description: doc('From ' + source.name + ': ' + it.url) };
+      const { key } = await api('/issue', { method: 'POST', body: { fields, properties: [{ key: 'relay.original', value: { id: it.id } }] } });
       // globalId makes the link idempotent: a rerun updates it instead of adding another.
       await api('/issue/' + key + '/remotelink', { method: 'POST', body: { globalId: source.label + ':' + it.id, object: { url: it.url, title: 'Open in ' + source.name + ' (' + it.id + ')' } } });
       return key;

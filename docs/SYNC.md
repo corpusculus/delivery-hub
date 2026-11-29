@@ -4,7 +4,7 @@ Relay only reads Jira Cloud. Tasks and releases from other tools reach it throug
 that Relay plans, and Relay shows where each one comes from and whether the sync is running.
 
 ```
-Bugzilla ─┐                      ┌─ CLD-210 "Login fails"   label from-bugzilla, External ID 4512, link "Open in Bugzilla"
+Bugzilla ─┐                      ┌─ CLD-210 "Login fails"   label from-bugzilla, link "Open in Bugzilla (4512)"
           ├─ scripts/sync.mjs ──►│
 Jira Server┘   every 15 min      └─ INT-9 "Bugzilla sync"   the script records each run here (issue property relay.sync)
                                               │
@@ -31,9 +31,8 @@ Jira administrator's and security team's call (admins can restrict API tokens).
 
 **In Jira Cloud (a Jira administrator, once):**
 1. A **sync account**, e.g. `sync-bot@yourcompany`, with an [API token](https://id.atlassian.com/manage-profile/security/api-tokens). It needs to create and edit issues in the target project and edit the sync issues.
-2. A custom field **External ID** (*Short text*), on the target project's create and edit screens. Note its id, e.g. `customfield_10077` (Jira settings → Issues → Custom fields → … → the number in the URL).
-3. One **sync issue** per tool in your internal project, e.g. `INT-9 Bugzilla sync` and `INT-10 Jira Server sync`. The script records each run on it. Leave it open.
-4. The target project (e.g. `CLD`) is connected in Relay settings → Projects, and its work type is mapped under Task types, so the copied issues get planned.
+2. One **sync issue** per tool in your internal project, e.g. `INT-9 Bugzilla sync` and `INT-10 Jira Server sync`. The script records each run on it. Leave it open.
+3. The target project (e.g. `CLD`) is connected in Relay settings → Projects, and its work type is mapped under Task types, so the copied issues get planned.
 
 **In Relay (Settings → Other tools):** add each tool: name, label (`from-bugzilla`), sync issue (`INT-9`), and how often the script runs.
 
@@ -46,7 +45,6 @@ there and give it these settings as environment variables (for example in a file
 | `JIRA_CLOUD_EMAIL`, `JIRA_CLOUD_TOKEN` | the sync account and its API token | secret |
 | `CLOUD_PROJECT` | `CLD` | where new issues go |
 | `CLOUD_ISSUE_TYPE` | `Task` | default `Task` |
-| `EXTERNAL_ID_FIELD` | `customfield_10077` | |
 | `BUGZILLA_URL`, `BUGZILLA_API_KEY` | `https://bugzilla.yourcompany`, a Bugzilla API key | secret; leave out to skip Bugzilla |
 | `BUGZILLA_QUERY` | `product=Portal&component=Login` | which bugs; empty = all |
 | `BUGZILLA_SYNC_ISSUE` | `INT-9` | |
@@ -59,7 +57,7 @@ there and give it these settings as environment variables (for example in a file
 Before the first run, check the Jira side with the same settings:
 
 ```sh
-node check-jira.mjs            # read-only: login, project, permissions, External ID field, labels, versions, sync issues
+node check-jira.mjs            # read-only: login, project, permissions, labels, versions, sync issues
 node check-jira.mjs --write    # plus one round trip: a test issue and a test version, deleted again at the end
 ```
 
