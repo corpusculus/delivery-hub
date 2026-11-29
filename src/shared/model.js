@@ -21,6 +21,12 @@ export function slotCounts(slots, from, until) {
   const ahead = kinds(slots.slice(Math.max(0, from))), past = kinds(slots.slice(0, Math.max(0, until)));
   return { work: n(ahead, 'work', 'buffer'), own: n(ahead, 'protected'), open: n(ahead, 'free'), soFar: n(past, 'work', 'buffer', 'protected', 'free') };
 }
+/**
+ * Agreed dates, per Jira issue. `asked` is the Jira due date (what the project manager asks for), `promised` the Jira Team date
+ * (what the person doing the work, or the team manager, answered). The date is final when both are the same.
+ * Returns null (no date), 'asked' (no answer yet), 'open' (the two differ) or 'final'.
+ */
+export const dateStatus = t => (!t.asked && !t.promised ? null : t.asked && t.asked === t.promised ? 'final' : t.promised ? 'open' : 'asked');
 /** A timesheet entry's work is a task id, '' for internal work, or 'absence:<reason>' for time off taken. */
 export const absenceOf = task => (String(task ?? '').startsWith('absence:') ? String(task).slice(8) : null);
 /** The Jira issue that time off with this reason is logged on, or '' when none is set. */
@@ -133,6 +139,10 @@ export function createModel(settings, todayIso) {
   const leaveText = l => span(l.start, l.start + l.len - 1) + ' · ' + (l.len % spd ? hrs(l.len) : l.len / spd + ' workday' + (l.len === spd ? '' : 's'));
   const daysLate = (d, due) => Math.ceil((d - due) / spd);
   const dueText = p => (Number.isFinite(p.due) ? fmt(p.due) : 'No date');
+  /** '5 Dec' for an ISO date (any day, weekends too). */
+  const fmtIso = iso => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  /** True when a task with a final date is planned (slot `x`) to finish after it. */
+  const missesFinal = (t, x) => dateStatus(t) === 'final' && t.actual == null && !!x && x.end > (cal.dayIndex(t.asked) + 1) * spd;
 
   const effectiveWork = t => t.actual ?? t.revised ?? t.work;
   const duration = t => t.actual ?? Math.max(t.work + (t.buffer || 0), effectiveWork(t));
@@ -465,7 +475,7 @@ export function createModel(settings, todayIso) {
 
   return {
     settings, people, projects, systems, types, cal, spd, slotH, weekSlots, now,
-    fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who,
+    fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, fmtIso, missesFinal,
     effectiveWork, duration, spent, remaining, statusOf, eligible, schedule, likelySchedule, finish, startBlocker, makeDraft, applyOp, off, isHoliday, take
   };
 }

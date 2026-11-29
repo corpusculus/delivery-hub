@@ -17,4 +17,11 @@ export async function openIssue(key) {
   (await import('@forge/bridge')).router.open('/browse/' + encodeURIComponent(key));
 }
 
+/** Open a link: an https address (e.g. JFrog) in a new tab, or a Jira path such as /projects/CLD/versions/10012. */
+export async function openLink(target) {
+  if (!/^(https:\/\/|\/)/.test(target)) return;
+  if (import.meta.env.DEV) return target.startsWith('/') ? alert('In Jira this opens ' + target + '.') : void window.open(target, '_blank', 'noopener');
+  (await import('@forge/bridge')).router.open(target);
+}
+
 export const isLocal = import.meta.env.DEV;

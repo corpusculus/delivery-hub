@@ -29,6 +29,8 @@ function makeJira(as) {
     projects: (query = '') => request(route`/rest/api/3/project/search?maxResults=50&orderBy=name&query=${query}`),
     fields: () => request(route`/rest/api/3/field`),
     project: key => request(route`/rest/api/3/project/${key}`),
+    /** The project's versions (Jira releases), newest release date first. */
+    versions: async key => (await request(route`/rest/api/3/project/${key}/version?orderBy=-releaseDate&maxResults=50`)).values ?? [],
     users: query => request(route`/rest/api/3/user/search?query=${query}&maxResults=20`),
     myself: () => request(route`/rest/api/3/myself`),
     isAdmin: async () => (await request(route`/rest/api/3/mypermissions?permissions=ADMINISTER`)).permissions?.ADMINISTER?.havePermission === true,
@@ -65,7 +67,7 @@ const service = createService({ store, jira: userJira });
 const appService = createService({ store, jira: makeJira(() => api.asApp()) });
 
 const resolver = new Resolver();
-for (const name of ['getWorkspace', 'apply', 'undo', 'pushToJira', 'getSettings', 'saveSettings', 'forgetPerson', 'refresh', 'measureLoads', 'importHistory', 'jiraProjects', 'jiraFields', 'jiraWorkTypes', 'searchUsers', 'listTeams', 'addTeam', 'renameTeam', 'issuePlan'])
+for (const name of ['getWorkspace', 'apply', 'undo', 'pushToJira', 'answerDate', 'getSettings', 'saveSettings', 'forgetPerson', 'refresh', 'measureLoads', 'importHistory', 'jiraProjects', 'jiraFields', 'jiraIssues', 'jiraWorkTypes', 'searchUsers', 'listTeams', 'addTeam', 'renameTeam', 'issuePlan'])
   // The issue panel's issue comes from Forge's context, never from the browser.
   resolver.define(name, ({ payload, context }) => service.handle(name, { accountId: context.accountId, isAdmin: userJira.isAdmin, issueId: context.extension?.issue?.id }, payload));
 

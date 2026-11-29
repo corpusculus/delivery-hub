@@ -1,9 +1,10 @@
 // Relay backend logic. Storage and Jira are injected so the same code runs in Forge and in the local preview.
 // Storage keys: 'settings', 'plan' (tasks and planning records), 'history' (finished work, for estimates), 'plan-rev:N' (short-lived save claims),
+// 'releases' (Jira versions of the connected projects, read every 5 minutes), 'sync' (the last runs of scripts that copy other tools into Jira, read every 5 minutes; kept apart so it never races a plan save),
 // 'logs:YYYY-MM' (demo timesheets only — in live mode time is logged as Jira work logs), 'plan-undo' (the plan before the last change).
 // Several teams: 'teams' lists them; the first team uses the keys above, team tN the same keys prefixed 'tN:'.
-import { createModel, normalize, emptyState, applyLogOp, leaveMode, absenceOf, absenceIssue, LEAVE_REASONS, UserError, DAY_MS } from './shared/model.js';
-import { sampleSettings, sampleState, liveSettings } from './shared/defaults.js';
+import { createModel, normalize, emptyState, applyLogOp, leaveMode, absenceOf, absenceIssue, dateStatus, LEAVE_REASONS, UserError, DAY_MS } from './shared/model.js';
+import { sampleSettings, sampleState, liveSettings, sampleReleases } from './shared/defaults.js';
 import { validateSettings } from './shared/validate.js';
 import { mapIssues, historyFromIssues, mergeTasks, issueFields, projectOf, splitFields, matchValues, ignored } from './shared/jira-map.js';
 import { pastMonths, LOAD_MONTHS } from './shared/capacity.js';
@@ -235,8 +236,9 @@ function createTeamService({ store, jira, today }) {
     const period = rangeFor(range, ctx.today);
     const { logs, warning } = await timesheets(settings, state, period);
     state.logs = logs;
-    const undo = me.access === 'team' ? await store.get('plan-undo') : null;
-    return { settings, state: await redact(state, me, createModel(settings, ctx.today)), me, today: ctx.today, range: period, timeInJira: liveTime(settings), undo: undo?.rev === state.rev ? undo.what : null, logsWarning: warning };
+    const undo = me.access === 'team' ? await store.get('plan-undo') : null, sync = me.access === 'team' && settings.sources?.length ? (await store.get('sync')) ?? [] : [];
+    const releases = settings.demo ? sampleReleases(settings, ctx.today) : (await store.get('releases')) ?? [];
+    return { settings, state: await redact(state, me, createModel(settings, ctx.today)), me, today: ctx.today, range: period, timeInJira: liveTime(settings), undo: undo?.rev === state.rev ? undo.what : null, logsWarning: warning, sync, releases };
   }
 
   function authorize(me, op, model, state, settings) {
@@ -276,7 +278,7 @@ function createTeamService({ store, jira, today }) {
   }
 
   /** What Relay reads from Jira: connected projects, their filters, other projects and the time issues. Only admins change it. */
-  const jiraScope = s => JSON.stringify([s.projects.map((p, i) => [i, p.jiraKey || '', p.jql || '']).filter(([, k, q]) => k || q), s.general.loadProjects || '', s.general.internalIssue || '', s.general.absenceIssues ?? {}]);
+  const jiraScope = s => JSON.stringify([s.projects.map((p, i) => [i, p.jiraKey || '', p.jql || '']).filter(([, k, q]) => k || q), s.general.loadProjects || '', s.general.internalIssue || '', s.general.absenceIssues ?? {}, (s.sources ?? []).map(x => x.issue)]);
   const activeProjects = settings => settings.projects.map((p, i) => ({ ...p, i })).filter(p => p.jiraKey && !p.archived);
 
   /** Read open issues of all connected projects and merge them into the plan. Saves nothing unless every page succeeded. */
@@ -299,6 +301,33 @@ function createTeamService({ store, jira, today }) {
     createModel(settings, day).schedule(next);
     if (by !== 'Automatic refresh') logChange(next, by, 'Refreshed from Jira: ' + tasks.length + ' issues planned, ' + unmapped.length + ' need mapping');
     await savePlan(next, settings, day, state.rev);
+  }
+
+  /**
+   * Last run of each sync script: the script writes the issue property `relay.sync` ({ at, created, updated, closed, conflicts, errors, note })
+   * on its sync issue at the end of every run (scripts/sync.mjs). Read every 5 minutes, so a script that stopped shows as late.
+   */
+  async function readSync(settings) {
+    const sources = (settings.sources ?? []).filter(x => x.issue);
+    if (!sources.length || !jira) return;
+    const found = new Map((await jira.search({ jql: 'key in (' + sources.map(x => '"' + x.issue + '"').join(',') + ')', fields: ['summary'], properties: ['relay.sync'], maxResults: sources.length })).issues?.map(i => [i.key, i.properties?.['relay.sync'] ?? null]) ?? []);
+    const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+    await store.set('sync', sources.map(x => {
+      const r = found.get(x.issue);
+      if (!found.has(x.issue)) return { name: x.name, issue: x.issue, every: x.every, problem: 'Relay cannot see ' + x.issue + '.' };
+      if (!r || Number.isNaN(Date.parse(r.at))) return { name: x.name, issue: x.issue, every: x.every, problem: 'No run recorded yet.' };
+      return { name: x.name, issue: x.issue, every: x.every, at: new Date(r.at).toISOString(), created: num(r.created), updated: num(r.updated), closed: num(r.closed), conflicts: num(r.conflicts), errors: num(r.errors), note: String(r.note ?? '').slice(0, 200) };
+    }));
+  }
+
+  /** Jira versions (releases) of the connected projects, for the Releases page. A version's description may hold a link, e.g. to the build in JFrog. */
+  async function readReleases(settings) {
+    if (!jira) return;
+    const out = [];
+    for (const key of [...new Set(activeProjects(settings).map(p => p.jiraKey))].slice(0, 30))
+      for (const v of await jira.versions(key))
+        if (!v.archived) out.push({ id: String(v.id), key, p: settings.projects.findIndex(p => p.jiraKey === key && !p.archived), name: String(v.name ?? '').slice(0, 100), date: String(v.releaseDate ?? '').slice(0, 10), released: !!v.released, url: String(v.description ?? '').match(/https:\/\/\S+/)?.[0]?.slice(0, 500) ?? '' });
+    await store.set('releases', out);
   }
 
   /** Keys of the other Jira projects whose work counts as load; a connected project is planned, so it is left out here. */
@@ -408,15 +437,17 @@ function createTeamService({ store, jira, today }) {
       const { settings, state } = await load(ctx.today);
       const t = !settings.demo && state.tasks.find(t => t.id === 'jira-' + ctx.issueId);
       if (!t) return { planned: false };
-      const M = createModel(settings, ctx.today), plan = M.schedule(state), x = plan.get(t.id), p = M.projects[t.p];
+      const M = createModel(settings, ctx.today), plan = M.schedule(state), x = plan.get(t.id), p = M.projects[t.p], likely = { end: Math.min(M.likelySchedule(state).get(t.id).end, x.end) }; // the no-buffer run can place a task later
+      const ds = dateStatus(t), iso = d => (d ? M.fmtIso(d) : '');
       return {
+        src: t.src ?? '', likely: M.fmt(likely.end - 1), latest: M.fmt(x.end - 1), asked: iso(t.asked), promised: iso(t.promised), dateStatus: ds, missesFinal: M.missesFinal(t, x),
         planned: true, status: M.statusOf(t), owner: M.who(x.who).name, window: M.span(x.start, x.end - 1),
         work: M.hrs(M.effectiveWork(t)), buffer: M.hrs(M.duration(t) - M.effectiveWork(t)), waiting: t.wait ? (t.wait.shared ? t.wait.reason : 'Waiting') : '',
         project: p?.name ?? '', projectForecast: M.fmt(M.finish(state, plan, t.p)), due: p ? M.dueText(p) : ''
       };
     },
 
-    /** Team manager: set the Jira assignee to the planned owner, or the Jira due date to the forecast finish. */
+    /** Team manager: set the Jira assignee to the planned owner. (The Jira due date is the project manager's: see answerDate.) */
     async pushToJira(ctx, { taskId, field, range }) {
       const { settings, state } = await load(ctx.today);
       const me = identify(settings, ctx.accountId);
@@ -431,20 +462,44 @@ function createTeamService({ store, jira, today }) {
         await jira.updateIssue(t.key, { assignee: { accountId: person.accountId } });
         t.assignee = { id: person.accountId, name: person.name };
         logChange(next, me.name, t.key + ': Jira assignee set to ' + person.name);
-      } else if (field === 'duedate') {
-        if (!Number.isFinite(x.end)) throw new UserError('This task has no forecast yet.');
-        const due = model.cal.isoOfDay(Math.floor((x.end - 1) / model.spd));
-        await jira.updateIssue(t.key, { duedate: due });
-        logChange(next, me.name, t.key + ': Jira due date set to ' + due);
       } else throw new UserError('Unknown Jira update.');
       await savePlan(next, settings, ctx.today, state.rev);
       return workspace(ctx, undefined, range);
     },
 
+    /**
+     * The person planned for a task, or the team manager, answers the date the project manager asked for (the Jira due date):
+     * the same date confirms it, another date proposes it. Live: written to the Jira Team date field, with a comment that mentions
+     * the project's managers, so the conversation stays on the issue. Demo: kept in the plan only.
+     */
+    async answerDate(ctx, { taskId, date, note, demo, range }) {
+      const { settings, state } = await load(ctx.today), me = identify(settings, ctx.accountId, demo);
+      const model = createModel(settings, ctx.today), x = model.schedule(state).get(taskId), next = structuredClone(state), t = next.tasks.find(t => t.id === taskId);
+      if (!t || !x || t.actual != null) throw new UserError('This task is no longer open in the plan.');
+      if (me?.access !== 'team' && !(me?.access === 'member' && x.who === me.person)) throw new UserError('Only the person planned for this task, or the team manager, can answer its date.');
+      if (!ISO.test(String(date)) || Number.isNaN(Date.parse(date))) throw new UserError('Choose a date.');
+      const why = String(note ?? '').trim().slice(0, 300), confirm = date === t.asked;
+      const text = me.name + (confirm ? ' confirms ' + model.fmtIso(date) : ' proposes ' + model.fmtIso(date) + (t.asked ? ' instead of ' + model.fmtIso(t.asked) : '')) + (why ? ': ' + why : '') + '.';
+      let warning = '';
+      if (liveTime(settings)) {
+        const field = settings.general.teamDateField;
+        if (!t.key) throw new UserError('Dates are agreed on Jira issues only.');
+        if (!field) throw new UserError('Ask a Jira administrator to choose the Team date field in Relay settings first.');
+        await jira.updateIssue(t.key, { [field]: date });
+        const ids = settings.people.filter(p => p.access === 'pm' && !p.archived && p.accountId && p.pmProjects.includes(t.p)).map(p => p.accountId);
+        const body = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [...ids.flatMap(id => [{ type: 'mention', attrs: { id } }, { type: 'text', text: ' ' }]), { type: 'text', text: 'Team date: ' + text }] }] };
+        try { await jira.addComment(t.key, body); } catch (e) { console.error('comment', t.key, e); warning = 'The Team date is saved in Jira, but the comment could not be added.'; }
+      }
+      t.promised = date;
+      logChange(next, me.name, (t.key ? t.key + ' · ' : '') + t.name + ' · ' + text);
+      await savePlan(next, settings, ctx.today, state.rev);
+      return { ...(await workspace(ctx, demo, range)), ...(warning ? { warning } : {}) };
+    },
+
     async getSettings(ctx) {
       const { settings, state } = await load(ctx.today);
       await configure(ctx, settings);
-      return { settings, admin: await ctx.isAdmin(), completed: state.completed, unmapped: state.unmapped, unmappedTotal: state.unmappedTotal ?? state.unmapped.length, refreshedAt: state.refreshedAt ?? null, today: ctx.today, jira: !!jira };
+      return { settings, sync: (await store.get('sync')) ?? [], admin: await ctx.isAdmin(), completed: state.completed, unmapped: state.unmapped, unmappedTotal: state.unmappedTotal ?? state.unmapped.length, refreshedAt: state.refreshedAt ?? null, today: ctx.today, jira: !!jira };
     },
 
     async saveSettings(ctx, { settings: input, switchMode }) {
@@ -497,6 +552,8 @@ function createTeamService({ store, jira, today }) {
       const { settings, state } = await load(ctx.today);
       const me = identify(settings, ctx.accountId);
       await doRefresh(settings, state, ctx.today, await jiraProjectsFor(ctx, settings, me), me?.name ?? 'Admin');
+      await readSync(settings).catch(e => console.error('readSync', e));
+      await readReleases(settings).catch(e => console.error('readReleases', e));
       return workspace(ctx, undefined, range);
     },
 
@@ -545,6 +602,15 @@ function createTeamService({ store, jira, today }) {
     },
 
     /** Jira custom fields, to split a shared Jira project by one of them. */
+    /** Open issues of one Jira project (with the caller's access), to choose where time off and internal work are logged. */
+    async jiraIssues(ctx, { project } = {}) {
+      await configure(ctx, await settingsOf());
+      if (!jira) return { issues: [] };
+      if (!/^[A-Z][A-Z0-9_]{0,19}$/.test(String(project ?? ''))) throw new UserError('Choose a Jira project.');
+      const issues = await searchAll('project = "' + project + '" AND statusCategory != Done ORDER BY key ASC', ['summary'], 100);
+      return { issues: issues.map(i => ({ key: i.key, summary: String(i.fields?.summary ?? '').slice(0, 80) })) };
+    },
+
     async jiraFields(ctx) {
       await configure(ctx, await settingsOf());
       if (!jira) return { fields: [] };
@@ -599,6 +665,8 @@ function createTeamService({ store, jira, today }) {
       changed = !!(await jira.search({ jql: scope + ' AND updated >= -' + (minutes + 1) + 'm', fields: ['id'], maxResults: 1 })).issues?.length;
     }
     if (changed) await doRefresh(settings, state, day, active, 'Automatic refresh');
+    await readSync(settings).catch(e => console.error('readSync', e));
+    await readReleases(settings).catch(e => console.error('readReleases', e));
     // Monthly loads are measured once a month, after it closes. shortcut: a failing measurement retries every 5 minutes; fine while it is rare.
     if (loadsStale(settings, state, day)) await saveLoads(settings, (await load(day)).state, day, 'Automatic refresh').catch(e => console.error('measureLoads', e));
     return changed ? { refreshed: true } : { skipped: true };

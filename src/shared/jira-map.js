@@ -4,8 +4,8 @@ import { estimate, multiplier, toSlots } from './estimate.js';
 const list = s => String(s || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
 
 export function issueFields(settings) {
-  const f = ['summary', 'project', 'issuetype', 'components', 'labels', 'assignee', 'timeoriginalestimate', 'issuelinks', 'timespent', 'resolutiondate', ...splitFields(settings)];
-  return settings.general.storyPointsField ? [...f, settings.general.storyPointsField] : f;
+  const g = settings.general;
+  return ['summary', 'project', 'issuetype', 'components', 'labels', 'assignee', 'timeoriginalestimate', 'issuelinks', 'timespent', 'resolutiondate', 'duedate', ...splitFields(settings), g.storyPointsField, g.teamDateField].filter(Boolean);
 }
 
 /** Custom fields that split a shared Jira project, tell task types apart or switch on factors; they must be read with each issue. */
@@ -93,11 +93,13 @@ export function mapIssues(issues, settings, completed, todayIso) {
     const factors = issueFactors(settings, f);
     const est = estimate(settings, { type, p, s, factors, originalEstimateSec: f.timeoriginalestimate, storyPoints: Number(f[g.storyPointsField]) || 0 }, completed, todayIso);
     const blockers = (f.issuelinks || []).filter(l => l.type?.name?.toLowerCase() === linkType && l.inwardIssue).map(l => 'jira-' + l.inwardIssue.id);
-    const prefer = f.assignee ? person(f.assignee.accountId) : -1;
+    const labels = (f.labels ?? []).map(l => String(l).toLowerCase()), src = (settings.sources ?? []).find(x => labels.includes(x.label))?.name;
+    const prefer = f.assignee ? person(f.assignee.accountId) : -1, asked = String(f.duedate ?? '').slice(0, 10), promised = g.teamDateField ? String(f[g.teamDateField] ?? '').slice(0, 10) : '';
     tasks.push({
       id: 'jira-' + issue.id, key: issue.key, name: base.summary || issue.key, p, s, type, factors,
       work: Math.max(1, toSlots(est.hours, g.slotHours)), buffer: toSlots(est.buffer, g.slotHours), source: est.source,
-      deps: blockers, ready: 0, assignee: f.assignee ? { id: f.assignee.accountId, name: f.assignee.displayName } : null, ...(prefer >= 0 ? { prefer } : {})
+      deps: blockers, ready: 0, assignee: f.assignee ? { id: f.assignee.accountId, name: f.assignee.displayName } : null, ...(prefer >= 0 ? { prefer } : {}),
+      ...(asked ? { asked } : {}), ...(promised ? { promised } : {}), ...(src ? { src } : {})
     });
   }
   return { tasks, unmapped };

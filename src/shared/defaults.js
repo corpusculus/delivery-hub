@@ -5,7 +5,7 @@ import { multiplier } from './estimate.js';
 export const GENERAL = {
   workdayHours: 8, slotHours: 4, dayStartHour: 8, planStart: '2026-11-30',
   estimatePercentile: 70, bufferPercentile: 90, minSamples: 3, historyMonths: 12,
-  storyPointsField: 'customfield_10016', blockLinkType: 'Blocks', internalIssue: '',
+  storyPointsField: 'customfield_10016', teamDateField: '', blockLinkType: 'Blocks', internalIssue: '',
   memberLeave: 'off', startStatus: '', doneStatus: '', notifyChanges: false, absenceToJira: false, absenceIssues: {},
   targetUtilization: 85, loadDefault: 40, loadProjects: ''
 };
@@ -85,6 +85,11 @@ export function sampleState(settings) {
   // Jira assignees in the demo: one agrees with the plan, one differs, to show the warning.
   tasks.find(t => t.id === 'a0').assignee = { id: null, name: 'Ana Silva' };
   tasks.find(t => t.id === 'a1').assignee = { id: null, name: 'Ana Silva' };
+  // Agreed dates: one final, one asked and not answered yet, one where the team proposed later.
+  const iso = n => calendar(settings.general).isoOfDay(n);
+  Object.assign(tasks.find(t => t.id === 'b0'), { asked: iso(9), promised: iso(9) });
+  Object.assign(tasks.find(t => t.id === 'a4'), { asked: iso(4) });
+  Object.assign(tasks.find(t => t.id === 'a6'), { asked: iso(6), promised: iso(9) });
   tasks.find(t => t.id === 'a3').wait = { who: 3, reason: 'Customer to enable access to the test environment.', shared: true };
   // Fictional finished work so the history-based estimator has something to learn from.
   const completed = [];
@@ -113,4 +118,11 @@ export function sampleState(settings) {
     privateTime: settings.people.map((_, who) => ({ id: 'f' + who, who, start: d([4, 3, 4, 2, 2][who]), len: d(1), name: ['Design review notes', 'Tooling improvements', 'Data quality checks', 'Interface research', 'Maintenance backlog'][who] })),
     notes: { 0: 'The customer would like to attend the integration test. Timing is still open.' }
   };
+}
+
+/** Fictional Jira versions for the demo's Releases page: a few released ones with a JFrog link, and some coming up. */
+export function sampleReleases(settings, todayIso) {
+  const day = n => new Date(Date.parse(todayIso) + n * 86400000).toISOString().slice(0, 10);
+  const r = (p, name, at, released) => ({ id: p + name, key: 'DEMO', p, name, date: day(at), released, url: released ? 'https://jfrog.example.com/ui/repos/tree/General/releases-local/' + settings.projects[p].name.toLowerCase() + '/' + name.split(' ').pop() : '' });
+  return [r(0, 'Atlas 3.2.0', -3, true), r(1, 'Beacon 1.8.1', -10, true), r(0, 'Atlas 3.1.4', -24, true), r(2, 'Cedar 2.0.0', -38, true), r(1, 'Beacon 1.9.0', 9, false), r(0, 'Atlas 3.3.0', 23, false), r(3, 'Delta 0.9.0', -2, false)];
 }

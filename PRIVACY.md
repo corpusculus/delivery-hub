@@ -1,6 +1,6 @@
 # Team Planner Relay — Privacy Policy
 
-Last updated: 27 November 2026
+Last updated: 29 November 2026
 
 Team Planner Relay ("the app") is a free, open-source (MIT) planning app for Jira Cloud, built and run on Atlassian Forge.
 It is made by Vedran Vukosav as a private individual ("the developer").
@@ -16,7 +16,7 @@ It is made by Vedran Vukosav as a private individual ("the developer").
 
 The app reads Jira issues from the projects an administrator connected: when a team manager presses *Refresh* (with that
 person's Jira access) and automatically every few minutes when issues changed (with the app's access). It reads issue key, summary, type, components,
-labels, assignee, original estimate, story points, issue links, time spent and resolution date. For timesheets it reads the
+labels, assignee, original estimate, story points, issue links, time spent, resolution date, due date and (if set up) the Team date field. It reads the versions (releases) of the connected projects: name, date, released or not, and a link in the description. If other tools are set up, it also reads the run summary (time and counts) that your own sync script records on its sync issues; the app never connects to those tools itself. For timesheets it reads the
 work logs team members logged on those issues. When an administrator adds team members, the app searches Jira users by name.
 
 ## What the app stores
@@ -28,7 +28,7 @@ In Forge storage, inside your installation:
 - **Estimation history:** hours spent on finished tasks and their estimates. For tasks finished in Relay it also records who finished them, for the team manager's estimate accuracy report.
 
 Timesheets are not stored by the app: time is logged as Jira work logs, which Jira stores and controls. The app only writes to Jira
-when a person logs, edits or deletes their own time, or a team manager sets an issue's assignee or due date. If an administrator turns
+when a person logs, edits or deletes their own time, a team manager sets an issue's assignee, or someone confirms or proposes an issue's date (the Team date field, with a comment naming the person, the date and their optional reason). If an administrator turns
 them on, it also moves an issue's status when work starts or finishes, and comments on issues whose planned owner or finish date changed;
 these comments name the planned people and dates only, never absences or private time. If time off in Jira is turned on, a person's
 time off becomes their own work logs on the issues the administrator chose; anyone who can see those issues sees the hours, and the

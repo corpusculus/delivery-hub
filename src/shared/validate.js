@@ -65,7 +65,8 @@ export function validateSettings(input, prev) {
     loadDefault: num(gi.loadDefault ?? 40, 0, 2000, 'Default monthly load'),
     // Other Jira projects whose open issues assigned to team members count as load (not planned by Relay).
     loadProjects: [...new Set(String(gi.loadProjects ?? '').split(',').map(k => k.trim().toUpperCase()).filter(Boolean))].map(k => (/^[A-Z][A-Z0-9_]{0,19}$/.test(k) ? k : fail('Other Jira projects: ' + k + ' is not a project key.'))).slice(0, 50).join(', '),
-    storyPointsField: /^[a-zA-Z0-9_]{0,40}$/.test(gi.storyPointsField ?? '') ? (gi.storyPointsField ?? '') : fail('Story points field must look like customfield_10016.')
+    storyPointsField: /^[a-zA-Z0-9_]{0,40}$/.test(gi.storyPointsField ?? '') ? (gi.storyPointsField ?? '') : fail('Story points field must look like customfield_10016.'),
+    teamDateField: /^(customfield_\d{1,10})?$/.test(gi.teamDateField ?? '') ? (gi.teamDateField ?? '') : fail('Team date field must look like customfield_10050.')
   };
   const systems = arr(s.systems, 50, 'Systems').map((x, i) => str(x, 40, 'System ' + (i + 1)));
   const sizes = arr(s.sizes, 10, 'Size levels').map((z, i) => ({ id: str(z.id, 8, 'Size code ' + (i + 1)), name: str(z.name, 30, 'Size name ' + (i + 1)), multiplier: num(z.multiplier, 0.1, 10, 'Size multiplier') }));
@@ -130,5 +131,11 @@ export function validateSettings(input, prev) {
       if ((prev[k]?.length ?? 0) > ({ systems, types, people, projects })[k].length) fail('Entries in ' + label + ' cannot be deleted. Archive them instead.');
   }
   const holidays = [...new Set(arr(s.holidays ?? [], 300, 'Holidays').map(d => isoDate(d, 'Holiday') || fail('Holiday needs a date.')))].sort();
-  return { demo, general, systems, types, sizes, defaultSize, factors, holidays, people, projects };
+  // Other tools (e.g. Bugzilla) a script copies into Jira: issues with the label come from it; the sync issue carries the script's last run.
+  const sources = arr(s.sources ?? [], 10, 'Other tools').map((x, i) => {
+    const label = str(x?.label, 60, 'Label of tool ' + (i + 1), false).toLowerCase(); // empty for a tool that makes releases, not issues (JFrog)
+    if (label && !/^[\w-]+$/.test(label)) fail('Label of tool ' + (i + 1) + ' may only hold letters, digits, - and _.');
+    return { name: str(x?.name, 40, 'Name of tool ' + (i + 1)), label, issue: issueKey(x?.issue, 'Sync issue of tool ' + (i + 1)), every: num(x?.every ?? 15, 1, 1440, 'Sync interval of tool ' + (i + 1), true) };
+  });
+  return { demo, general, systems, types, sizes, defaultSize, factors, holidays, people, projects, sources };
 }

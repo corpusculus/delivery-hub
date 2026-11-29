@@ -15,7 +15,7 @@ It was written by a team member as a private, free contribution under the MIT li
 | Permission | Why |
 |---|---|
 | `read:jira-work` | Read issues and work logs of the projects you connect (and, if set, open issues assigned to the team in other projects you list), and check which issues a PM may see |
-| `write:jira-work` | Log time as Jira work logs; when a team manager asks, set an issue's assignee or due date |
+| `write:jira-work` | Log time as Jira work logs; when a team manager asks, set an issue's assignee; when someone confirms or proposes a date, set the issue's Team date and comment on it |
 | `read:jira-user` | Find people when adding team members; check that the caller is a Jira admin for the settings page |
 | `storage:app` | Store planning data (assignments, estimates, timesheets) in Forge storage inside this installation |
 
@@ -24,7 +24,8 @@ The app is eligible for Atlassian's *Runs on Atlassian* program: it runs and sto
 **What Relay changes in Jira**, and only when someone acts in Relay:
 - *Log time* adds, edits or deletes the person's own Jira work log. Time is logged only in Jira.
 - Optional, off until an admin sets it: members record time off they have taken as work logs on issues you choose (for example an internal `ABS` project), so it stays apart from customer work.
-- *Set Jira assignee* and *Set Jira due date* (team manager only) update that one issue.
+- *Set Jira assignee* (team manager only) updates that one issue.
+- *Confirm* or *Propose a date* (the person planned for the issue, or the team manager) sets the issue's **Team date** field and adds a comment that mentions the project's managers.
 - Optional, off until an admin sets it in Relay settings: starting or finishing a task moves its issue to a chosen status,
   and a plan change that gives an issue a new owner or a later finish adds a comment that mentions the people concerned.
 It changes nothing else. Every change is made as the person who acted, so Jira's own permissions apply.
@@ -72,7 +73,10 @@ A sandbox or test site is a good first stop.
    One Jira project used for several customers or products (e.g. a support project split by component)? Connect it once per Relay project. In each, choose *Split by* (Components, or a Jira field such as a custom *Project* field) and the values it takes. Issues go to the project whose value they carry, with that project's lead and backup; one project may leave the values empty to take the rest. If the field exists on one work type only (e.g. *Work order*), set *Only for work type*: other work types go to the project that takes the rest, or are ignored when listed as ignored work types. The *Overview* at the top of Projects shows each Jira project, how it is split, and the lead, backup and project managers.
 4. **Task types:** the *Jira work types* table lists the work types your connected projects use; choose the Relay task type each is planned as, or create one from it. Components and labels can narrow a type further. Under *Estimation → Complexity factors* a factor can switch on from a Jira field value, e.g. *Production ×2* for the production systems of a *System* field.
 5. Optional, for the **Capacity** page: on a support project choose a *Monthly load* (measured from logged hours, or fixed hours), and under *Calendar → Monthly capacity* list other Jira projects whose work assigned to the team should count.
-6. Save, then press *Refresh from Jira now*. From then on the team manager can change the team's people, projects and rules from **Settings** in the planner, without a Jira admin; switching between demo and live data, adding teams, and choosing which Jira projects, JQL filters, other projects and time issues Relay reads stay with Jira admins (the 5-minute refresh reads them with the app's own access). Issues that can't be matched are listed under *Needs mapping*.
+6. Optional, for **time not charged to customers**: create one Jira project (e.g. `INT`) with one open issue per kind (Time off, Sick leave, Training, Internal work). Do not connect it under Projects. In *Time off & internal*, choose that project and pick the issue for each kind. Everyone on the team needs *Browse projects* and *Work on issues* in it; restrict who else can browse it, since sick leave is health data.
+7. Optional, for **agreed dates**: create a Jira custom field of type *Date picker* named **Team date**, add it to the screens of the connected projects, and enter its id (e.g. `customfield_10050`) under *Estimation → Team date field*. The project manager asks for a date with the issue's **Due date**; the person doing the work (or the team manager) confirms it or proposes another in Relay, which sets the Team date. The date is final when the two are the same. The Jira issue panel shows both, with Relay's forecast.
+8. Optional, for **tasks and releases from other tools** (Bugzilla, a Jira Server, JFrog): see [docs/SYNC.md](docs/SYNC.md). A sync script you run copies them into a connected project; Relay itself never connects to those tools.
+9. Save, then press *Refresh from Jira now*. From then on the team manager can change the team's people, projects and rules from **Settings** in the planner, without a Jira admin; switching between demo and live data, adding teams, and choosing which Jira projects, JQL filters, other projects and time issues Relay reads stay with Jira admins (the 5-minute refresh reads them with the app's own access). Issues that can't be matched are listed under *Needs mapping*.
 
 ## Support and privacy
 

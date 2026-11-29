@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createModel, normalize, applyLogOp, slotCounts } from '../src/shared/model.js';
+import { createModel, normalize, applyLogOp, slotCounts, dateStatus } from '../src/shared/model.js';
 import { estimate, percentile } from '../src/shared/estimate.js';
 import { sampleSettings, sampleState, liveSettings, GENERAL } from '../src/shared/defaults.js';
 import { mapIssues, mergeTasks, matchType, historyFromIssues, projectOf, issueFields, workTypeOf, assignWorkType, issueFactors } from '../src/shared/jira-map.js';
@@ -204,6 +204,32 @@ describe('jira mapping', () => {
     ], s, [], TODAY);
     expect(tasks.map(t => [t.id, t.s, t.deps, t.prefer])).toEqual([['jira-1', 1, [], 0], ['jira-2', 2, ['jira-1'], undefined]]);
     expect(unmapped.map(u => u.key)).toEqual(['PIL-3', 'PIL-4']);
+  });
+
+  it('reads the asked date (Jira due date) and the Team date; final when they match', () => {
+    const s = live();
+    s.general.teamDateField = 'customfield_10050';
+    expect(issueFields(s)).toEqual(expect.arrayContaining(['duedate', 'customfield_10050']));
+    const [a, b, c] = mapIssues([
+      issue('1', { components: [{ name: 'Integration' }], duedate: '2026-12-04' }),
+      issue('2', { components: [{ name: 'Integration' }], duedate: '2026-12-04', customfield_10050: '2026-12-09' }),
+      issue('3', { components: [{ name: 'Integration' }], duedate: '2026-12-04', customfield_10050: '2026-12-04' })
+    ], s, [], TODAY).tasks;
+    expect([a, b, c].map(dateStatus)).toEqual(['asked', 'open', 'final']);
+    expect(dateStatus({})).toBe(null);
+    const M = createModel(s, TODAY), day = d => M.cal.dayIndex(d) * M.spd;
+    expect(M.missesFinal(c, { end: day('2026-12-04') + M.spd })).toBe(false); // finishes on the day
+    expect(M.missesFinal(c, { end: day('2026-12-07') + 1 })).toBe(true);
+    expect(M.missesFinal(b, { end: day('2026-12-30') })).toBe(false); // not final: nothing to miss
+  });
+
+  it('marks tasks copied from other tools by their label', () => {
+    const s = live();
+    s.sources = [{ name: 'Bugzilla', label: 'from-bugzilla', issue: 'INT-9', every: 15 }];
+    const [a, b] = mapIssues([issue('1', { components: [{ name: 'Integration' }], labels: ['From-Bugzilla'] }), issue('2', { components: [{ name: 'Integration' }] })], s, [], TODAY).tasks;
+    expect([a.src, b.src]).toEqual(['Bugzilla', undefined]);
+    expect(validateSettings({ ...s, sources: [{ name: 'Bugzilla', label: 'From-Bugzilla', issue: 'int-9', every: 15 }] }).sources).toEqual([{ name: 'Bugzilla', label: 'from-bugzilla', issue: 'INT-9', every: 15 }]);
+    expect(() => validateSettings({ ...s, sources: [{ name: 'X', label: 'has space', issue: '', every: 15 }] })).toThrow(/Label of tool 1/);
   });
 
   it('keeps Relay progress across refreshes', () => {
@@ -664,6 +690,58 @@ describe('service', () => {
     const [entry] = applyLogOp([], { kind: 'log', entry: { id: 'entry-0002', task: 'absence:Vacation', date: '2026-11-25', minutes: 480 } }, { person: 0 }, tasks);
     expect(entry).toMatchObject({ absence: 'Vacation', task: null, p: null });
     expect(() => applyLogOp([], { kind: 'log', entry: { id: 'entry-0003', task: 'absence:Party', date: '2026-11-25', minutes: 60 } }, { person: 0 }, tasks)).toThrow(/kind of time off/);
+  });
+
+  it('lets the person planned for a task, or the team manager, confirm or propose its date in Jira', async () => {
+    const store = await jiraStore(), updates = [], comments = [];
+    const s = await store.get('settings'); s.people[2].accountId = 'pia'; await store.set('settings', s); // Pia is PM of project 0
+    const plan = await store.get('plan'); plan.tasks[0].asked = '2026-12-04'; await store.set('plan', plan);
+    const jira = { search: async () => ({ issues: [], isLast: true }), worklogs: async () => [], updateIssue: async (...a) => updates.push(a), addComment: async (...a) => comments.push(a) };
+    const svc = createService({ store, jira, today: () => TODAY });
+    const answer = (who, date, note) => svc.handle('answerDate', ctx(who), { taskId: 'jira-100', date, note });
+    expect((await answer('ana', '2026-12-04')).error).toMatch(/Team date field/); // not set up yet
+    await setGeneral(store, { teamDateField: 'customfield_10050' });
+    expect((await answer('pia', '2026-12-04')).error).toMatch(/person planned/); // a PM answers in Jira, with the due date
+    expect((await answer('ana', 'soon')).error).toMatch(/Choose a date/);
+    const owner = (await svc.handle('getWorkspace', ctx('max'), {})).state.tasks.find(t => t.id === 'jira-100'); // planned for Ana (lead)
+    expect(owner).toBeTruthy();
+    await answer('ana', '2026-12-09', 'test system is booked until then');
+    expect(updates.at(-1)).toEqual(['PA-1', { customfield_10050: '2026-12-09' }]);
+    const said = comments.at(-1)[1].content[0].content;
+    expect(said[0]).toEqual({ type: 'mention', attrs: { id: 'pia' } });
+    expect(said.at(-1).text).toBe('Team date: Ana Silva proposes 9 Dec instead of 4 Dec: test system is booked until then.');
+    expect((await store.get('plan')).tasks[0].promised).toBe('2026-12-09');
+    await answer('max', '2026-12-04'); // the team manager may answer too
+    expect(comments.at(-1)[1].content[0].content.at(-1).text).toBe('Team date: Max Lead confirms 4 Dec.');
+    expect(dateStatus((await store.get('plan')).tasks[0])).toBe('final');
+    expect((await svc.handle('pushToJira', ctx('max'), { taskId: 'jira-100', field: 'duedate' })).error).toMatch(/Unknown Jira update/); // the due date is the PM's
+  });
+
+  it('lists open issues of the internal Jira project, for admins and the team manager', async () => {
+    const store = await jiraStore(), jql = [];
+    const jira = { search: async b => (jql.push(b.jql), { issues: [{ key: 'INT-1', fields: { summary: 'Time off' } }], isLast: true }) };
+    const svc = createService({ store, jira, today: () => TODAY });
+    expect((await svc.handle('jiraIssues', ctx('ana'), { project: 'INT' })).error).toMatch(/administrators/);
+    expect((await svc.handle('jiraIssues', ctx('max'), { project: 'INT" OR 1=1' })).error).toMatch(/Choose a Jira project/);
+    expect(await svc.handle('jiraIssues', ctx('max'), { project: 'INT' })).toEqual({ issues: [{ key: 'INT-1', summary: 'Time off' }] });
+    expect(jql).toEqual(['project = "INT" AND statusCategory != Done ORDER BY key ASC']);
+  });
+
+  it('reads each sync script\'s last run every 5 minutes, for the team manager only', async () => {
+    const store = await jiraStore(), st = await store.get('settings');
+    st.sources = [{ name: 'Bugzilla', label: 'from-bugzilla', issue: 'INT-9', every: 15 }, { name: 'Jira Server', label: 'from-jira-server', issue: 'INT-10', every: 15 }];
+    await store.set('settings', st);
+    const jira = { worklogs: async () => [], search: async b => (b.properties
+      ? { issues: [{ key: 'INT-9', properties: { 'relay.sync': { at: '2026-11-26T10:00:00Z', created: 3, updated: '5', closed: 1, errors: 0, note: 'ok' } } }] }
+      : { issues: [], isLast: true }) };
+    const svc = createService({ store, jira, today: () => TODAY });
+    await svc.autoRefresh(Date.parse('2026-11-26T10:05:00Z'));
+    expect(await store.get('sync')).toEqual([
+      { name: 'Bugzilla', issue: 'INT-9', every: 15, at: '2026-11-26T10:00:00.000Z', created: 3, updated: 5, closed: 1, conflicts: 0, errors: 0, note: 'ok' },
+      { name: 'Jira Server', issue: 'INT-10', every: 15, problem: 'Relay cannot see INT-10.' }
+    ]);
+    expect((await svc.handle('getWorkspace', ctx('max'), {})).sync).toHaveLength(2);
+    expect((await svc.handle('getWorkspace', ctx('ana'), {})).sync).toEqual([]);
   });
 
   it('sets the Jira assignee to the planned owner', async () => {

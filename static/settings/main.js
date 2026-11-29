@@ -21,7 +21,7 @@ else {
     '<dialog id="modal" aria-labelledby="dialogTitle"><div class="modalhead"><h2 id="dialogTitle"></h2><button class="close" id="close" aria-label="Close dialog">×</button></div><div id="body" class="content"></div></dialog>';
 }
 
-let teams = [], saved, s, meta, dirty = false, tab = 'start', openCards = new Set(), jiraProjects = [], jiraFields = [], jiraWork = { list: [], failed: [] }, projectQuery = '', search = { target: null, query: '', users: [] }, trial = { type: 0, p: 0, s: 0 };
+let teams = [], saved, s, meta, dirty = false, tab = 'start', openCards = new Set(), jiraProjects = [], jiraFields = [], jiraWork = { list: [], failed: [] }, projectQuery = '', internal = { key: null, query: '', projects: null, issues: null }, search = { target: null, query: '', users: [] }, trial = { type: 0, p: 0, s: 0 };
 
 const status = (text, error = false) => { $('status').textContent = text; $('status').className = 'grow ' + (error ? 'late' : 'sub'); };
 // Save and Discard are only live while there is something to save.
@@ -52,7 +52,7 @@ async function load() {
 }
 
 /** Objects the form writes into by path, missing in settings saved by older versions. */
-function prep(x) { x.general.absenceIssues ??= {}; return x; }
+function prep(x) { x.general.absenceIssues ??= {}; x.sources ??= []; return x; }
 
 // ---- small form helpers; data-path is a dotted path into the settings object ----
 const text = (path, value, attrs = '') => '<input data-path="' + path + '" value="' + esc(value) + '" ' + attrs + '>';
@@ -67,7 +67,7 @@ const group = (label, inner, hint = '', cls = '') => '<div class="field ' + cls 
 const card = (key, title, summary, head, body, archived) => openCards.has(key)
   ? '<div class="card' + (archived ? ' archived' : '') + '"><div class="card-head">' + head + '<button type="button" data-card="' + key + '">Done</button></div>' + body + '</div>'
   : '<div class="card' + (archived ? ' archived' : '') + '"><div class="card-row"><div class="card-sum"><b>' + esc(title) + '</b><span class="hint">' + esc(summary) + '</span></div><button type="button" data-card="' + key + '" aria-label="Edit ' + esc(title) + '">Edit</button></div></div>';
-const TABS = [['start', 'Start'], ['people', 'People'], ['projects', 'Projects'], ['types', 'Task types'], ['estimation', 'Estimation'], ['calendar', 'Calendar'], ['rules', 'Planning rules']];
+const TABS = [['start', 'Start'], ['people', 'People'], ['projects', 'Projects'], ['types', 'Task types'], ['estimation', 'Estimation'], ['calendar', 'Calendar'], ['time', 'Time off & internal'], ['tools', 'Other tools'], ['rules', 'Planning rules']];
 const ROLE = { member: 'Team member', team: 'Team manager', pm: 'Project manager' }, WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
 const many = (path, list, chosen) => '<div class="checks">' + list.map(([v, l]) => '<label><input type="checkbox" data-toggle="' + path + '" value="' + esc(v) + '" ' + (chosen.map(String).includes(String(v)) ? 'checked' : '') + '>' + esc(l) + '</label>').join('') + '</div>';
 const panel = (title, intro, body) => '<section class="panel"><div class="section-head"><div><h2>' + title + '</h2><p>' + intro + '</p></div></div><div class="content">' + body + '</div></section>';
@@ -100,19 +100,15 @@ function render() {
     step(!s.demo && team.length && linked === team.length, 'Add your team', s.demo ? 'After switching to live: add your Jira users, with roles, skills and working days.' : team.length + ' people, ' + linked + ' linked to Jira. Roles, skills and working days.', go('people', 'People')) +
     step(!s.demo && connected, 'Connect projects', s.demo ? 'After switching to live: connect your Jira projects, with lead, backup and project managers.' : connected + ' Jira projects connected. Lead, backup and project managers.', go('projects', 'Projects')) +
     step(!s.demo && s.types.some(t => !t.archived && (t.issueTypes || t.components || t.labels || t.fieldValues)), 'Check task types', 'How Jira issues become tasks' + (s.demo ? '.' : ' · ' + (meta.unmappedTotal ?? 0) + ' issues need mapping.'), go('types', 'Task types')) +
+    step(!s.demo && !!(g.internalIssue || g.absenceToJira), 'Time off and internal work (optional)', 'Where vacation, sick leave, training and internal work are logged in Jira, apart from customer work.', go('time', 'Time off')) +
     step(!s.demo && !!meta.refreshedAt, 'Refresh from Jira', meta.refreshedAt ? 'Last refreshed ' + new Date(meta.refreshedAt).toLocaleString('en-GB') + '. Then every 5 minutes automatically.' : s.demo ? 'Available after you switch to live Jira data.' : 'Reads the connected projects into the plan.', s.demo ? '' : '<button class="primary" id="refreshNow">↻ Refresh now</button>'));
 
-  const general = panel('Calendar and time', 'Working hours, planning slots, public holidays and where internal time is logged. The defaults suit most teams.',
+  const general = panel('Calendar and time', 'Working hours and planning slots. The defaults suit most teams. Time off, public holidays and internal work are under Time off & internal.',
     '<div class="grid-form">' +
     field('Hours per workday', num('general.workdayHours', g.workdayHours, 'min="1" max="24" step="1"')) +
     field('Minimum slot (hours)', num('general.slotHours', g.slotHours, 'min="1" step="1"'), 'Must divide the workday. 4h = at most 2 tasks a day.') +
     field('Workday starts at', num('general.dayStartHour', g.dayStartHour, 'min="0" max="23" step="1"'), 'Used for slot labels only.') +
     field('Planning start (a Monday)', '<input type="date" data-path="general.planStart" value="' + esc(g.planStart) + '">', 'Week 1 of the calendar. Workdays are Monday–Friday.') +
-    field('Internal work issue', text('general.internalIssue', g.internalIssue ?? '', 'placeholder="e.g. ADMIN-12"' + lock), 'Jira issue where time for non-project work is logged.' + locked) +
-    field('Members’ own time off', sel('general.memberLeave', [['off', 'Only the team manager changes it'], ['request', 'Members request, the team manager approves'], ['free', 'Members change it freely']], leaveMode(g)), 'Members add, reschedule and remove their time off from My calendar. The team manager can always change anyone’s.', 'full') +
-    group('Time off in Jira', '<div class="checks">' + bool('general.absenceToJira', g.absenceToJira, 'Record time off taken as Jira work logs, so it is kept apart from customer work') + '</div>', g.absenceToJira ? 'Members record it from their timesheet once the day has come. Each kind of time off goes on its own issue below; a kind left empty uses the “no reason given” issue.' : 'Off: time off stays in Relay only. Turn it on once you have a Jira project for it.', 'full') +
-    (g.absenceToJira ? ['none', ...LEAVE_REASONS].map(r => field(r === 'none' ? 'Time off (no reason given)' : r, text('general.absenceIssues.' + r, g.absenceIssues?.[r] ?? '', 'placeholder="e.g. ABS-' + (r === 'none' ? 1 : LEAVE_REASONS.indexOf(r) + 2) + '"' + lock), locked)).join('') : '') +
-    group('Public holidays', '<div class="holiday-editor"><div class="link-row"><input type="date" id="holidayNew" aria-label="Holiday date"><button type="button" id="holidayAdd">Add holiday</button></div><div class="checks">' + (s.holidays ?? []).map((d, i) => '<span class="chip">' + esc(d) + '<button type="button" data-rm-holiday="' + i + '" aria-label="Remove ' + esc(d) + '">×</button></span>').join('') + '</div></div>', 'Nobody is planned on these days.', 'full') +
     '</div>');
 
   const capacityPanel = panel('Monthly capacity', 'The Capacity page compares each person’s working hours per month with planned work, other Jira work and monthly support loads.',
@@ -129,6 +125,7 @@ function render() {
     field('Minimum finished tasks', num('general.minSamples', g.minSamples, 'min="1" max="50"'), 'Needed before history is used.') +
     field('History window (months)', num('general.historyMonths', g.historyMonths, 'min="1" max="60"')) +
     field('Story points field', text('general.storyPointsField', g.storyPointsField, 'placeholder="customfield_10016"'), 'Jira field id, for types that use story points.') +
+    field('Team date field', text('general.teamDateField', g.teamDateField ?? '', 'placeholder="customfield_10050"'), 'Jira date field where the person doing the work (or the team manager) confirms or proposes the date asked in Due date. Create a Date picker field named Team date and add it to the issue screens.') +
     field('Dependency link type', text('general.blockLinkType', g.blockLinkType ?? 'Blocks'), 'Jira link that makes one issue wait for another.') +
     group('History from Jira', s.demo ? '<p class="hint">Available in live mode.</p>' : '<div class="checks"><button id="importHistory" type="button">Import finished issues</button></div>', s.demo ? '' : meta.completed.filter(c => c.source === 'jira').length + ' records from Jira time logs') +
     '</div><h3>System size levels</h3>' +
@@ -221,8 +218,118 @@ function render() {
   const unmapped = s.demo ? '' : panel('Needs mapping', 'Jira issues from the last refresh that Relay could not plan. Fix a task type rule, a component, or a project contact, then refresh.',
     meta.unmapped.length ? (meta.unmappedTotal > meta.unmapped.length ? '<p class="hint">Showing ' + meta.unmapped.length + ' of ' + meta.unmappedTotal + '.</p>' : '') + table(['Issue', 'Project', 'Reason'], meta.unmapped.map(u => ['<b>' + esc(u.key) + '</b> ' + esc(u.summary), esc(u.project), esc(u.reason)])) : '<p class="empty">Nothing to map.</p>');
 
-  const sections = { start: start + unmapped + jiraUpdates + (meta.admin ? teamPanel : ''), people, projects, types: workTypes + types + systems, estimation, calendar: general + capacityPanel, rules: rulesHtml(s, !s.demo && meta.jira) };
+  const sections = { start: start + unmapped + jiraUpdates + (meta.admin ? teamPanel : ''), people, projects, types: workTypes + types + systems, estimation, calendar: general + capacityPanel, time: timePanel(lock, locked), tools: toolsPanel(lock, locked), rules: rulesHtml(s, !s.demo && meta.jira) };
   $('settingsView').innerHTML = '<nav class="section-tabs" aria-label="Settings sections">' + TABS.map(([k, l]) => '<button type="button" class="tab' + (k === tab ? ' active' : '') + '" data-tab="' + k + '" aria-current="' + (k === tab ? 'page' : 'false') + '">' + l + '</button>').join('') + '</nav>' + sections[tab];
+}
+
+// ---- Time off & internal: time that is not charged to customers ----
+const KINDS = [
+  ['internalIssue', 'Internal work', 'Working, not for a customer: meetings, admin, internal improvements. Members log it as “Internal” in their timesheet.'],
+  ['absenceIssues.Vacation', 'Vacation', 'Annual leave.'],
+  ['absenceIssues.Sick leave', 'Sick leave', 'Health data: restrict who can browse this project in Jira, or leave it empty so it goes on “Everything else” and Jira never shows the reason.'],
+  ['absenceIssues.Personal', 'Personal', 'Personal leave, appointments.'],
+  ['absenceIssues.Training', 'Training', 'Courses, certifications, conferences: away from customer work, still paid time.'],
+  ['absenceIssues.Other', 'Other', 'Any other time away.'],
+  ['absenceIssues.none', 'Everything else', 'Time off without a reason, and any kind above left empty.']
+];
+/** The Jira project the time-off and internal issues are in: chosen here, else read from the keys already set. */
+const internalKey = () => internal.key ?? [s.general.internalIssue, ...Object.values(s.general.absenceIssues ?? {})].find(Boolean)?.split('-')[0] ?? '';
+async function loadInternalIssues() {
+  internal.issues = null;
+  if (!internalKey()) return render();
+  try { internal.issues = (await call('jiraIssues', { project: internalKey() })).issues; } catch (e) { internal.issues = []; status(e.message, true); }
+  render();
+}
+function timePanel(lock, locked) {
+  const g = s.general, live = !s.demo && meta.jira, pick = live && meta.admin, key = internalKey();
+  const absences = Object.entries(g.absenceIssues ?? {}).filter(([, v]) => v).length, connected = s.projects.filter(p => p.jiraKey && !p.archived);
+  const bucket = (cls, title, what, where) => '<div class="bucket ' + cls + '"><b>' + title + '</b><span>' + what + '</span><small>→ ' + where + '</small></div>';
+  const overview = '<div class="buckets">' +
+    bucket('b-work', 'Customer work', 'Planned by Relay, charged to customers.', s.demo ? 'the demo projects' : connected.length ? 'Projects: ' + esc(connected.map(p => p.jiraKey).filter((k, i, a) => a.indexOf(k) === i).join(', ')) : 'no project connected yet') +
+    bucket('b-internal', 'Internal work', 'Working, but not for a customer.', g.internalIssue ? esc(g.internalIssue) : 'not set') +
+    bucket('b-away', 'Time off', 'Not working: the plan moves work around it.', g.absenceToJira ? (absences ? absences + ' Jira issue' + (absences === 1 ? '' : 's') : 'no issue chosen yet') : 'kept in Relay only') +
+    bucket('b-holiday', 'Public holidays', 'Nobody works; nothing is logged.', (s.holidays ?? []).length + ' day' + ((s.holidays ?? []).length === 1 ? '' : 's') + ' set below') + '</div>';
+  // Step 1: the internal Jira project. It is named here, never connected under Projects: connected projects are planned as customer work.
+  const plannedToo = key && connected.some(p => p.jiraKey === key);
+  const projectList = internal.projects ?? jiraProjects;
+  const step1 = '<div class="time-step"><span class="time-n">1</span><div><b>Internal Jira project</b><p class="hint">One Jira project for everything that is not customer work, e.g. <b>INT</b>, with one open issue per kind (Time off, Sick leave, Training, Internal work…). Do <b>not</b> connect it under Projects: Relay only logs time on its issues and never plans them. Everyone on the team needs <i>Browse projects</i> and <i>Work on issues</i> in it.</p>' +
+    (pick ? '<div class="link-row"><input id="internalQuery" placeholder="Find a project by name or key" autocomplete="off" value="' + esc(internal.query) + '"><button type="button" id="internalFind">Find</button><select id="internalPick" aria-label="Internal Jira project">' + options([['', projectList.length ? 'Choose…' : 'No Jira projects found'], ...projectList.map(j => [j.key, j.name + ' (' + j.key + ')'])].concat(key && !projectList.some(j => j.key === key) ? [[key, key]] : []), key) + '</select></div>' : '<p>' + (key ? '<b>' + esc(key) + '</b>' : '<span class="hint">Not chosen.</span>') + (live ? '' : ' <span class="hint">Choosing it from Jira works in live mode inside Jira; type the issue keys below meanwhile.</span>') + '</p>') +
+    (plannedToo ? '<p class="late">⚠ ' + esc(key) + ' is also connected under Projects, so its issues are planned as work. Remove it there.</p>' : '') + '</div></div>';
+  // Step 2: which issue each kind of time goes on.
+  const issues = internal.issues ?? [];
+  const control = path => {
+    const v = getPath('general.' + path) ?? '';
+    if (!pick || !internal.issues) return text('general.' + path, v, 'placeholder="e.g. ' + (key || 'INT') + '-1"' + lock);
+    return sel('general.' + path, [['', '— Not in Jira'], ...issues.map(i => [i.key, i.key + ' · ' + i.summary])].concat(v && !issues.some(i => i.key === v) ? [[v, v + ' (not open in ' + key + ')']] : []), v);
+  };
+  const row = ([path, name, help]) => '<tr><td><b>' + name + '</b><span class="hint">' + help + '</span></td><td class="arrow" aria-hidden="true">→</td><td>' + control(path) + '</td></tr>';
+  const step2 = '<div class="time-step"><span class="time-n">2</span><div><b>Where each kind of time is logged</b><p class="hint">Time is logged as the person’s own Jira work log on that issue, so customer projects stay clean: billable is simply what is logged on customer projects.' + locked + '</p>' +
+    (pick && internal.issues && !issues.length ? '<p class="late">' + esc(key) + ' has no open issues. Create one per kind in Jira, then <button type="button" id="internalReload" class="link">reload</button>.</p>' : '') +
+    (pick && internal.issues == null && key ? '<p class="hint">Reading issues of ' + esc(key) + '…</p>' : '') +
+    '<table class="time-map"><tbody>' + row(KINDS[0]) +
+    '<tr><td colspan="3" class="time-toggle">' + bool('general.absenceToJira', g.absenceToJira, '<b>Log time off in Jira too</b> — members record time off they have taken from their timesheet, as work logs on the issues below') + '</td></tr>' +
+    (g.absenceToJira ? KINDS.slice(1).map(row).join('') : '<tr><td colspan="3" class="hint">Off: time off stays in Relay only (it still frees the plan).</td></tr>') + '</tbody></table>' +
+    (pick && internal.issues ? '<p class="hint"><button type="button" id="internalReload" class="link">Reload issues of ' + esc(key) + '</button></p>' : '') + '</div></div>';
+  const step3 = '<div class="time-step"><span class="time-n">3</span><div><b>Who enters time off</b>' + sel('general.memberLeave', [['off', 'Only the team manager'], ['request', 'Members request, the team manager approves (recommended)'], ['free', 'Members change it freely']], leaveMode(g)) + '<p class="hint">Members add, move and remove their time off from My calendar. The team manager can always change anyone’s.</p></div></div>';
+  const step4 = '<div class="time-step"><span class="time-n">4</span><div><b>Public holidays</b><div class="holiday-editor"><div class="link-row"><input type="date" id="holidayNew" aria-label="Holiday date"><button type="button" id="holidayAdd">Add holiday</button></div><div class="checks">' + (s.holidays ?? []).map((d, i) => '<span class="chip">' + esc(d) + '<button type="button" data-rm-holiday="' + i + '" aria-label="Remove ' + esc(d) + '">×</button></span>').join('') + '</div></div><p class="hint">Nobody is planned on these days and nobody logs time for them.</p></div></div>';
+  return panel('Time that is not charged to customers', 'Four kinds of time, and where each one goes. Recurring personal time (e.g. Friday learning) is private time in the planner: it reserves the hours and only its owner sees the label.', overview + step1 + step2 + step3 + step4);
+}
+
+// ---- Other tools: Bugzilla, another Jira… copied into Jira Cloud by a script (docs/SYNC.md) ----
+function toolsPanel(lock, locked) {
+  const state = x => {
+    const r = (meta.sync ?? []).find(y => y.issue === x.issue && y.name === x.name);
+    if (!r) return '<span class="hint">No run read yet. Save, then refresh from Jira.</span>';
+    if (r.problem) return '<span class="late">✗ ' + esc(r.problem) + '</span>';
+    const late = Date.now() - Date.parse(r.at) > 2 * r.every * 60000;
+    return '<span class="' + (late || r.errors ? 'late' : 'linked') + '">' + (late || r.errors ? '✗' : '✓') + ' Last run ' + new Date(r.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (late ? ' · late' : '') + ' · ' + r.created + ' new, ' + r.updated + ' updated, ' + r.closed + ' closed' + (r.errors ? ', ' + r.errors + ' errors' : '') + '</span>';
+  };
+  const row = (x, i) => '<div class="card"><div class="grid-form">' +
+    field('Tool', text('sources.' + i + '.name', x.name, 'placeholder="e.g. Bugzilla"')) +
+    field('Label on its Jira issues', text('sources.' + i + '.label', x.label, 'placeholder="e.g. from-bugzilla"'), 'The script puts it on every issue it copies; issues without a tool’s label were created in Jira. Leave empty for JFrog: it makes releases, not issues.') +
+    field('Sync issue', text('sources.' + i + '.issue', x.issue, 'placeholder="e.g. INT-9"' + lock), 'The script records each run on this Jira issue.' + locked) +
+    field('Runs every (minutes)', num('sources.' + i + '.every', x.every, 'min="1" max="1440" step="1"'), 'Late after twice this without a run.') +
+    '</div><div class="link-row">' + state(x) + '<span class="grow"></span><button type="button" data-rm-source="' + i + '">Remove</button></div></div>';
+  return panel('Other tools', 'Tasks from other tools, such as Bugzilla or a Jira Server, reach Relay through Jira: your sync script copies them into a connected Jira project with the tool’s label, and records each run on a sync issue. Relay shows where each task comes from and warns when a sync is late. The script template and setup are in docs/SYNC.md.',
+    '<div class="flowline"><span>Bugzilla / Jira Server</span><i>→ sync script →</i><span>Jira Cloud project<small>issue + label</small></span><i>→</i><span>Relay<small>badge, filter, sync status</small></span></div>' +
+    (s.sources.length ? s.sources.map(row).join('') : '<p class="empty">No other tools yet.</p>') + '<button type="button" data-add-source>＋ Add a tool</button>') + examplesPanel();
+}
+
+/**
+ * The Jira calls a sync script makes, as copyable examples filled in with this team's settings where Relay knows them.
+ * They match what scripts/sync.mjs sends, so a home-made script and Relay agree.
+ */
+function examplesPanel() {
+  const key = s.projects.find(p => p.jiraKey && !p.archived)?.jiraKey || 'CLD', issue = key + '-210', ext = 'customfield_10077';
+  const tool = (match, label, sync) => { const x = s.sources.find(x => match.test(x.name)); return { label: x?.label || label, sync: x?.issue || sync }; };
+  const bz = tool(/bugzilla/i, 'from-bugzilla', 'INT-9'), srv = tool(/server/i, 'from-jira-server', 'INT-10'), jf = tool(/jfrog/i, '', 'INT-11');
+  const doc = text => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+  const run = sync => ['Record the run', 'At the end of every run, even when nothing changed. Relay reads it every 5 minutes and shows it under Sync from other tools; no run for twice the interval shows as late.', 'PUT', '/rest/api/3/issue/' + sync + '/properties/relay.sync', { at: '2026-11-29T10:42:00Z', created: 3, updated: 5, closed: 1, conflicts: 0, errors: 0, note: '' }];
+  const tickets = (name, label, id, title, url) => [
+    ['Find what you copied before', 'Start of each run: every Jira issue with the label. Match them to the tickets by External ID, so nothing is created twice. Page with nextPageToken.', 'POST', '/rest/api/3/search/jql', { jql: 'labels = "' + label + '"', fields: ['summary', 'status', 'resolutiondate', 'fixVersions', ext], maxResults: 100 }],
+    ['Copy a new ticket', 'An open ticket with no Jira issue yet. The label tells Relay where it comes from.', 'POST', '/rest/api/3/issue', { fields: { project: { key }, issuetype: { name: 'Task' }, summary: title, labels: [label], [ext]: id, description: doc('From ' + name + ': ' + url) } }],
+    ['Link back to the original', 'Right after creating it. The same globalId updates the link instead of adding a second one.', 'POST', '/rest/api/3/issue/' + issue + '/remotelink', { globalId: label + ':' + id, object: { url, title: 'Open in ' + name + ' (' + id + ')' } }],
+    ['Keep the title current', 'The title changed in ' + name + '. Only the title: assignee, estimate, dates and work logs belong to Jira.', 'PUT', '/rest/api/3/issue/' + issue, { fields: { summary: title + ' (renamed)' } }],
+    ['Close it in Jira', 'Closed in ' + name + '. First GET /rest/api/3/issue/' + issue + '/transitions and take the one whose to.statusCategory.key is "done".', 'POST', '/rest/api/3/issue/' + issue + '/transitions', { transition: { id: '31' } }],
+    run(name === 'Bugzilla' ? bz.sync : srv.sync)
+  ];
+  const groups = [
+    ['🐞', 'Bugzilla tickets → Jira tasks', 'Label ' + bz.label + ', External ID = the bug number.', tickets('Bugzilla', bz.label, '4512', 'Login fails on Safari', 'https://bugzilla.yourcompany/show_bug.cgi?id=4512')],
+    ['🔁', 'Jira Server tickets → Jira tasks', 'Label ' + srv.label + ', External ID = the Jira Server key.', tickets('Jira Server', srv.label, 'SRV-881', 'Export report times out', 'https://jira.yourcompany/browse/SRV-881')],
+    ['📦', 'JFrog releases → Jira versions', 'One version per release artifact; the description is just its JFrog link.', [
+      ['Read the versions you have', 'Start of each run, per Jira project: match releases by name.', 'GET', '/rest/api/3/project/' + key + '/versions', null],
+      ['Create the release', 'A new release artifact. projectId comes from GET /rest/api/3/project/' + key + ' (its id). The sync account needs Administer projects.', 'POST', '/rest/api/3/version', { name: 'Portal 2.4.1', projectId: 10001, released: true, releaseDate: '2026-11-27', description: 'https://jfrog.yourcompany/artifactory/releases-local/portal/2.4.1/' }],
+      ['Mark a planned release as released', 'A version someone planned in Jira that is now out. Its id comes from the list above.', 'PUT', '/rest/api/3/version/10234', { released: true, releaseDate: '2026-11-27', description: 'https://jfrog.yourcompany/artifactory/releases-local/portal/2.4.1/' }],
+      ['Put a task in the release (optional)', 'A Bugzilla ticket fixed in this release that has a Jira task in the same project.', 'PUT', '/rest/api/3/issue/' + issue, { update: { fixVersions: [{ add: { name: 'Portal 2.4.1' } }] } }],
+      run(jf.sync)
+    ]]
+  ];
+  const step = ([title, when, method, path, body], n) => {
+    const text = method + ' ' + path + (body ? '\n' + JSON.stringify(body, null, 2) : '');
+    return '<div class="ex-step"><div class="ex-head"><span class="time-n">' + (n + 1) + '</span><div><b>' + esc(title) + '</b><span class="hint">' + esc(when) + '</span></div><button type="button" data-copy="' + esc(text) + '">Copy</button></div><div class="ex-call"><span class="ex-m ex-' + method.toLowerCase() + '">' + method + '</span><code>' + esc(path) + '</code></div>' + (body ? '<pre class="ex-body">' + esc(JSON.stringify(body, null, 2)) + '</pre>' : '') + '</div>';
+  };
+  return panel('Examples for your script', 'The Jira calls a sync script makes, in order, filled in with your settings. Every call goes to your site (https://your-site.atlassian.net) with the headers <code>Authorization: Basic base64(email:api-token)</code> and <code>Content-Type: application/json</code>. Replace <code>' + ext + '</code> with your External ID field. The template scripts/sync.mjs already makes all of these calls, and scripts/check-jira.mjs tests them against your Jira.',
+    groups.map(([icon, title, sub, steps]) => '<details class="ex-group"><summary><span class="rs-icon" aria-hidden="true">' + icon + '</span><span><b>' + title + '</b><span class="hint">' + esc(sub) + '</span></span></summary>' + steps.map(step).join('') + '</details>').join(''));
 }
 
 /** Live estimate preview so admins can see what the numbers produce before saving. */
@@ -294,18 +401,28 @@ document.addEventListener('change', e => {
     s.types = assignWorkType(s.types, t.dataset.worktype, to); markDirty(); render();
   }
   if (t.dataset.defaultSize) { s.defaultSize = t.dataset.defaultSize; markDirty(); }
+  if (t.id === 'internalPick') { internal.key = t.value; loadInternalIssues(); }
   if (t.tagName === 'SELECT' && t.dataset.path && t.dataset.rerender === undefined) render(); // keep estimate preview current
 });
 // Enter in a search box runs its Find button.
 document.addEventListener('keydown', e => {
   if (e.key !== 'Enter' || !e.target.id) return;
-  const find = e.target.id === 'projectQuery' ? $('projectFind') : e.target.id.startsWith('find-') ? document.querySelector('[data-find="' + e.target.id.slice(5) + '"]') : null;
+  const find = e.target.id === 'projectQuery' ? $('projectFind') : e.target.id === 'internalQuery' ? $('internalFind') : e.target.id.startsWith('find-') ? document.querySelector('[data-find="' + e.target.id.slice(5) + '"]') : null;
   if (find) { e.preventDefault(); find.click(); }
 });
 document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.hasAttribute('data-dismiss')) $('modal').close();
-  if (b.dataset.tab) { tab = b.dataset.tab; render(); window.scrollTo(0, 0); }
+  if (b.dataset.tab) { tab = b.dataset.tab; render(); window.scrollTo(0, 0); if (tab === 'time' && !s.demo && meta.jira && meta.admin && internal.issues == null) loadInternalIssues(); }
+  if (b.id === 'internalFind') {
+    internal.query = $('internalQuery').value.trim();
+    try { internal.projects = (await call('jiraProjects', { query: internal.query })).projects; render(); if (!internal.projects.length) status('No Jira projects found for “' + internal.query + '”.', true); } catch (err) { status(err.message, true); }
+  }
+  if (b.id === 'internalReload') loadInternalIssues();
+  // Jira's frame may block the clipboard: then select the example, so Ctrl+C (⌘C) copies it.
+  if (b.dataset.copy) navigator.clipboard.writeText(b.dataset.copy).then(() => status('Copied.'), () => { const step = b.closest('.ex-step'); getSelection().selectAllChildren(step.querySelector('.ex-body') ?? step.querySelector('code')); status('Selected: press Ctrl+C (⌘C) to copy.'); });
+  if (b.hasAttribute('data-add-source')) { s.sources.push({ name: '', label: '', issue: '', every: 15 }); markDirty(); render(); }
+  if (b.dataset.rmSource !== undefined) { s.sources.splice(Number(b.dataset.rmSource), 1); markDirty(); render(); }
   if (b.dataset.card) { openCards.has(b.dataset.card) ? openCards.delete(b.dataset.card) : openCards.add(b.dataset.card); render(); }
   if (b.dataset.add) { const list = listOf[b.dataset.add]; s[list].push(blank[b.dataset.add]()); openCards.add(list + ':' + (s[list].length - 1)); markDirty(); render(); }
   if (b.id === 'switchMode') modal(s.demo ? 'Switch to live Jira data?' : 'Switch back to demo data?', '<p>' + (s.demo ? 'The demo team, projects and plan are removed. Your systems, task types, sizes and factors are kept. Then add your Jira users and connect Jira projects.' : 'The live plan and Relay-only records (timesheets, private time, blockers) are removed and replaced with the demo. Jira itself is not changed.') + '</p><div class="actions"><button data-dismiss>Cancel</button><button class="primary" id="confirmSwitch">Switch</button></div>');
