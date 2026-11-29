@@ -119,8 +119,8 @@ export function createService({ store, jira, appJira = jira }) {
     if (!(await ctx.canAdmin())) throw new UserError('Only administrators of this Jira project can change its planner settings.');
   }
 
-  async function searchAll(settings, ctx) {
-    const jql = 'project = ' + ctx.projectId + (settings.jql ? ' AND (' + settings.jql + ')' : '') + ' ORDER BY key ASC';
+  async function searchAll(settings, ctx, and = '') {
+    const jql = 'project = ' + ctx.projectId + (settings.jql ? ' AND (' + settings.jql + ')' : '') + and + ' ORDER BY key ASC';
     const issues = [];
     let nextPageToken;
     do {
@@ -412,6 +412,13 @@ export function createService({ store, jira, appJira = jira }) {
       const res = await jira.createIssues([{ fields: { project: { id: String(ctx.projectId) }, issuetype: { id: type.id }, summary: String(name).slice(0, 255), labels: [label] }, properties: [{ key: PROPERTY, value: { v: 1, raid: checkRaid(raid) } }] }]);
       if (!res.issues?.length) throw new UserError('Jira did not create it: ' + JSON.stringify(res.errors?.[0]?.elementErrors ?? {}));
       return { id: String(res.issues[0].id), key: res.issues[0].key };
+    },
+    /** The RAID log alone, to redraw it after an edit without reading the whole plan again. */
+    async getRaid(ctx) {
+      const settings = await settingsOf(ctx), types = (await jira.issueTypes(ctx.projectId)).filter(t => /^(risk|change request)$/i.test(t.name)).map(t => t.id);
+      // The same items raidKind picks: a RAID label, or an issue type named Risk or Change request (by id: a JQL type name that does not exist is an error).
+      const and = ' AND (labels in (' + Object.keys(RAID_LABELS).map(l => '"' + l + '"').join(', ') + ')' + (types.length ? ' OR issuetype in (' + types.join(', ') + ')' : '') + ')';
+      return { raid: toRaid((await searchAll(settings, ctx, and)).issues) };
     },
     async updateRaid(ctx, { id, raid }) {
       if (!/^\d+$/.test(String(id))) throw new UserError('Not a Jira issue.');

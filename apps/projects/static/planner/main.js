@@ -154,7 +154,7 @@ const app = {
   setScenarios: v => (S.scenarios = v), setBaselines: v => { S.baselines = v; drawBaselines(); }, selected: () => chart.selected(), fileBase: () => fileBase(),
   projectKey: () => plan().tasks.find(t => t.key && !t.external)?.key.split('-')[0] ?? 'Project',
   actuals: async () => (S.actuals ??= (await call('getActuals')).actuals),
-  reloadRaid: async () => { S.raid = (await call('getPlan')).raid; },
+  reloadRaid: async () => { S.raid = (await call('getRaid')).raid; },
   goTo: id => { setTab('gantt'); chart.select(id); },
   newScenario: () => newScenario(), openScenario: id => openScenario(id)
 };

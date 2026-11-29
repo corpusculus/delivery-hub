@@ -210,6 +210,13 @@ describe('phase 2 backend', () => {
     await call('updateRaid', { id: made.id, raid: { probability: 5, impact: 5, mitigation: 'Pentest early' } });
     expect((await call('getPlan')).raid.find(r => r.id === made.id)).toMatchObject({ probability: 5, mitigation: 'Pentest early' });
   });
+  it('reloads the RAID log alone, with one search limited to RAID labels and types', async () => {
+    const { call, jira } = setup(), { raid } = await call('getPlan'), search = jira.search, jqls = [];
+    jira.search = q => (jqls.push(q.jql), search(q));
+    expect((await call('getRaid')).raid).toEqual(raid);
+    expect(jqls).toHaveLength(1);
+    expect(jqls[0]).toMatch(/labels in \("raid-risk".*"change-request"\)/);
+  });
   it('shows predecessors from other projects as fixed tasks and never writes them', async () => {
     const { service, ctx } = setup(), res = await service.handle('getPlan', { ...ctx, projectId: '10001' });
     const ext = res.plan.tasks.find(t => t.external);
