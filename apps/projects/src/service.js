@@ -378,12 +378,15 @@ export function createService({ store, jira, appJira = jira }) {
       do {
         const page = await jira.search({ jql: 'project = ' + ctx.projectId + ' AND timespent > 0', fields: ['worklog'], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
         // Imported hours are logged by the app; the person who charged them is in the worklog's property, which the search leaves out:
-        // read for the whole page at once. Issues with more worklogs than the search lists are read one by one.
+        // read for the whole page at once. Issues with more worklogs than the search lists are read per issue, a few at a time.
         const complete = w => (w?.total ?? 0) <= (w?.worklogs ?? []).length;
         const appIds = (page.issues ?? []).filter(i => complete(i.fields?.worklog)).flatMap(i => (i.fields?.worklog?.worklogs ?? []).filter(l => l.author?.accountType === 'app').map(l => String(l.id)));
         const withProps = new Map((appIds.length ? await jira.worklogsById(appIds) : []).map(l => [String(l.id), l]));
+        const more = (page.issues ?? []).filter(i => !complete(i.fields?.worklog)), read = await pool(more, 5, i => jira.worklogs(i.id)), full = new Map(more.map((i, n) => [i, read[n]]));
         for (const issue of page.issues ?? []) {
-          const w = issue.fields?.worklog ?? {}, logs = complete(w) ? (w.worklogs ?? []).map(l => withProps.get(String(l.id)) ?? l) : await jira.worklogs(issue.id);
+          const w = issue.fields?.worklog ?? {}, r = full.get(issue);
+          if (r && !r.ok) throw new UserError(r.error);
+          const logs = r ? r.value : (w.worklogs ?? []).map(l => withProps.get(String(l.id)) ?? l);
           for (const l of logs) out.push({ issueId: String(issue.id), accountId: l.properties?.find(x => x.key === PROPERTY)?.value?.person ?? l.author?.accountId ?? '', date: String(l.started ?? '').slice(0, 10), minutes: Math.round((l.timeSpentSeconds ?? 0) / 60) });
         }
         nextPageToken = page.isLast === false || page.nextPageToken ? page.nextPageToken : undefined;

@@ -243,6 +243,16 @@ describe('phase 2 backend', () => {
     expect(projects[1].external).toEqual([expect.objectContaining({ from: expect.any(String), type: 'FS' })]);
     expect(projects[0].plan.tasks.some(t => t.id === projects[1].external[0].from)).toBe(true);
   });
+  it('reads the worklogs of issues with many of them a few at a time, all of them', async () => {
+    const { call, data, jira } = setup(), busy = data.issues.filter(i => i.fields.project?.id === DEMO_PROJECT && !i.fields.labels?.length).slice(0, 8);
+    for (const i of busy) { i.worklogs = Array.from({ length: 25 }, (_, n) => ({ id: i.id + '-' + n, author: { accountId: 'u1' }, started: '2026-11-20T09:00:00.000+0000', timeSpentSeconds: 3600 })); i.fields.timespent = 25 * 3600; }
+    const worklogs = jira.worklogs;
+    let now = 0, most = 0;
+    jira.worklogs = async id => { most = Math.max(most, ++now); await new Promise(r => setTimeout(r, 5)); now--; return worklogs(id); };
+    const { actuals } = await call('getActuals');
+    expect(most).toBe(5);
+    for (const i of busy) expect(actuals.filter(a => a.issueId === i.id)).toHaveLength(25);
+  });
   it('keeps the change history per day, still reads the old monthly values and keeps a day added at the same moment', async () => {
     const { call, store } = setup(), k = 'p:' + DEMO_PROJECT + ':audit-months', day = new Date().toISOString().slice(0, 10);
     await store.set(k, ['2026-10']); await store.set('p:' + DEMO_PROJECT + ':audit:2026-10', [{ summary: 'old' }]);
