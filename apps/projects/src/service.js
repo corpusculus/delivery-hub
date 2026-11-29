@@ -449,8 +449,9 @@ export function createService({ store, jira, appJira = jira }) {
   /**
    * Background sync of one plan, as the app: reschedule with what Jira holds now (new issues, links, done work, estimates
    * of unplanned issues) and publish the dates and fields that differ. Same revision guard and chunks as a user's save.
+   * `dirty`: the changed marker as read before the sync.
    */
-  async function syncPlan(projectId) {
+  async function syncPlan(projectId, dirty) {
     const ctx = APP_CTX(projectId), settings = await settingsOf(ctx);
     if (!settings.autoSync) return { skipped: true };
     const res = await api.getPlan(ctx), options = { absences: absenceMap(res.resources) }, result = schedule(res.plan, options);
@@ -464,7 +465,8 @@ export function createService({ store, jira, appJira = jira }) {
     }
     const status = { at: new Date().toISOString(), updated: count ? pending.update.length - out.failed.length : 0, failed: out.failed.slice(0, 20) };
     await store.set(key(ctx, 'sync'), status);
-    await store.delete(key(ctx, 'dirty'));
+    // A change noted while the sync ran keeps its marker, so the next run picks it up.
+    if ((await store.get(key(ctx, 'dirty'))) === dirty) await store.delete(key(ctx, 'dirty'));
     return status;
   }
 
@@ -475,7 +477,7 @@ export function createService({ store, jira, appJira = jira }) {
       if (Date.now() > deadline) break;
       const dirty = await store.get('p:' + id + ':dirty'), last = (await store.get('p:' + id + ':sync'))?.at;
       if (!dirty && last && now - Date.parse(last) < DAY_MS) continue;
-      try { done.push({ id, ...(await syncPlan(id)) }); } catch (e) { console.error('syncPlan', id, e); await store.set('p:' + id + ':sync', { at: new Date().toISOString(), error: e.message }); }
+      try { done.push({ id, ...(await syncPlan(id, dirty)) }); } catch (e) { console.error('syncPlan', id, e); await store.set('p:' + id + ':sync', { at: new Date().toISOString(), error: e.message }); }
     }
     return { synced: done };
   }

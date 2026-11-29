@@ -356,6 +356,17 @@ describe('background sync', () => {
     // Nothing changed since: the next hourly run skips it.
     expect((await service.syncDue()).synced).toEqual([]);
   });
+  it('keeps the changed marker of a change made while the sync ran', async () => {
+    const { call, service, store, jira } = setup(), k = 'p:' + DEMO_PROJECT + ':dirty';
+    await call('saveSettings', { settings: { autoSync: true } });
+    await store.set(k, 1);
+    const search = jira.search;
+    jira.search = async q => { await store.set(k, 2); jira.search = search; return search(q); }; // an edit in Jira while the sync reads the plan
+    await service.syncDue();
+    expect(await store.get(k)).toBe(2);
+    expect((await service.syncDue()).synced).toHaveLength(1);
+    expect(await store.get(k)).toBeUndefined();
+  });
 });
 
 describe('load shared between plans', () => {
