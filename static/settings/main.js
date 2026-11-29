@@ -290,8 +290,9 @@ function toolsPanel(lock, locked) {
     field('Sync issue', text('sources.' + i + '.issue', x.issue, 'placeholder="e.g. INT-9"' + lock), 'The script records each run on this Jira issue.' + locked) +
     field('Runs every (minutes)', num('sources.' + i + '.every', x.every, 'min="1" max="1440" step="1"'), 'Late after twice this without a run.') +
     '</div><div class="link-row">' + state(x) + '<span class="grow"></span><button type="button" data-rm-source="' + i + '">Remove</button></div></div>';
-  return panel('Other tools', 'Tasks from other tools, such as Bugzilla or a Jira Server, reach Relay through Jira: your sync script copies them into a connected Jira project with the tool’s label, and records each run on a sync issue. Relay shows where each task comes from and warns when a sync is late. The script template and setup are in docs/SYNC.md.',
+  return panel('Other tools', 'Tasks and releases from other tools reach Relay through Jira. Your sync script copies Bugzilla or Jira Server tickets into a connected Jira project with the tool’s label, turns JFrog release artifacts into Jira versions, and records each run on a sync issue. Relay shows where each task comes from, lists the releases, and warns when a sync is late. The script template and setup are in docs/SYNC.md.',
     '<div class="flowline"><span>Bugzilla / Jira Server</span><i>→ sync script →</i><span>Jira Cloud project<small>issue + label</small></span><i>→</i><span>Relay<small>badge, filter, sync status</small></span></div>' +
+    '<div class="flowline"><span>JFrog<small>release artifacts</small></span><i>→ sync script →</i><span>Jira versions<small>name, date, JFrog link</small></span><i>→</i><span>Relay<small>Releases page, project outlook</small></span></div>' +
     (s.sources.length ? s.sources.map(row).join('') : '<p class="empty">No other tools yet.</p>') + '<button type="button" data-add-source>＋ Add a tool</button>') + examplesPanel();
 }
 

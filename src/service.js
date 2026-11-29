@@ -4,7 +4,7 @@
 // 'logs:YYYY-MM' (demo timesheets only — in live mode time is logged as Jira work logs), 'plan-undo' (the plan before the last change).
 // Several teams: 'teams' lists them; the first team uses the keys above, team tN the same keys prefixed 'tN:'.
 import { createModel, normalize, emptyState, applyLogOp, leaveMode, absenceOf, absenceIssue, dateStatus, LEAVE_REASONS, UserError, DAY_MS } from './shared/model.js';
-import { sampleSettings, sampleState, liveSettings, sampleReleases } from './shared/defaults.js';
+import { sampleSettings, sampleState, liveSettings, sampleReleases, sampleSync } from './shared/defaults.js';
 import { validateSettings } from './shared/validate.js';
 import { mapIssues, historyFromIssues, mergeTasks, issueFields, projectOf, splitFields, matchValues, ignored } from './shared/jira-map.js';
 import { pastMonths, LOAD_MONTHS } from './shared/capacity.js';
@@ -236,7 +236,7 @@ function createTeamService({ store, jira, today }) {
     const period = rangeFor(range, ctx.today);
     const { logs, warning } = await timesheets(settings, state, period);
     state.logs = logs;
-    const undo = me.access === 'team' ? await store.get('plan-undo') : null, sync = me.access === 'team' && settings.sources?.length ? (await store.get('sync')) ?? [] : [];
+    const undo = me.access === 'team' ? await store.get('plan-undo') : null, sync = !settings.sources?.length ? [] : settings.demo ? sampleSync() : me.access === 'team' ? (await store.get('sync')) ?? [] : []; // the demo lets anyone preview the manager's view
     const releases = settings.demo ? sampleReleases(settings, ctx.today) : (await store.get('releases')) ?? [];
     return { settings, state: await redact(state, me, createModel(settings, ctx.today)), me, today: ctx.today, range: period, timeInJira: liveTime(settings), undo: undo?.rev === state.rev ? undo.what : null, logsWarning: warning, sync, releases };
   }
@@ -394,12 +394,14 @@ function createTeamService({ store, jira, today }) {
       }
 
       if (opId && state.ops.includes(opId)) return workspace(ctx, demo, range); // retried request: already applied
-      let next, summary;
+      let next, summary, fresh;
       if (op.kind === 'reset') {
         if (!settings.demo) throw new UserError('Only the demo plan can be reset.');
         await writeLogs(state, [], state.logMonths);
-        next = { ...sampleState(settings), logMonths: state.logMonths };
-        logChange(next, me.name, 'Reset the demo plan');
+        // Jira admins (who may change the demo's settings) get the current demo settings back too, so new features show.
+        fresh = (await ctx.isAdmin()) ? sampleSettings() : null;
+        next = { ...sampleState(fresh ?? settings), logMonths: state.logMonths };
+        logChange(next, me.name, fresh ? 'Reset the demo plan and settings' : 'Reset the demo plan');
       } else {
         // Previews are calculated against a revision; refuse to apply one that is out of date.
         if ((op.kind === 'draft' || op.kind === 'scenario') && op.baseRev !== state.rev) throw new UserError('Someone else changed the plan. Review the change again.', 'stale');
@@ -408,6 +410,7 @@ function createTeamService({ store, jira, today }) {
       }
       next.ops = [...state.ops, opId].filter(Boolean).slice(-50);
       await savePlan(next, settings, ctx.today, state.rev);
+      if (fresh) await store.set('settings', fresh); // after the plan, as in saveSettings: a lost save race keeps both as they were
       if (op.kind === 'reset') return workspace(ctx, demo, range);
       // Written after the save, so it always belongs to the revision that was saved.
       const { changes, ops, logs, completed, ...before } = state;
@@ -499,7 +502,7 @@ function createTeamService({ store, jira, today }) {
     async getSettings(ctx) {
       const { settings, state } = await load(ctx.today);
       await configure(ctx, settings);
-      return { settings, sync: (await store.get('sync')) ?? [], admin: await ctx.isAdmin(), completed: state.completed, unmapped: state.unmapped, unmappedTotal: state.unmappedTotal ?? state.unmapped.length, refreshedAt: state.refreshedAt ?? null, today: ctx.today, jira: !!jira };
+      return { settings, sync: settings.demo ? sampleSync() : (await store.get('sync')) ?? [], admin: await ctx.isAdmin(), completed: state.completed, unmapped: state.unmapped, unmappedTotal: state.unmappedTotal ?? state.unmapped.length, refreshedAt: state.refreshedAt ?? null, today: ctx.today, jira: !!jira };
     },
 
     async saveSettings(ctx, { settings: input, switchMode }) {

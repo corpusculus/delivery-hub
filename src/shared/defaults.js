@@ -37,7 +37,8 @@ export function liveSettings(from) {
   const monday = new Date(); monday.setUTCDate(monday.getUTCDate() - ((monday.getUTCDay() + 6) % 7));
   return {
     demo: false,
-    general: { ...(from?.general ?? GENERAL), planStart: monday.toISOString().slice(0, 10), loadProjects: '' }, // the demo's other projects are fictional
+    // The demo's Jira projects, issues and fields are fictional, and who changes time off is the real team's choice: none carries over.
+    general: { ...(from?.general ?? GENERAL), planStart: monday.toISOString().slice(0, 10), loadProjects: '', internalIssue: '', absenceToJira: false, absenceIssues: {}, teamDateField: '', memberLeave: GENERAL.memberLeave },
     systems: from?.systems ?? [...SYSTEMS], types: from?.types ?? defaultTypes(),
     sizes: from?.sizes ?? SIZES, defaultSize: from?.defaultSize ?? 'M', factors: from?.factors ?? FACTORS,
     holidays: from?.holidays ?? [], projects: [], people: []
@@ -55,18 +56,30 @@ const PEOPLE = [
 export function sampleSettings() {
   const cal = calendar(GENERAL), sizeCycle = ['M', 'L', 'S', 'XL', 'M'];
   return {
-    demo: true, general: { ...GENERAL, loadProjects: 'OPS, SEC' }, systems: [...SYSTEMS], types: defaultTypes(), sizes: SIZES, defaultSize: 'M', factors: FACTORS,
+    // Configured as a real site would be, with fictional Jira keys: Relay never reads Jira in demo mode.
+    demo: true, general: { ...GENERAL, loadProjects: 'OPS, SEC', teamDateField: 'customfield_10050', internalIssue: 'INT-4', memberLeave: 'request', absenceToJira: true, absenceIssues: { none: 'INT-1', Vacation: 'INT-1', 'Sick leave': 'INT-2', Training: 'INT-3' } }, systems: [...SYSTEMS], types: defaultTypes(), sizes: SIZES, defaultSize: 'M', factors: FACTORS,
     holidays: ['2026-12-24', '2026-12-25', '2026-12-31', '2027-01-01'],
     // Dev works Monday to Thursday, to show part-time planning.
     people: PEOPLE.map(([name, role, skills], i) => ({ name, role, skills, access: 'member', accountId: null, pmProjects: [], archived: false, days: i === 3 ? [0, 1, 2, 3] : [0, 1, 2, 3, 4], hoursPerDay: 8 })),
     projects: NAMES.map((name, i) => ({
-      name, lead: LEADS[i], back: BACKS[i], due: cal.isoOfDay(DUE[i]), jiraKey: '', jql: '', archived: false,
+      name, lead: LEADS[i], back: BACKS[i], due: cal.isoOfDay(DUE[i]), jiraKey: name.slice(0, 3).toUpperCase(), jql: '', archived: false,
       sizes: Object.fromEntries(SYSTEMS.map((_, s) => [s, sizeCycle[(i + s) % 5]])),
       factors: [i % 4 === 1 ? 'vpn' : null, i % 5 === 2 ? 'data' : null].filter(Boolean),
       // Three projects carry standing support work: two measured from logged hours, one fixed.
       load: i < 2 ? 'auto' : i === 2 ? 'fixed' : 'off', loadHours: i === 2 ? 24 : 0
-    }))
+    })),
+    sources: [{ name: 'Bugzilla', label: 'from-bugzilla', issue: 'INT-9', every: 15 }, { name: 'Jira Server', label: 'from-jira-server', issue: 'INT-10', every: 15 }, { name: 'JFrog', label: '', issue: 'INT-11', every: 60 }]
   };
+}
+
+/** The demo's sync status: one tool fine, one with a ticket that needs a look, one late. */
+export function sampleSync(now = Date.now()) {
+  const ago = min => new Date(now - min * 60000).toISOString();
+  return [
+    { name: 'Bugzilla', issue: 'INT-9', every: 15, at: ago(6), created: 3, updated: 5, closed: 1, conflicts: 1, errors: 0, note: 'Done in Jira Cloud but changed in Bugzilla since: ATL-12' },
+    { name: 'Jira Server', issue: 'INT-10', every: 15, at: ago(11), created: 0, updated: 2, closed: 0, conflicts: 0, errors: 0, note: '' },
+    { name: 'JFrog', issue: 'INT-11', every: 60, at: ago(190), created: 1, updated: 0, closed: 0, conflicts: 0, errors: 0, note: '' }
+  ];
 }
 
 /** Demo plan in slots (day values from the original HTML × slots per day). */
@@ -90,6 +103,9 @@ export function sampleState(settings) {
   Object.assign(tasks.find(t => t.id === 'b0'), { asked: iso(9), promised: iso(9) });
   Object.assign(tasks.find(t => t.id === 'a4'), { asked: iso(4) });
   Object.assign(tasks.find(t => t.id === 'a6'), { asked: iso(6), promised: iso(9) });
+  // Tasks the sync script copied from other tools.
+  for (const id of ['b1', 'a7', 'b10']) tasks.find(t => t.id === id).src = 'Bugzilla';
+  for (const id of ['a5', 'b12']) tasks.find(t => t.id === id).src = 'Jira Server';
   tasks.find(t => t.id === 'a3').wait = { who: 3, reason: 'Customer to enable access to the test environment.', shared: true };
   // Fictional finished work so the history-based estimator has something to learn from.
   const completed = [];

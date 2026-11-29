@@ -331,20 +331,24 @@ function releasesView() {
   const month = iso => (iso ? new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : 'No date');
   const byMonth = shipped.reduce((acc, r) => { const m = month(r.date); (acc[m] ??= []).push(r); return acc; }, {});
   const names = [...new Set(releases.map(name))];
+  // Where the releases come from, and whether that sync is running (shown to whoever gets the sync status).
+  const jf = sync.find(x => /jfrog/i.test(x.name)), jfLate = jf && (jf.problem || jf.errors || (jf.at && Date.now() - Date.parse(jf.at) > 2 * jf.every * 60000));
+  const from = jf ? '<p class="sub rel-from">From JFrog through the sync · ' + (jf.at ? 'last run ' + ago(jf.at) + (jfLate ? ' · <b class="late">late</b>, new releases may be missing' : '') : esc(jf.problem)) + '</p>' : '';
   if (!releases.length) return '<section class="panel"><p class="empty">No releases yet. Releases are the Jira versions of your connected projects' + (me.demo ? '' : '; the sync script creates them from JFrog (docs/SYNC.md)') + '.</p></section>';
-  return (names.length > 1 ? '<div class="queue-tools"><label>Product <select id="releaseFilter">' + options([['all', 'All products'], ...names.map(n => [n, n])], releaseFilter) + '</select></label></div>' : '') +
+  return (names.length > 1 || from ? '<div class="queue-tools">' + (names.length > 1 ? '<label>Product <select id="releaseFilter">' + options([['all', 'All products'], ...names.map(n => [n, n])], releaseFilter) + '</select></label>' : '') + from + '</div>' : '') +
     '<section class="panel"><div class="section-head"><div><h2>Coming up</h2><p>Planned releases that are not out yet.</p></div><span class="sub">' + upcoming.length + '</span></div>' + '<div class="rel-wrap">' + (upcoming.length ? '<div class="rel-next">' + upcoming.map(item).join('') + '</div>' : '<p class="empty">Nothing planned.</p>') + '</div></section>' +
     '<section class="panel"><div class="section-head"><div><h2>Released</h2><p>Newest first.</p></div><span class="sub">' + shipped.length + '</span></div>' + '<div class="rel-wrap">' + (shipped.length ? Object.entries(byMonth).map(([m, list]) => '<h3 class="rel-month">' + m + '</h3><div class="rel-line">' + list.map(item).join('') + '</div>').join('') : '<p class="empty">Nothing released yet.</p>') + '</div></section>';
 }
 /** A small badge for tasks a script copied from another tool. */
 const srcTag = t => (t.src ? ' <span class="src-tag">' + esc(t.src) + '</span>' : '');
+/** '6 min ago', '3 h ago', '2 days ago'. */
+const ago = at => { const m = Math.round((Date.now() - Date.parse(at)) / 60000); return m < 1 ? 'just now' : m < 120 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
 /** A sync script is late when it has not run for twice its interval; its last run can also report errors or conflicts. */
 function syncBox() {
   if (role !== 'team' || !sync.length) return '';
-  const ago = at => { const m = Math.round((Date.now() - Date.parse(at)) / 60000); return m < 1 ? 'just now' : m < 120 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; };
   const rows = sync.map(x => {
     const late = x.at && Date.now() - Date.parse(x.at) > 2 * x.every * 60000, bad = x.problem || late || x.errors;
-    const result = x.problem ? esc(x.problem) : x.created + ' new · ' + x.updated + ' updated · ' + x.closed + ' closed' + (x.conflicts ? ' · <b>' + x.conflicts + ' need a look</b>' : '') + (x.errors ? ' · <b class="late">' + x.errors + ' error' + (x.errors === 1 ? '' : 's') + '</b>' : '') + (x.note ? '<small class="meta-line">' + esc(x.note) + '</small>' : '');
+    const result = x.problem ? esc(x.problem) : x.created + ' new · ' + x.updated + ' updated · ' + x.closed + ' closed' + (x.conflicts ? ' · <b>' + x.conflicts + (x.conflicts === 1 ? ' needs' : ' need') + ' a look</b>' : '') + (x.errors ? ' · <b class="late">' + x.errors + ' error' + (x.errors === 1 ? '' : 's') + '</b>' : '') + (x.note ? '<small class="meta-line">' + esc(x.note) + '</small>' : '');
     return ['<b class="' + (bad ? 'late' : 'ok-text') + '">' + (bad ? '✗' : '✓') + '</b> ' + esc(x.name), x.at ? ago(x.at) + (late ? ' · <b class="late">late</b> (runs every ' + x.every + ' min)' : '') : '—', result, '<button class="link" data-issue="' + esc(x.issue) + '">' + esc(x.issue) + '</button>'];
   });
   return tableBox('Sync from other tools', ['Tool', 'Last run', 'Result', 'Sync issue'], rows, '');
@@ -531,7 +535,7 @@ $('close').onclick = () => $('modal').close();
 $('simulate').onclick = () => (role === 'member' ? (tab === 'schedule' ? changeForm({ kind: 'private', who: member }) : logForm()) : changeForm());
 $('whatIf').onclick = () => { scenario = replay([]); render(); announce('What-if started. Nothing is saved until you apply it.'); };
 $('otherChanges').onclick = () => changeForm({ kind: 'leave', ...(role === 'member' ? { who: member } : {}) });
-$('reset').onclick = () => modal('Reset sample plan?', '<p>This restores the original assignments and time off and removes the changes you applied to the demo.</p><div class="actions"><button data-dismiss>Cancel</button><button id="confirmReset" class="primary">Reset demo</button></div>');
+$('reset').onclick = () => modal('Reset sample plan?', '<p>This restores the original assignments and time off and removes the changes you applied to the demo. For Jira administrators it also restores the demo settings, with every feature set up.</p><div class="actions"><button data-dismiss>Cancel</button><button id="confirmReset" class="primary">Reset demo</button></div>');
 $('settingsLink').onclick = () => { location.hash = 'settings'; };
 // Back from settings (same page, no reload): people, projects or the team may have changed, so drop what indexes into them and read the plan again.
 addEventListener('hashchange', () => { if (location.hash !== '#settings') { scenario = null; personFilter = 'all'; filter = 'all'; load(); } });

@@ -223,6 +223,14 @@ describe('jira mapping', () => {
     expect(M.missesFinal(b, { end: day('2026-12-30') })).toBe(false); // not final: nothing to miss
   });
 
+  it('shows the demo fully configured, and starts live mode without its fictional Jira setup', () => {
+    const demo = sampleSettings(), live = liveSettings(demo);
+    expect(validateSettings(demo).sources.map(x => x.name)).toEqual(['Bugzilla', 'Jira Server', 'JFrog']);
+    expect(demo.projects[0].jiraKey).toBe('ATL');
+    expect(live.general).toMatchObject({ internalIssue: '', absenceToJira: false, absenceIssues: {}, teamDateField: '', memberLeave: 'off' });
+    expect(live.sources).toBeUndefined();
+  });
+
   it('marks tasks copied from other tools by their label', () => {
     const s = live();
     s.sources = [{ name: 'Bugzilla', label: 'from-bugzilla', issue: 'INT-9', every: 15 }];
@@ -742,6 +750,17 @@ describe('service', () => {
     ]);
     expect((await svc.handle('getWorkspace', ctx('max'), {})).sync).toHaveLength(2);
     expect((await svc.handle('getWorkspace', ctx('ana'), {})).sync).toEqual([]);
+  });
+
+  it('resets the demo plan, and for Jira admins the demo settings too', async () => {
+    const custom = { ...sampleSettings(), systems: ['DTS', ...sampleSettings().systems.slice(1)], sources: [] };
+    const store = memStore({ settings: custom }), svc = createService({ store, jira: null, today: () => TODAY });
+    await svc.handle('getWorkspace', ctx('x'), {});
+    await svc.handle('apply', ctx('x'), { op: { kind: 'reset' } });
+    expect((await store.get('settings')).systems[0]).toBe('DTS'); // not an admin: only the plan
+    await svc.handle('apply', ctx('x', true), { op: { kind: 'reset' } });
+    expect(await store.get('settings')).toEqual(sampleSettings());
+    expect((await store.get('plan')).changes[0].what).toBe('Reset the demo plan and settings');
   });
 
   it('sets the Jira assignee to the planned owner', async () => {
