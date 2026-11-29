@@ -249,7 +249,7 @@ describe('phase 2 backend', () => {
     const { store, call } = setup();
     const absences = Array.from({ length: 300 }, (_, i) => ({ from: isoAdd('2027-01-01', i), to: isoAdd('2027-01-01', i), reason: 'leave' }));
     const resources = Array.from({ length: 150 }, (_, i) => ({ id: 'r' + i, name: 'Person ' + i, absences }));
-    expect((await call('saveResources', { resources })).resources).toHaveLength(150);
+    expect((await call('saveResources', { resources, rev: 0 })).resources).toHaveLength(150);
     const chunks = [...store.m].filter(([k]) => /^org:resources:\d+$/.test(k));
     expect(chunks.length).toBeGreaterThan(1);
     for (const [, v] of chunks) expect(JSON.stringify(v).length).toBeLessThan(240 * 1024);
@@ -261,9 +261,25 @@ describe('phase 2 backend', () => {
     const user = { ...ctx, isSiteAdmin: async () => false };
     expect(await service.handle('saveResources', user, { resources: org.resources })).toMatchObject({ error: expect.stringMatching(/resource managers/) });
     const boss = { ...user, accountId: 'boss' };
-    expect((await service.handle('saveResources', boss, { resources: org.resources })).resources[0].rates.length).toBe(2);
+    expect((await service.handle('saveResources', boss, { resources: org.resources, rev: 0 })).resources[0].rates.length).toBe(2);
     expect((await service.handle('getOrg', user, {})).resources[0].rates).toEqual([]);
     expect(await service.handle('saveResources', boss, { resources: [{ id: 'x', name: 'X', skills: [{ skill: 'A', level: 9 }] }] })).toMatchObject({ error: expect.stringMatching(/level/) });
+  });
+  it('refuses a directory or portfolio save from an older revision, so one manager does not drop another\'s change', async () => {
+    const { call, store } = setup(), { demoOrg } = await import('../src/demo.js'), org = demoOrg();
+    await store.set('org:resources', { chunks: 1 }); await store.set('org:resources:0', org.resources); await store.set('org:portfolio', org.portfolio); // stored before revisions
+    const a = await call('getOrg'), b = await call('getOrg');
+    expect(a.resourcesRev).toBe(0);
+    const saved = await call('saveResources', { resources: a.resources.slice(1), rev: a.resourcesRev });
+    expect(saved.resourcesRev).toBe(1);
+    expect(await call('saveResources', { resources: [...b.resources, { id: 'new', name: 'New' }], rev: b.resourcesRev })).toMatchObject({ code: 'stale', error: expect.stringMatching(/Someone else.*Reload/) });
+    expect(await call('saveResources', { resources: b.resources })).toMatchObject({ code: 'stale' });
+    expect((await call('getOrg')).resources).toHaveLength(org.resources.length - 1);
+    const p1 = (await call('getPortfolio')).portfolio, p2 = (await call('getPortfolio')).portfolio;
+    expect(p1.rev).toBe(0);
+    expect((await call('savePortfolio', { portfolio: { ...p1, demand: [] } })).portfolio.rev).toBe(1);
+    expect(await call('savePortfolio', { portfolio: { ...p2, objectives: [] } })).toMatchObject({ code: 'stale' });
+    expect((await call('getPortfolio')).portfolio).toMatchObject({ rev: 1, demand: [], objectives: org.portfolio.objectives });
   });
 });
 

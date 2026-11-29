@@ -7,12 +7,14 @@ const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.pa
 const CHUNK = 150, CHUNK_SIZE = 200 * 1024;
 const MAX_DOC = 230 * 1024;
 const text = (v, n) => String(v ?? '').trim().slice(0, n);
+/** Site-wide documents are saved whole from the browser: a save must start from the revision stored now (documents stored before revisions are 0). */
+const checkRev = (rev, stored, what) => { if (rev !== (stored ?? 0)) throw new UserError('Someone else changed the ' + what + ' meanwhile. Reload to see their changes, then make yours again.', 'stale'); };
 
-/** Lists bigger than one storage value are split: key → { chunks }, key:N → at most CHUNK items and about CHUNK_SIZE of JSON. */
+/** Lists bigger than one storage value are split: key → { chunks, ...meta }, key:N → at most CHUNK items and about CHUNK_SIZE of JSON. */
 function lists(store) {
   return {
     async get(k) { const meta = await store.get(k); if (!meta) return []; return (await Promise.all(Array.from({ length: meta.chunks }, (_, i) => store.get(k + ':' + i)))).flat().filter(Boolean); },
-    async set(k, list) {
+    async set(k, list, meta = {}) {
       const parts = [];
       let size = 0;
       for (const x of list) {
@@ -25,7 +27,7 @@ function lists(store) {
       const old = (await store.get(k))?.chunks ?? 0, chunks = parts.length;
       for (let i = 0; i < chunks; i++) await store.set(k + ':' + i, parts[i]);
       for (let i = chunks; i < old; i++) await store.delete(k + ':' + i);
-      await store.set(k, { chunks });
+      await store.set(k, { ...meta, chunks });
     }
   };
 }
@@ -59,8 +61,8 @@ export function createOrg({ store, jira }) {
 
   /** The directory as this caller may see it: rates only for resource managers and finance viewers. */
   async function directory(ctx) {
-    const r = await roles(ctx), resources = await L.get('org:resources');
-    return { resources: r.seeCosts ? resources : resources.map(x => ({ ...x, rates: [] })), roles: r };
+    const [r, resources, meta] = await Promise.all([roles(ctx), L.get('org:resources'), store.get('org:resources')]);
+    return { resources: r.seeCosts ? resources : resources.map(x => ({ ...x, rates: [] })), resourcesRev: meta?.rev ?? 0, roles: r };
   }
 
   const api = {
@@ -72,12 +74,14 @@ export function createOrg({ store, jira }) {
       await store.set('org:settings', next);
       return { settings: next };
     },
-    async saveResources(ctx, { resources }) {
+    async saveResources(ctx, { resources, rev }) {
       await need(ctx, 'manageResources', 'Only resource managers can change the resource directory.');
       if (!Array.isArray(resources) || resources.length > 3000) throw new UserError('The directory holds at most 3,000 resources.');
       const list = resources.map(checkResource);
       if (new Set(list.map(r => r.id)).size !== list.length) throw new UserError('Each resource appears once.');
-      await L.set('org:resources', list);
+      const stored = (await store.get('org:resources'))?.rev;
+      checkRev(rev, stored, 'resource directory');
+      await L.set('org:resources', list, { rev: (stored ?? 0) + 1 });
       return directory(ctx);
     },
     searchUsers: async (ctx, { query }) => ({ users: (await jira.users(text(query, 60))).map(u => ({ accountId: u.accountId, name: u.displayName })) }),
@@ -120,7 +124,7 @@ export function createOrg({ store, jira }) {
     },
 
     // ---- portfolio: hierarchy, objectives, scoring, demand, portfolio scenarios ----
-    getPortfolio: async ctx => ({ portfolio: (await store.get('org:portfolio')) ?? { nodes: [], objectives: [], criteria: [], scores: {}, demand: [], scenarios: [] }, roles: await roles(ctx) }),
+    getPortfolio: async ctx => ({ portfolio: { rev: 0, ...((await store.get('org:portfolio')) ?? { nodes: [], objectives: [], criteria: [], scores: {}, demand: [], scenarios: [] }) }, roles: await roles(ctx) }),
     async savePortfolio(ctx, { portfolio: p }) {
       await need(ctx, 'managePortfolio', 'Only portfolio managers can change the portfolio.');
       const arr = (v, n) => (Array.isArray(v) ? v.slice(0, n) : []);
@@ -133,6 +137,9 @@ export function createOrg({ store, jira }) {
         scenarios: arr(p?.scenarios, 30).map(s => ({ id: text(s.id, 40), name: text(s.name, 80), shifts: Object.fromEntries(Object.entries(s.shifts ?? {}).slice(0, 500).map(([k, v]) => [text(k, 40), Math.max(-104, Math.min(104, Math.round(Number(v) || 0)))])), excluded: arr(s.excluded, 500).map(x => text(x, 40)) }))
       };
       if (JSON.stringify(next).length > MAX_DOC) throw new UserError('The portfolio is too large to store.');
+      const stored = (await store.get('org:portfolio'))?.rev;
+      checkRev(p?.rev, stored, 'portfolio');
+      next.rev = (stored ?? 0) + 1;
       await store.set('org:portfolio', next);
       return { portfolio: next };
     }

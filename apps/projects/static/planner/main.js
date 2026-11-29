@@ -635,8 +635,8 @@ async function loadDemo() {
     ' <b>' + demo.resources.length + '</b> demo people go into the resource directory and <b>' + risks.length + '</b> risks and changes are logged.</p><p>The tasks and risks are saved as Jira issues in this project right away.</p>',
     [['cancel', 'Cancel'], ['ok', 'Load demo', true]]);
   if (c !== 'ok') return;
-  const { resources } = await call('getOrg');
-  await call('saveResources', { resources: [...resources.filter(r => !demo.resources.some(d => d.id === r.id)), ...demo.resources] });
+  const { resources, resourcesRev } = await call('getOrg');
+  await call('saveResources', { resources: [...resources.filter(r => !demo.resources.some(d => d.id === r.id)), ...demo.resources], rev: resourcesRev });
   await load(); // the plan with the new people
   const detail = ({ assignments, work, costs, gate, deadline, progress }) => ({ assignments, work, costs, gate, deadline, progress });
   if (enrich) run({ kind: 'batch', cmds: demo.tasks.filter(t => t.duration || t.milestone).map(t => ({ kind: 'patch', id: have.get(nameKey(t)).id, patch: JSON.parse(JSON.stringify(detail(t))) })) }); // JSON drops the unset fields
