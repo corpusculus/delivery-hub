@@ -217,6 +217,17 @@ describe('phase 2 backend', () => {
     await call('appendAudit', { summary: 'Saved 2 issues', changes: [{ key: 'ADMS-6', field: 'finish', from: '2026-12-08', to: '2026-12-14' }] });
     expect((await call('getAudit', {})).entries[0]).toMatchObject({ by: 'me', changes: [{ key: 'ADMS-6' }] });
   });
+  it('drops the oldest published and rejected scenarios past 100, and says so when the list is still too large', async () => {
+    const { call, store } = setup(), k = 'p:' + DEMO_PROJECT + ':scenarios', note = 'x'.repeat(1000);
+    const closed = Array.from({ length: 200 }, (_, i) => ({ id: 'c' + i, name: 'Old ' + i, by: 'me', at: '2026-01-01T00:00:00.000Z', decidedAt: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), status: i % 2 ? 'published' : 'rejected', count: 1, note }));
+    await store.set(k, closed); await store.set('p:' + DEMO_PROJECT + ':scenario:c0', { cmds: [] });
+    const { scenarios } = await call('saveScenario', { scenario: { name: 'New', cmds: [], note } });
+    expect(scenarios).toHaveLength(101);
+    expect(scenarios[0].id).toBe('c100');
+    expect(await store.get('p:' + DEMO_PROJECT + ':scenario:c0')).toBeUndefined();
+    await store.set(k, [...closed, ...closed].map((x, i) => ({ ...x, id: 'd' + i, status: 'draft' })));
+    expect(await call('saveScenario', { scenario: { name: 'New', cmds: [], note } })).toMatchObject({ error: expect.stringMatching(/too large/) });
+  });
   it('returns worklogs, records gate decisions and reads several projects', async () => {
     const { call } = setup();
     const { actuals } = await call('getActuals');

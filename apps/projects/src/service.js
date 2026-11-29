@@ -17,7 +17,7 @@ export { UserError };
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v));
-const MAX_ISSUES = 5000, MAX_BASELINES = 11, BASELINE_CHUNK = 2000;
+const MAX_ISSUES = 5000, MAX_BASELINES = 11, BASELINE_CHUNK = 2000, MAX_CLOSED = 100;
 const CHUNK = { create: 50, update: 25, link: 50 };
 
 /** Run async jobs on items, a few at a time; returns results in order ({ ok, value } | { ok: false, error }). */
@@ -99,6 +99,14 @@ export function createService({ store, jira, appJira = jira }) {
     // shortcut: two first-time publishes at the same moment can drop one from the list until its next open or save; use a storage query if that matters.
     const list = (await store.get('load:projects')) ?? [];
     if (!list.includes(String(ctx.projectId))) await store.set('load:projects', [...list, String(ctx.projectId)]);
+  }
+  /** Write the scenario list. Published and rejected ones are history: only the newest MAX_CLOSED are kept (with their changes), so the list fits one storage value. */
+  async function setScenarios(ctx, list) {
+    const closed = list.filter(x => x.status === 'published' || x.status === 'rejected').sort((a, b) => ((a.decidedAt ?? a.at) < (b.decidedAt ?? b.at) ? -1 : 1));
+    const drop = new Set(closed.slice(0, Math.max(0, closed.length - MAX_CLOSED))), next = list.filter(x => !drop.has(x));
+    await store.set(key(ctx, 'scenarios'), sized(next, 'The list of scenarios and change requests'));
+    for (const x of drop) await store.delete(key(ctx, 'scenario:' + x.id));
+    return next;
   }
   async function needAdmin(ctx) {
     if (!(await ctx.canAdmin())) throw new UserError('Only administrators of this Jira project can change its planner settings.');
@@ -317,9 +325,7 @@ export function createService({ store, jira, appJira = jira }) {
       const status = ['draft', 'submitted'].includes(scenario.status) ? scenario.status : 'draft';
       const meta = { id: old?.id ?? Date.now().toString(36), name, by: old?.by ?? ctx.accountId, at: new Date().toISOString(), baseRev: scenario.baseRev ?? 0, status, count: scenario.cmds.length, note: String(scenario.note ?? '').slice(0, 1000) };
       await store.set(key(ctx, 'scenario:' + meta.id), sized({ cmds: scenario.cmds, base: scenario.base ?? {} }, 'This scenario'));
-      const next = [...list.filter(x => x.id !== meta.id), meta];
-      await store.set(key(ctx, 'scenarios'), next);
-      return { scenario: meta, scenarios: next };
+      return { scenario: meta, scenarios: await setScenarios(ctx, [...list.filter(x => x.id !== meta.id), meta]) };
     },
     async getScenario(ctx, { id }) {
       const meta = ((await store.get(key(ctx, 'scenarios'))) ?? []).find(x => x.id === id);
@@ -332,9 +338,7 @@ export function createService({ store, jira, appJira = jira }) {
       if (!meta) throw new UserError('That scenario was deleted.');
       if (!['approved', 'rejected', 'published'].includes(decision)) throw new UserError('Unknown decision.');
       await needAdmin(ctx);
-      const next = list.map(x => (x.id === id ? { ...x, status: decision, decidedBy: ctx.accountId, decidedAt: new Date().toISOString() } : x));
-      await store.set(key(ctx, 'scenarios'), next);
-      return { scenarios: next };
+      return { scenarios: await setScenarios(ctx, list.map(x => (x.id === id ? { ...x, status: decision, decidedBy: ctx.accountId, decidedAt: new Date().toISOString() } : x))) };
     },
     async deleteScenario(ctx, { id }) {
       const list = (await store.get(key(ctx, 'scenarios'))) ?? [], meta = list.find(x => x.id === id);
