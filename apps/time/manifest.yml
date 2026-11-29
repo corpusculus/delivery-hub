@@ -1,0 +1,119 @@
+modules:
+  jira:customFieldType:
+    - key: time-tracking-charged
+      name: Time tracking (charged)
+      description: Original estimate, time spent, remaining and charged time, with its own worklogs.
+      icon: https://raw.githubusercontent.com/corpusculus/jira-charged-time-tracking/main/assets/icon-128.png
+      type: object
+      resolver:
+        function: resolver
+      schema:
+        properties:
+          originalEstimateSeconds:
+            type: integer
+            searchAlias: OriginalEstimateSeconds
+          timeSpentSeconds:
+            type: integer
+            searchAlias: TimeSpentSeconds
+          remainingEstimateSeconds:
+            type: integer
+            searchAlias: RemainingEstimateSeconds
+          chargedSeconds:
+            type: integer
+            searchAlias: ChargedSeconds
+          text:
+            type: string
+      view:
+        resource: view
+        render: native
+        experience:
+          - issue-view
+        formatter:
+          expression: "value == null ? '' : value.text"
+      # Transition screens and the portal are left out: they would re-submit the totals and overwrite them.
+      edit:
+        resource: edit
+        render: native
+        isInline: true
+        experience:
+          - issue-create
+          - issue-view
+      contextConfig:
+        resource: config
+        layout: basic
+        render: native
+  jira:issueActivity:
+    - key: worklog-tab
+      title: Worklogs (charged)
+      resource: worklog-tab
+      render: native
+      resolver:
+        function: resolver
+  jira:globalPage:
+    - key: charged-report
+      title: Charged hours report
+      icon: https://raw.githubusercontent.com/corpusculus/jira-charged-time-tracking/main/assets/icon-128.png
+      resource: report
+      render: native
+      resolver:
+        function: resolver
+  function:
+    - key: resolver
+      handler: resolvers/index.handler
+resources:
+  - key: view
+    path: src/frontend/index.jsx
+  - key: edit
+    path: src/frontend/edit.jsx
+  - key: config
+    path: src/frontend/context-config.jsx
+  - key: worklog-tab
+    path: src/frontend/worklog-tab.jsx
+  - key: report
+    path: src/frontend/report.jsx
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - storage:app
+app:
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/9efc6180-7078-40e1-a6de-74a4f069a86b
+  storage:
+    entities:
+      - name: worklog
+        attributes:
+          issueId:
+            type: string
+          fieldId:
+            type: string
+          authorAccountId:
+            type: string
+          started:
+            type: string
+          timeSpentSeconds:
+            type: integer
+          chargedSeconds:
+            type: integer
+          comment:
+            type: string
+          createdAt:
+            type: string
+        indexes:
+          - name: by-issue
+            partition:
+              - issueId
+            range:
+              - started
+          - name: by-started # charged hours report
+            range:
+              - started
+          - name: by-author # for the phase 2 timesheet
+            partition:
+              - authorAccountId
+            range:
+              - started
