@@ -115,3 +115,13 @@ test('setEstimate: null clears an estimate, undefined keeps it', async () => {
   assert.equal(sent.originalEstimateSeconds, 7200);
   assert.equal(sent.remainingEstimateSeconds, 3600);
 });
+
+test('setEstimate: a first original estimate with remaining left out also sets remaining', async () => {
+  let sent;
+  jiraRoutes['GET /rest/api/3/issue/'] = () => [200, { fields: {} }]; // no estimate yet
+  jiraRoutes['PUT /rest/api/3/app/field/'] = (body) => { sent = body.updates[0].value; return [204, null]; };
+
+  await run('setEstimate', { issueId: '1', fieldId: 'customfield_1', originalEstimateSeconds: 7200 });
+  assert.equal(sent.originalEstimateSeconds, 7200);
+  assert.equal(sent.remainingEstimateSeconds, 7200);
+});

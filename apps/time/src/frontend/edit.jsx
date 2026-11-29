@@ -64,7 +64,9 @@ const IssueViewEdit = ({ extension, cfg }) => {
     if (texts.some((t) => t !== '' && parseDuration(t, cfg) == null)) return setError('Enter durations like 1d 4h.');
     // An emptied box is sent as null, which clears that estimate.
     const [originalEstimateSeconds, remainingEstimateSeconds] = texts.map((t) => (t === '' ? null : parseDuration(t, cfg)));
-    return save('setEstimate', { originalEstimateSeconds, remainingEstimateSeconds });
+    // An empty remaining box with no remaining to clear is left out, so a first original estimate also sets remaining.
+    const noRemainingToClear = remainingEstimateSeconds === null && value.remainingEstimateSeconds == null;
+    return save('setEstimate', { originalEstimateSeconds, remainingEstimateSeconds: noRemainingToClear ? undefined : remainingEstimateSeconds });
   };
 
   return (
