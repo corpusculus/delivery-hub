@@ -1,0 +1,245 @@
+import { describe, it, expect } from 'vitest';
+import { createService } from '../src/service.js';
+import { createFakeJira, START_FIELD } from '../src/fake-jira.js';
+import { demoJira, demoSettings, demoSettings2, DEMO_PROJECT } from '../src/demo.js';
+import { changes, changeCount, renameTasks, markSaved, toPlan, propertyOf } from '../src/jira-map.js';
+import { schedule } from '../src/scheduler/schedule.js';
+import { apply, history } from '../src/scheduler/commands.js';
+import { saveAll } from '../src/save.js';
+
+const memStore = (init = {}) => { const m = new Map(Object.entries(init)); return { get: async k => structuredClone(m.get(k)), set: async (k, v) => void m.set(k, structuredClone(v)), delete: async k => void m.delete(k), claim: async k => !m.has(k) && !!m.set(k, 1), m }; };
+const setup = ({ admin = true, fail } = {}) => {
+  const data = demoJira(), jira = createFakeJira(data, { fail });
+  const store = memStore({ ['p:' + DEMO_PROJECT + ':settings']: demoSettings(), 'p:10001:settings': demoSettings2() });
+  const service = createService({ store, jira });
+  const ctx = { projectId: DEMO_PROJECT, accountId: 'me', canAdmin: async () => admin, isSiteAdmin: async () => admin };
+  return { data, jira, store, service, ctx, call: (name, p) => service.handle(name, ctx, p) };
+};
+
+const save = async (call, rev, loaded, plan) => {
+  let upd = { failed: [] }, ln = { added: [], removed: [] };
+  // Record what the chunk calls returned, to assert on them.
+  const spy = async (name, p) => { const r = await call(name, p); if (r.error) throw Object.assign(new Error(r.error), { code: r.code }); if (name === 'updateIssues') upd.failed.push(...r.failed); if (name === 'linkIssues') { ln.added.push(...r.added); ln.removed.push(...r.removed); } return r; };
+  const out = await saveAll({ call: spy, rev, loaded, plan });
+  return { ...out, upd, ln };
+};
+
+describe('demo plan', () => {
+  it('loads with no pending changes', async () => {
+    const { call } = setup(), res = await call('getPlan');
+    expect(res.plan.tasks).toHaveLength(23);
+    expect(res.plan.links.length).toBeGreaterThan(15);
+    expect(changeCount(changes(res.plan, res.plan, schedule(res.plan)))).toBe(0);
+    const r = schedule(res.plan, { today: '2026-11-28' });
+    expect(r.warnings).toEqual([]);
+    expect(r.rows.find(x => x.task.name === 'Go-live').summary).toBe(true);
+  });
+});
+
+describe('jira mapping', () => {
+  it('reads Jira link direction: the inward issue is the predecessor', () => {
+    const settings = demoSettings();
+    const issues = [{ id: '1', key: 'A-1', fields: { summary: 'a', issuelinks: [{ id: '9', type: { name: 'Blocks' }, outwardIssue: { id: '2' } }] } },
+      { id: '2', key: 'A-2', fields: { summary: 'b', issuelinks: [{ id: '9', type: { name: 'Blocks' }, inwardIssue: { id: '1' } }] }, properties: { pmplanner: { v: 1, parent: null, order: 0, duration: 480, preds: { 1: { type: 'SS', lag: 60 } } } } }];
+    expect(toPlan(issues, settings).links).toEqual([{ from: '1', to: '2', type: 'SS', lag: 60, jiraId: '9' }]);
+  });
+  it('gives unplanned issues their Jira dates and estimate', () => {
+    const issues = [{ id: '1', key: 'A-1', fields: { summary: 'a', [START_FIELD]: '2026-12-01', duedate: '2026-12-03' } }, { id: '2', key: 'A-2', fields: { summary: 'b', timeoriginalestimate: 7200 } }];
+    const [a, b] = toPlan(issues, demoSettings()).tasks;
+    expect(a).toMatchObject({ snet: '2026-12-01', duration: 3 * 480, saved: null });
+    expect(b).toMatchObject({ duration: 120, snet: undefined });
+  });
+  it('stores only non-default dependency details on the successor', () => {
+    expect(propertyOf({ id: 'b', duration: 480 }, [{ from: 'a', to: 'b', type: 'FS', lag: 0 }, { from: 'c', to: 'b', type: 'FF', lag: -480 }])).toEqual({ v: 1, parent: null, order: 0, duration: 480, preds: { c: { type: 'FF', lag: -480 } } });
+  });
+});
+
+describe('saving', () => {
+  it('writes only what changed, creates new issues and links them', async () => {
+    const { call, data } = setup();
+    const res = await call('getPlan'), h = history(res.plan);
+    const design = res.plan.tasks.find(t => t.name === 'Network model design');
+    h.run({ kind: 'set', id: design.id, field: 'duration', value: 15 * 480 });
+    h.run({ kind: 'add', task: { id: 'new:1', name: 'Security review', duration: 2 * 480, parent: design.parent, order: 99 } });
+    h.run({ kind: 'link', from: design.id, to: 'new:1', type: 'SS', lag: 480 });
+    const c = changes(res.plan, h.plan, schedule(h.plan));
+    expect(c.create).toHaveLength(1);
+    expect(c.update.length).toBeGreaterThan(1); // the task and everything after it moved
+    const out = await save(call, res.rev, res.plan, h.plan);
+    expect(out.upd.failed).toEqual([]);
+    expect(out.ln.added).toHaveLength(1);
+    // Reload: Jira holds the new schedule, the new issue and its SS +1d link.
+    const again = await call('getPlan');
+    expect(changeCount(changes(again.plan, again.plan, schedule(again.plan)))).toBe(0);
+    const made = again.plan.tasks.find(t => t.name === 'Security review');
+    expect(made.key).toMatch(/^ADMS-\d+$/);
+    expect(again.plan.links.find(l => l.to === made.id)).toMatchObject({ from: design.id, type: 'SS', lag: 480 });
+    expect(data.issues.find(i => i.id === design.id).fields.duedate).toBe(schedule(again.plan).byId.get(design.id).finishDate);
+    // The saved plan has nothing left to write either.
+    expect(changeCount(changes(again.plan, out.plan, schedule(out.plan)))).toBe(0);
+  });
+
+  it('removes a deleted dependency from Jira', async () => {
+    const { call, data } = setup();
+    const res = await call('getPlan'), l = res.plan.links[0];
+    const plan = apply(res.plan, { kind: 'unlink', from: l.from, to: l.to }).plan;
+    const out = await save(call, res.rev, res.plan, plan);
+    expect(out.ln.removed).toEqual([l.jiraId]);
+    expect(data.links.some(x => x.id === l.jiraId)).toBe(false);
+  });
+
+  it('refuses a save from an old revision', async () => {
+    const { call } = setup(), res = await call('getPlan');
+    expect((await call('beginSave', { rev: res.rev })).rev).toBe(1);
+    await expect(save(call, res.rev, res.plan, res.plan)).rejects.toMatchObject({ code: 'stale' });
+    expect(await call('beginSave', { rev: res.rev })).toMatchObject({ code: 'stale' });
+    expect(await call('updateIssues', { rev: 0, items: [] })).toMatchObject({ code: 'stale' });
+  });
+
+  it('reports issues Jira refused and saves the rest', async () => {
+    const { call } = setup({ fail: new Set(['10101']) });
+    const res = await call('getPlan'), first = res.plan.tasks.find(t => t.id === '10101');
+    let plan = res.plan;
+    for (const t of plan.tasks.filter(t => !t.milestone && t.duration)) plan = apply(plan, { kind: 'set', id: t.id, field: 'duration', value: t.duration + 480 }).plan;
+    const out = await save(call, res.rev, res.plan, plan);
+    expect(out.upd.failed).toEqual([expect.objectContaining({ id: first.id, error: expect.stringMatching(/appropriate screen/) })]);
+    // The refused issue still counts as a change; the rest do not.
+    expect(changes(res.plan, out.plan, schedule(out.plan)).update.map(u => u.id)).toEqual([first.id]);
+  });
+});
+
+describe('commands', () => {
+  it('undo restores the plan and redo repeats the edit', async () => {
+    const { call } = setup(), res = await call('getPlan'), h = history(res.plan), t = res.plan.tasks[1];
+    h.run({ kind: 'batch', cmds: [{ kind: 'set', id: t.id, field: 'name', value: 'Renamed' }, { kind: 'move', id: t.id, parent: null, order: 50 }] });
+    h.undo();
+    expect(h.plan.tasks[1]).toEqual(t);
+    h.redo();
+    expect(h.plan.tasks[1]).toMatchObject({ name: 'Renamed', parent: null });
+  });
+  it('rejects links that make a loop or touch a summary', async () => {
+    const { call } = setup(), res = await call('getPlan'), [a, b] = res.plan.links;
+    expect(() => apply(res.plan, { kind: 'link', from: a.to, to: a.from })).toThrow(/loop/);
+    const summary = res.plan.tasks.find(t => t.parent == null);
+    expect(() => apply(res.plan, { kind: 'link', from: summary.id, to: b.to })).toThrow(/summary/);
+  });
+});
+
+describe('settings and baselines', () => {
+  it('lets only project admins change settings', async () => {
+    expect(await setup({ admin: false }).call('saveSettings', { settings: { jql: 'type != Bug' } })).toMatchObject({ error: expect.stringMatching(/administrators/) });
+    const ok = await setup().call('saveSettings', { settings: { jql: 'type != Bug', calendar: { holidays: ['2027-01-06'] } } });
+    expect(ok.settings).toMatchObject({ jql: 'type != Bug', calendar: { holidays: ['2027-01-06'], week: [0, 480, 480, 480, 480, 480, 0] } });
+    expect(await setup().call('saveSettings', { settings: { calendar: { week: [0, 0, 0, 0, 0, 0, 0] } } })).toMatchObject({ error: expect.stringMatching(/weekday/) });
+  });
+  it('stores baselines in chunks and returns them', async () => {
+    const { call } = setup(), rows = Array.from({ length: 4500 }, (_, i) => [String(20000 + i), '2026-12-01', '2026-12-02', 480]);
+    const { baseline } = await call('saveBaseline', { name: 'Baseline 1', rows });
+    expect(baseline.chunks).toBe(3);
+    expect((await call('getBaseline', { id: baseline.id })).rows).toEqual(rows);
+    expect((await call('deleteBaseline', { id: baseline.id })).baselines).toEqual([]);
+  });
+  it('needs a Jira project', async () => {
+    const { service } = setup();
+    expect(await service.handle('getPlan', { accountId: 'x', canAdmin: async () => true, isSiteAdmin: async () => true }, {})).toMatchObject({ error: expect.stringMatching(/project/) });
+  });
+});
+
+describe('phase 2 backend', () => {
+  it('reads RAID items apart from the schedule and creates new ones as labelled Jira issues', async () => {
+    const { call, data } = setup(), res = await call('getPlan');
+    expect(res.raid.map(r => r.kind).sort()).toEqual(['assumption', 'change', 'issue', 'risk', 'risk', 'risk']);
+    expect(res.plan.tasks.some(t => /Vendor SCADA/.test(t.name))).toBe(false);
+    const made = await call('createRaid', { kind: 'risk', name: 'Cyber audit finds gaps', raid: { probability: 3, impact: 4 } });
+    expect(data.issues.find(i => i.id === made.id).fields.labels).toEqual(['raid-risk']);
+    expect(await call('createRaid', { kind: 'risk', name: 'x', raid: { probability: 9 } })).toMatchObject({ error: expect.stringMatching(/1 to 5/) });
+    await call('updateRaid', { id: made.id, raid: { probability: 5, impact: 5, mitigation: 'Pentest early' } });
+    expect((await call('getPlan')).raid.find(r => r.id === made.id)).toMatchObject({ probability: 5, mitigation: 'Pentest early' });
+  });
+  it('shows predecessors from other projects as fixed tasks and never writes them', async () => {
+    const { service, ctx } = setup(), res = await service.handle('getPlan', { ...ctx, projectId: '10001' });
+    const ext = res.plan.tasks.find(t => t.external);
+    expect(ext).toMatchObject({ key: 'ADMS-12', mode: 'manual' });
+    expect(changeCount(changes(res.plan, res.plan, schedule(res.plan)))).toBe(0);
+  });
+  it('keeps scenarios, approvals and the audit log', async () => {
+    const { call, service, ctx } = setup();
+    const { scenario } = await call('saveScenario', { scenario: { name: 'Two more testers', cmds: [{ kind: 'set', id: '10101', field: 'duration', value: 960 }], status: 'submitted' } });
+    expect((await call('getScenario', { id: scenario.id })).scenario.cmds).toHaveLength(1);
+    expect(await service.handle('decideScenario', { ...ctx, canAdmin: async () => false }, { id: scenario.id, decision: 'approved' })).toMatchObject({ error: expect.any(String) });
+    expect((await call('decideScenario', { id: scenario.id, decision: 'approved' })).scenarios[0].status).toBe('approved');
+    await call('appendAudit', { summary: 'Saved 2 issues', changes: [{ key: 'ADMS-6', field: 'finish', from: '2026-12-08', to: '2026-12-14' }] });
+    expect((await call('getAudit', {})).entries[0]).toMatchObject({ by: 'me', changes: [{ key: 'ADMS-6' }] });
+  });
+  it('returns worklogs, records gate decisions and reads several projects', async () => {
+    const { call } = setup();
+    const { actuals } = await call('getActuals');
+    expect(actuals.length).toBeGreaterThan(5);
+    expect(actuals[0]).toMatchObject({ accountId: expect.stringMatching(/^u\d$/), minutes: expect.any(Number) });
+    const gate = (await call('getPlan')).plan.tasks.find(t => t.name === 'Design approved');
+    expect((await call('decideGate', { id: gate.id, decision: 'approved' })).gate.status).toBe('approved');
+    expect((await call('getPlan')).plan.tasks.find(t => t.id === gate.id).gate.status).toBe('approved');
+    const { projects } = await call('getProjectsData', { ids: ['10000', '10001', '99999'] });
+    expect(projects.map(p => p.id)).toEqual(['10000', '10001']);
+  });
+  it('limits the resource directory and rates by role', async () => {
+    const { store, service, ctx } = setup();
+    const { demoOrg } = await import('../src/demo.js'), org = demoOrg();
+    await store.set('org:settings', { managers: ['boss'], finance: [], portfolio: [] });
+    const user = { ...ctx, isSiteAdmin: async () => false };
+    expect(await service.handle('saveResources', user, { resources: org.resources })).toMatchObject({ error: expect.stringMatching(/resource managers/) });
+    const boss = { ...user, accountId: 'boss' };
+    expect((await service.handle('saveResources', boss, { resources: org.resources })).resources[0].rates.length).toBe(2);
+    expect((await service.handle('getOrg', user, {})).resources[0].rates).toEqual([]);
+    expect(await service.handle('saveResources', boss, { resources: [{ id: 'x', name: 'X', skills: [{ skill: 'A', level: 9 }] }] })).toMatchObject({ error: expect.stringMatching(/level/) });
+  });
+});
+
+describe('issue action', () => {
+  it('adds an excluded issue back to the plan and keeps its other planning data', async () => {
+    const { call } = setup(), res = await call('getPlan'), t = res.plan.tasks.find(x => x.name === 'Hypercare');
+    await save(call, res.rev, res.plan, apply(res.plan, { kind: 'set', id: t.id, field: 'excluded', value: true }).plan);
+    expect((await call('getPlan')).plan.tasks.find(x => x.id === t.id).excluded).toBe(true);
+    await call('includeIssue', { id: t.id });
+    const back = (await call('getPlan')).plan.tasks.find(x => x.id === t.id);
+    expect(back).toMatchObject({ excluded: false, duration: t.duration, assignments: t.assignments });
+    expect(await call('includeIssue', { id: '99999' })).toMatchObject({ error: expect.stringMatching(/not in this project/) });
+  });
+});
+
+describe('JQL fields', () => {
+  it('publishes Schedule status and Total slack with each saved issue', async () => {
+    const { call, data } = setup(), res = await call('getPlan'), t = res.plan.tasks.find(x => x.name === 'Network model design');
+    await save(call, res.rev, res.plan, apply(res.plan, { kind: 'set', id: t.id, field: 'deadline', value: '2026-11-30' }).plan);
+    expect(data.issues.find(i => i.id === t.id).fields).toMatchObject({ 'pm-schedule-status': 'Late', 'pm-total-slack': expect.any(Number) });
+    const again = await call('getPlan');
+    expect(changeCount(changes(again.plan, again.plan, schedule(again.plan)))).toBe(0);
+  });
+});
+
+describe('background sync', () => {
+  it('republishes a plan after a change in Jira, only when the project opted in', async () => {
+    const { call, data, service } = setup(), res = await call('getPlan');
+    const design = res.plan.tasks.find(t => t.name === 'Network model design'), review = res.plan.tasks.find(t => t.name === 'Design review');
+    // Someone links a new predecessor in Jira: the 15-day configuration now waits for design review.
+    const cfg = res.plan.tasks.find(t => t.name === 'Configure outage management');
+    data.links.push({ id: '999', from: review.id, to: cfg.id, type: 'Blocks' });
+    await service.noteChange('10000');
+    expect((await service.syncDue()).synced).toEqual([]); // not opted in
+    await call('saveSettings', { settings: { autoSync: true } });
+    await service.noteChange('10000');
+    const { synced } = await service.syncDue();
+    expect(synced[0]).toMatchObject({ id: '10000', updated: 0 }); // the new link does not move it (already later)
+    // A change that moves dates: the design task becomes longer in its property (e.g. edited by another tool).
+    data.issues.find(i => i.id === design.id).properties.pmplanner.duration += 5 * 480;
+    await service.noteChange('10000');
+    const again = (await service.syncDue()).synced[0];
+    expect(again.updated).toBeGreaterThan(3);
+    const after = await call('getPlan');
+    expect(changeCount(changes(after.plan, after.plan, schedule(after.plan)))).toBe(0);
+    expect(after.rev).toBe(res.rev + 1);
+    expect((await call('getAudit', {})).entries[0]).toMatchObject({ by: 'app', summary: expect.stringMatching(/Background sync/) });
+    // Nothing changed since: the next hourly run skips it.
+    expect((await service.syncDue()).synced).toEqual([]);
+  });
+});

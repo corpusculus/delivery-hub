@@ -1,0 +1,103 @@
+body{display:flex;flex-direction:column;overflow:hidden}
+/* The bar and its tabs are in common/brand.css. The tool row under it belongs to the Gantt only. */
+.group{display:flex;gap:4px;align-items:center}
+.toolbar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);background:#fff;box-shadow:0 2px 6px #0b24470f;position:relative;z-index:5}
+body:not([data-tab=gantt]) .toolbar{display:none}
+.toolbar .grow{flex:1;min-width:240px}
+.toolbar .grow input{flex:1;min-width:120px}
+#viewMenu.on>summary{border-color:var(--blue);color:var(--blue)}
+#views:empty::after{content:"None yet.";color:var(--muted);padding:3px 10px;display:block}
+#save[data-count]::after{content:attr(data-count);background:var(--navy);color:#fff;border-radius:9px;padding:0 6px;font-size:11px}
+.notice{padding:7px 12px;background:#fff7d6;border-bottom:1px solid #f8e6a0}
+.notice.error{background:#ffeceb;border-color:#ffd5d2}
+.workspace{flex:1;display:flex;min-height:0}
+.gantt-host{flex:1;min-width:0;position:relative}
+.loading{padding:24px;color:var(--muted)}
+.status{display:flex;gap:18px;padding:6px 14px;color:#a9bddb;background:var(--navy);white-space:nowrap;overflow:hidden;font-size:12px}
+.status b{color:#fff;font-variant-numeric:tabular-nums}
+.status .keys{margin-left:auto;display:flex;gap:12px}
+body:not([data-tab=gantt]) .status .keys{display:none}
+.status .keys i{display:inline-block;width:14px;height:8px;border-radius:2px;border:1px solid;margin-right:5px;background:#fff}
+/* drawer */
+.drawer{width:360px;overflow:auto;padding:14px 16px;background:#fff;box-shadow:-6px 0 20px #0b24471f;position:relative;z-index:4;animation:slide .2s both}
+@keyframes slide{from{transform:translateX(24px);opacity:0}}
+.drawer h3{margin:0 24px 3px 0;font-size:17px;letter-spacing:-.01em}
+.drawer h4,.drawer summary{margin:16px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);font-weight:600}
+.drawer summary{cursor:pointer;margin:0;padding:10px 0;color:var(--ink)}
+.drawer summary:hover{color:var(--blue)}
+.drawer details{border-top:1px solid var(--line)}
+.drawer details[open]{padding-bottom:8px}
+.drawer .facts{background:#eef4ff;border-left:3px solid var(--blue);border-radius:8px;padding:7px 12px;margin:12px 0}
+.drawer .warn{background:#fff6de;border-radius:6px;padding:4px 8px}
+.drawer .row{display:grid;grid-template-columns:110px 1fr;gap:6px;align-items:center;margin:5px 0}
+.drawer .row>span{color:var(--muted)}
+.drawer input[type=text],.drawer input[type=number],.drawer input[type=date],.drawer select{width:100%}
+.drawer table{width:100%;border-collapse:collapse}
+.drawer td{padding:2px 3px;vertical-align:middle}
+.drawer td input,.drawer td select{width:100%}
+.drawer .warn{color:var(--amber);margin:4px 0}
+.drawer .close{float:right;border:0;font-size:18px;padding:0 6px;box-shadow:none;color:var(--muted)}
+/* gantt */
+.gantt_container{font-family:var(--sans);font-size:12.5px}
+.gantt-host .gantt_grid_scale,.gantt-host .gantt_task_scale{background:#f5f7fb}
+.gantt-host .gantt_grid_head_cell{font-size:11px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted)}
+.gantt-host .gantt_scale_cell{color:#44546f}
+.gantt-host .gantt_task_cell{border-right-color:#edf0f5}
+.gantt-host .gantt_task_row,.gantt-host .gantt_row{border-bottom-color:#edf0f5}
+.gantt-host .gantt_row.gantt_row_project,.gantt-host .gantt_task_row.sum{background:#f7f9fc}
+.gantt-host .gantt_row:hover,.gantt-host .gantt_row.odd:hover{background:#f1f6ff}
+.gantt-host .gantt_row.gantt_selected,.gantt-host .gantt_task_row.gantt_selected{background:#e2edff}
+.gantt-host .gantt_cell[data-column-name=key],.gantt-host .gantt_cell[data-column-name=wbs]{font-family:var(--mono);font-size:11.5px;color:#44546f}
+/* Bars: the fill says how far the work is (planned = light, the progress part = solid, done = green). Red is only the critical path's outline.
+   .gantt-host in front so these win over DHTMLX's own rules whichever stylesheet loads last. */
+.gantt-host .gantt_task_line{border-radius:5px;background:#cfe1fd;border-color:#85b8ff;box-shadow:0 1px 2px #0b244726}
+.gantt-host .gantt_task_line .gantt_task_progress{background:linear-gradient(#8fbcff,#6aa5ff)}
+.gantt-host .gantt_task_line .gantt_task_content{color:var(--ink)}
+.gantt-host .gantt_task_line.done{background:#d3f1e0;border-color:#6dc797}
+.gantt-host .gantt_task_line.done .gantt_task_progress{background:#a6e3c4}
+.gantt-host .gantt_task_line.gantt_project{background:var(--navy);border-color:var(--navy);height:8px!important;line-height:8px!important;margin-top:4px;border-radius:2px 2px 0 0;box-shadow:none}
+.gantt-host .gantt_task_line.gantt_project::before,.gantt-host .gantt_task_line.gantt_project::after{content:"";position:absolute;top:100%;border:5px solid transparent;border-top-color:var(--navy)}
+.gantt-host .gantt_task_line.gantt_project::before{left:-1px;border-left-width:0;border-left-color:var(--navy)}
+.gantt-host .gantt_task_line.gantt_project::after{right:-1px;border-right-width:0;border-right-color:var(--navy)}
+.gantt-host .gantt_task_line.gantt_project .gantt_task_progress{background:#5b7fb8;border-radius:2px 0 0 0}
+.gantt-host .gantt_task_line.gantt_project .gantt_task_content{color:#fff}
+.gantt-host .gantt_task_line.crit{border-color:#c9372c;box-shadow:inset 0 -3px 0 #c9372c}
+.gantt-host .gantt_task_line.manual{background-image:repeating-linear-gradient(135deg,transparent 0 5px,#ffffff88 5px 8px)}
+.gantt-host .gantt_task_line.gantt_milestone{border-radius:2px;background:var(--navy);border-color:var(--navy)}
+.gantt-host .gantt_project .gantt_side_content{line-height:18px;top:-5px;height:18px;overflow:visible;font-weight:600}
+.gantt-host .gantt_task_line.gantt_milestone.done{background:#22a06b;border-color:#1f845a}
+.gantt-host .gantt_task_line.gantt_milestone.crit{background:#c9372c;box-shadow:none}
+/* Labels beside a bar sit on white, so link lines pass behind them. */
+.gantt_side_content.gantt_right{background:#ffffffe6;border-radius:3px;padding:0 4px;color:var(--ink)}
+.gantt_side_content .who{color:var(--muted)}
+.gantt_task_link.crit .gantt_line_wrapper div{background:#c9372c}
+.gantt_task_link.crit .gantt_link_arrow{border-color:#c9372c}
+.gantt_row.late .gantt_cell[data-column-name=finish]{color:var(--red);font-weight:600}
+.gantt_row.has-warn .gantt_cell[data-column-name=wbs]::after{content:" ⚠";color:var(--amber)}
+.gantt_row.excluded{color:var(--muted);font-style:italic}
+.gantt_row.new .gantt_cell[data-column-name=key]{color:var(--green)}
+.gantt_task_cell.off,.gantt_scale_cell.off{background:#f4f5f7}
+.gantt_grid_head_cell{font-weight:600}
+.gantt_grid_data{font-variant-numeric:tabular-nums}
+.pp-overlay{position:absolute;left:0;top:0;pointer-events:none;z-index:1}
+.pp-today{position:absolute;top:0;width:0;border-left:2px solid #0c66e48c}
+.pp-today span{position:absolute;top:0;left:-2px;background:var(--blue);color:#fff;font-size:10px;font-weight:600;padding:1px 6px;border-radius:0 0 6px 0;white-space:nowrap}
+.pp-base{position:absolute;height:4px;background:#8590a2;border-radius:2px}
+.pp-base.ms{width:8px;height:8px;transform:rotate(45deg);border-radius:0;margin-left:-4px}
+.gantt-host .gantt_task_line.external{background:#dcdfe4;border-color:#8590a2}
+
+.view-host{flex:1;min-width:0;overflow:auto}
+.scenario-bar{display:flex;gap:10px;align-items:center;padding:8px 14px;background:#fff6de;border-bottom:1px solid #f8e6a0}
+.net{overflow:auto}
+.net svg{display:block;margin:0 auto}
+.net .node rect{filter:drop-shadow(0 1px 2px #0b244730)}
+.net .node rect{fill:#fff;stroke:#8590a2;stroke-width:1.5}
+.net .node.crit rect{stroke:#c9372c;stroke-width:2}
+.net .node.ms rect{fill:#f4f5f7}
+.net .node{cursor:pointer}
+.net .node.done rect{fill:#e9f9ec}
+.net .node:hover rect{stroke-width:2.5}
+.net .node .k{font-size:11px;fill:#5e6c84}.net .node .n{font-size:12px;font-weight:600;fill:#172b4d}.net .node .d{font-size:11px;fill:#5e6c84}
+.net .edge{fill:none;stroke:#8590a2;stroke-width:1.5}.net .edge.crit{stroke:#c9372c;stroke-width:2}
+.drawer .list td{font-size:12px}
+.report h1{font-size:18px}.report h2{font-size:14px;margin:14px 0 4px}

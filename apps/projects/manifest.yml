@@ -1,0 +1,115 @@
+modules:
+  jira:projectPage:
+    - key: pm-planner
+      title: Project Planner
+      icon: resource:icons;planner.svg
+      layout: blank
+      resource: planner
+      resolver:
+        function: resolver
+  jira:projectSettingsPage:
+    - key: pm-planner-settings
+      title: Project Planner
+      resource: settings
+      resolver:
+        function: resolver
+  jira:globalPage:
+    - key: pm-planner-portfolio
+      title: Portfolio planner
+      icon: resource:icons;planner.svg
+      layout: blank
+      resource: portfolio
+      resolver:
+        function: resolver
+  jira:dashboardGadget:
+    - key: pm-planner-gadget
+      title: Project Planner status
+      description: Health, finish date, progress, next milestones and risks of one
+        project plan.
+      thumbnail: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: gadget
+      resolver:
+        function: resolver
+      edit:
+        resource: gadget
+  jira:issuePanel:
+    - key: pm-planner-issue
+      title: Plan
+      icon: resource:icons;planner.svg
+      resource: issue
+      resolver:
+        function: resolver
+  jira:issueAction:
+    - key: pm-planner-action
+      title: Plan in Project Planner
+      resource: issue
+      resolver:
+        function: resolver
+  jira:customField:
+    - key: pm-planner-status
+      name: Schedule status
+      description: Set by Project Planner when a plan is saved — Critical, Late, On
+        track or Done. Use it in JQL.
+      type: string
+      readOnly: true
+    - key: pm-planner-slack
+      name: Total slack (days)
+      description: Set by Project Planner when a plan is saved. Negative means the
+        task threatens a deadline or the finish.
+      type: number
+      readOnly: true
+  trigger:
+    - key: pm-planner-events
+      function: on-jira-event
+      events:
+        - avi:jira:created:issue
+        - avi:jira:updated:issue
+        - avi:jira:deleted:issue
+        - avi:jira:created:issuelink
+        - avi:jira:deleted:issuelink
+  webtrigger:
+    - key: pm-planner-import
+      function: import-hook
+      urlFormat: v2
+      response:
+        type: dynamic
+  scheduledTrigger:
+    - key: pm-planner-sync
+      function: sync-plans
+      interval: hour
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: on-jira-event
+      handler: index.onJiraEvent
+    - key: sync-plans
+      handler: index.syncPlans
+      timeoutSeconds: 300
+    - key: import-hook
+      handler: index.importHook
+resources:
+  - key: planner
+    path: dist/planner
+  - key: settings
+    path: dist/settings
+  - key: portfolio
+    path: dist/portfolio
+  - key: gadget
+    path: dist/gadget
+  - key: issue
+    path: dist/issue
+  - key: icons
+    path: static/icons
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - storage:app
+  content:
+    styles:
+      - unsafe-inline
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/007518b1-8459-430e-b4d3-451c7bcffc79

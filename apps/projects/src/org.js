@@ -1,0 +1,148 @@
+// Site-wide planning data Jira has no place for: resource directory (rates, skills, absences), booking requests,
+// templates and the portfolio. Kept in Forge storage. People are Jira users (account ids); everything else is checked here.
+import { UserError } from './errors.js';
+
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v));
+const CHUNK = 150;
+const MAX_DOC = 230 * 1024;
+const text = (v, n) => String(v ?? '').trim().slice(0, n);
+
+/** Lists bigger than one storage value are split: key → { chunks }, key:N → items. */
+function lists(store) {
+  return {
+    async get(k) { const meta = await store.get(k); if (!meta) return []; return (await Promise.all(Array.from({ length: meta.chunks }, (_, i) => store.get(k + ':' + i)))).flat().filter(Boolean); },
+    async set(k, list) {
+      const old = (await store.get(k))?.chunks ?? 0, chunks = Math.ceil(list.length / CHUNK);
+      for (let i = 0; i < chunks; i++) await store.set(k + ':' + i, list.slice(i * CHUNK, (i + 1) * CHUNK));
+      for (let i = chunks; i < old; i++) await store.delete(k + ':' + i);
+      await store.set(k, { chunks });
+    }
+  };
+}
+
+export function checkResource(r) {
+  const fail = m => { throw new UserError((r?.name ? r.name + ': ' : '') + m); };
+  if (!r || !/^[\w:.-]{1,128}$/.test(String(r.id ?? ''))) fail('Each resource needs an id.');
+  if (!text(r.name, 120)) fail('Each resource needs a name.');
+  const units = r.units ?? 100;
+  if (!(Number.isFinite(units) && units >= 0 && units <= 1000)) fail('Max units are 0 to 1000%.');
+  const skills = Array.isArray(r.skills) ? r.skills : [], rates = Array.isArray(r.rates) ? r.rates : [], absences = Array.isArray(r.absences) ? r.absences : [];
+  if (skills.length > 30 || !skills.every(s => text(s.skill, 40) && Number.isInteger(s.level) && s.level >= 1 && s.level <= 5)) fail('Skills need a name and a level from 1 to 5.');
+  if (rates.length > 20 || !rates.every(x => isIso(x.from) && Number.isFinite(x.rate) && x.rate >= 0)) fail('Rates need a start date and an amount of zero or more.');
+  if (absences.length > 300 || !absences.every(a => isIso(a.from) && isIso(a.to ?? a.from) && (a.to ?? a.from) >= a.from)) fail('Absences need a start and an end date.');
+  return {
+    id: String(r.id), name: text(r.name, 120), accountId: r.generic ? null : text(r.accountId ?? r.id, 128), generic: !!r.generic, role: text(r.role, 60), team: text(r.team, 60), units,
+    skills: skills.map(s => ({ skill: text(s.skill, 40), level: s.level })), rates: rates.map(x => ({ from: x.from, rate: x.rate })).sort((a, b) => (a.from < b.from ? -1 : 1)),
+    absences: absences.map(a => ({ from: a.from, to: a.to ?? a.from, reason: text(a.reason, 60) })), billable: r.billable !== false
+  };
+}
+
+export function createOrg({ store, jira }) {
+  const L = lists(store);
+  const orgSettings = async () => (await store.get('org:settings')) ?? { managers: [], finance: [], portfolio: [] };
+  const roles = async ctx => {
+    const s = await orgSettings(), admin = await ctx.isSiteAdmin(), me = ctx.accountId;
+    const manage = admin || s.managers.includes(me);
+    return { siteAdmin: admin, manageResources: manage, seeCosts: manage || s.finance.includes(me), managePortfolio: admin || s.portfolio.includes(me) };
+  };
+  const need = async (ctx, what, msg) => { if (!(await roles(ctx))[what]) throw new UserError(msg); };
+
+  /** The directory as this caller may see it: rates only for resource managers and finance viewers. */
+  async function directory(ctx) {
+    const r = await roles(ctx), resources = await L.get('org:resources');
+    return { resources: r.seeCosts ? resources : resources.map(x => ({ ...x, rates: [] })), roles: r };
+  }
+
+  const api = {
+    getOrg: async ctx => ({ ...(await directory(ctx)), settings: (await roles(ctx)).siteAdmin ? await orgSettings() : null, bookings: await L.get('org:bookings') }),
+    async saveOrgSettings(ctx, { settings }) {
+      await need(ctx, 'siteAdmin', 'Only Jira administrators choose resource managers, finance viewers and portfolio managers.');
+      const ids = v => (Array.isArray(v) ? v : []).map(x => text(x, 128)).filter(Boolean).slice(0, 200);
+      const next = { managers: ids(settings?.managers), finance: ids(settings?.finance), portfolio: ids(settings?.portfolio) };
+      await store.set('org:settings', next);
+      return { settings: next };
+    },
+    async saveResources(ctx, { resources }) {
+      await need(ctx, 'manageResources', 'Only resource managers can change the resource directory.');
+      if (!Array.isArray(resources) || resources.length > 3000) throw new UserError('The directory holds at most 3,000 resources.');
+      const list = resources.map(checkResource);
+      if (new Set(list.map(r => r.id)).size !== list.length) throw new UserError('Each resource appears once.');
+      await L.set('org:resources', list);
+      return directory(ctx);
+    },
+    searchUsers: async (ctx, { query }) => ({ users: (await jira.users(text(query, 60))).map(u => ({ accountId: u.accountId, name: u.displayName })) }),
+    listProjects: async (ctx, { query }) => ({ projects: (await jira.projects(text(query, 60))).map(p => ({ id: String(p.id), key: p.key, name: p.name })) }),
+
+    // ---- booking requests: a project asks for a share of someone's time; a resource manager decides ----
+    async requestBooking(ctx, { booking: b }) {
+      if (!b || !/^[\w:.-]+$/.test(String(b.resource ?? '')) || !isIso(b.from) || !isIso(b.to) || b.to < b.from || !(b.units > 0 && b.units <= 100)) throw new UserError('A booking needs a resource, dates and units from 1 to 100%.');
+      const list = await L.get('org:bookings');
+      const entry = { id: Date.now().toString(36), resource: String(b.resource), project: text(b.project, 40), from: b.from, to: b.to, units: b.units, note: text(b.note, 500), by: ctx.accountId, at: new Date().toISOString(), status: 'requested' };
+      await L.set('org:bookings', [...list, entry].slice(-3000));
+      return { booking: entry };
+    },
+    async decideBooking(ctx, { id, decision }) {
+      await need(ctx, 'manageResources', 'Only resource managers approve bookings.');
+      if (!['approved', 'rejected', 'cancelled'].includes(decision)) throw new UserError('Unknown decision.');
+      const list = await L.get('org:bookings');
+      if (!list.some(b => b.id === id)) throw new UserError('That booking no longer exists.');
+      const next = list.map(b => (b.id === id ? { ...b, status: decision, decidedBy: ctx.accountId, decidedAt: new Date().toISOString() } : b));
+      await L.set('org:bookings', next);
+      return { bookings: next };
+    },
+
+    // ---- plan templates (outlines without Jira ids) ----
+    listTemplates: async () => ({ templates: (await store.get('org:templates')) ?? [] }),
+    async getTemplate(ctx, { id }) {
+      const t = await store.get('org:template:' + String(id));
+      if (!t) throw new UserError('That template was deleted.');
+      return { template: t };
+    },
+    async deleteTemplate(ctx, { id }) {
+      const list = (await store.get('org:templates')) ?? [], t = list.find(x => x.id === id);
+      if (!t) return { templates: list };
+      if (t.by !== ctx.accountId) await need(ctx, 'siteAdmin', 'Only its author or a Jira administrator can delete this template.');
+      await store.set('org:templates', list.filter(x => x !== t));
+      await store.delete('org:template:' + id);
+      return { templates: list.filter(x => x !== t) };
+    },
+
+    // ---- portfolio: hierarchy, objectives, scoring, demand, portfolio scenarios ----
+    getPortfolio: async ctx => ({ portfolio: (await store.get('org:portfolio')) ?? { nodes: [], objectives: [], criteria: [], scores: {}, demand: [], scenarios: [] }, roles: await roles(ctx) }),
+    async savePortfolio(ctx, { portfolio: p }) {
+      await need(ctx, 'managePortfolio', 'Only portfolio managers can change the portfolio.');
+      const arr = (v, n) => (Array.isArray(v) ? v.slice(0, n) : []);
+      const next = {
+        nodes: arr(p?.nodes, 500).map(n => ({ id: text(n.id, 40), name: text(n.name, 120), kind: n.kind === 'program' ? 'program' : 'portfolio', parent: n.parent ? text(n.parent, 40) : null, projects: arr(n.projects, 500).map(x => text(x, 20)), priority: Number.isInteger(n.priority) ? Math.max(0, Math.min(1000, n.priority)) : 500 })),
+        objectives: arr(p?.objectives, 200).map(o => ({ id: text(o.id, 40), name: text(o.name, 200), keyResults: arr(o.keyResults, 20).map(k => ({ name: text(k.name, 200), target: Number(k.target) || 0, current: Number(k.current) || 0 })), projects: arr(o.projects, 200).map(x => text(x, 20)) })),
+        criteria: arr(p?.criteria, 12).map(c => ({ id: text(c.id, 30), name: text(c.name, 60), weight: Math.max(0, Math.min(100, Number(c.weight) || 0)), higherIsBetter: c.higherIsBetter !== false })),
+        scores: Object.fromEntries(Object.entries(p?.scores ?? {}).slice(0, 1000).map(([k, v]) => [text(k, 20), Object.fromEntries(Object.entries(v ?? {}).slice(0, 12).map(([c, x]) => [text(c, 30), Math.max(0, Math.min(10, Number(x) || 0))]))])),
+        demand: arr(p?.demand, 200).map(d => ({ id: text(d.id, 40), name: text(d.name, 120), status: ['proposed', 'approved', 'rejected'].includes(d.status) ? d.status : 'proposed', start: isIso(d.start) ? d.start : null, months: Math.max(1, Math.min(60, Number(d.months) || 1)), value: Number(d.value) || 0, cost: Number(d.cost) || 0, risk: Math.max(1, Math.min(5, Number(d.risk) || 3)), roles: arr(d.roles, 20).map(r => ({ role: text(r.role, 60), fte: Math.max(0, Math.min(100, Number(r.fte) || 0)) })) })),
+        scenarios: arr(p?.scenarios, 30).map(s => ({ id: text(s.id, 40), name: text(s.name, 80), shifts: Object.fromEntries(Object.entries(s.shifts ?? {}).slice(0, 500).map(([k, v]) => [text(k, 40), Math.max(-104, Math.min(104, Math.round(Number(v) || 0)))])), excluded: arr(s.excluded, 500).map(x => text(x, 40)) }))
+      };
+      if (JSON.stringify(next).length > MAX_DOC) throw new UserError('The portfolio is too large to store.');
+      await store.set('org:portfolio', next);
+      return { portfolio: next };
+    }
+  };
+
+  /** Resolvers that belong to a project page but write site-wide data. */
+  const projectApi = needAdmin => ({
+    async saveTemplate(ctx, { name, outline }) {
+      await needAdmin(ctx);
+      name = text(name, 80);
+      if (!name || !Array.isArray(outline?.tasks) || !outline.tasks.length) throw new UserError('A template needs a name and tasks.');
+      const list = (await store.get('org:templates')) ?? [];
+      if (list.length >= 200) throw new UserError('There are already 200 templates. Delete one first.');
+      const t = { id: Date.now().toString(36), name, by: ctx.accountId, at: new Date().toISOString(), count: outline.tasks.length };
+      const body = { ...t, outline: { tasks: outline.tasks.slice(0, 2000), links: (outline.links ?? []).slice(0, 5000) } };
+      if (JSON.stringify(body).length > MAX_DOC) throw new UserError('This plan is too large for a template (about 1,000 tasks fit).');
+      await store.set('org:template:' + t.id, body);
+      await store.set('org:templates', [...list, t]);
+      return { template: t };
+    }
+  });
+
+  return { api, projectApi, directory, roles, lists: L };
+}
