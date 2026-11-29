@@ -18,8 +18,9 @@ How they meet in Jira today: Projects sets an issue's **Due date** (what the pro
 Each app is its own Forge app with its own `package.json`, `manifest.yml` and app id. Run commands inside its folder:
 
 ```sh
-cd apps/teams && npm install && npm run dev      # local preview with demo data
-npm test                                         # here, at the top: tests of all three apps
+npm install                  # here, at the top: installs all four apps
+npm test                     # tests of all four apps
+npm run dev                  # Teams preview with demo data: http://localhost:5173/static/planner/
 ```
 
 Deploy and install: see each app's README (`npm run deploy`, or `npm run setup` for a company's own copy).
