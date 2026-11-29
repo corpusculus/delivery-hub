@@ -126,7 +126,8 @@ export function createModel(settings, todayIso) {
   function take(w, start, n, skip) {
     const out = [];
     for (let s = start; out.length < n; s++) {
-      if (s - start > 50 * weekSlots) throw new UserError(who(w).short + ' has no working time. Check their working days and hours in Delivery Hub Teams settings.');
+      // A week per slot wanted, plus 50: a long task for someone with little free time (part time, Fridays skipped) still fits.
+      if (s - start > (n + 50) * weekSlots) throw new UserError(who(w).short + ' has no working time. Check their working days and hours in Delivery Hub Teams settings.');
       if (!off(w, s) && !skip?.(s)) out.push(s);
     }
     return out;

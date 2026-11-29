@@ -1182,6 +1182,16 @@ describe('reserved time', () => {
     expect(server.get('fri').at).toEqual([8, 9]);
   });
 
+  it('plans a long task when the backup alone would need more than 50 weeks, and still refuses someone with no working time', () => {
+    // 440 h of production work: the backup (Mon and Fri, overhead on Friday) has 8 h a week for it, 55 weeks.
+    const { settings, state } = setup({ overheadHours: 4 }, { tasks: [task('long', 110, { factors: ['prod'] })] });
+    settings.people[1].days = [0, 4];
+    expect(createModel(settings, '2026-11-30').schedule(state).get('long').who).toBe(0);
+    settings.people[0].days = [];
+    settings.people[1].skills = [];
+    expect(() => createModel(settings, '2026-11-30').schedule(state)).toThrow(/has no working time/);
+  });
+
   it('lets someone who works only Fridays do production work on them', () => {
     const { settings, state } = setup({}, { leave: [{ who: 0, start: 0, len: 20 }], tasks: [task('p', 2, { factors: ['prod'] })] });
     settings.people[1].days = [4];
