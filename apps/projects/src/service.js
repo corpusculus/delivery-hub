@@ -1,13 +1,14 @@
 // Delivery Hub Projects backend. Storage and Jira are injected so the same code runs in Forge and in the local preview.
 // Jira is always called as the signed-in user, so Jira's permissions and issue security decide what a user sees and changes.
 // Storage keys per project p: 'p:<id>:settings', ':rev' (plan revision), ':rev-claim:N' (save claims),
-// ':baselines' (list), ':baseline:<baselineId>:<chunk>'. Per user: 'u:<accountId>:view'.
+// ':baselines' (list), ':baseline:<baselineId>:<chunk>', ':load' (what its people are planned for, read by other plans;
+// 'load:projects' lists the projects that published one). Per user: 'u:<accountId>:view'.
 import { toPlan, toRaid, toExternal, externalLinks, issueFields, PROPERTY, RAID_LABELS } from './jira-map.js';
 import { DEFAULT_CALENDAR, createCalendar } from './scheduler/calendar.js';
 import { schedule } from './scheduler/schedule.js';
 import { createOrg } from './org.js';
 import { saveAll } from './save.js';
-import { absenceMap } from './scheduler/resources.js';
+import { absenceMap, publishedLoad } from './scheduler/resources.js';
 import { changes, changeCount } from './jira-map.js';
 
 import { UserError } from './errors.js';
@@ -87,6 +88,18 @@ export function createService({ store, jira, appJira = jira }) {
   async function checkRev(ctx, rev) {
     if (rev !== (await revOf(ctx))) throw new UserError('Someone else saved this plan meanwhile. Reload to see their changes; your unsaved edits are lost on reload, so export them first if needed.', 'stale');
   }
+  /** Store what this plan's people are planned for. Skips the write when nothing changed. */
+  async function writeLoad(ctx, projectKey, runs) {
+    const ok = runs && typeof runs === 'object' && !Array.isArray(runs) && Object.keys(runs).length <= 2000 &&
+      Object.entries(runs).every(([id, list]) => /^[\w:.-]{1,128}$/.test(id) && Array.isArray(list) && list.every(x => Array.isArray(x) && x.length === 3 && isIso(x[0]) && isIso(x[1]) && x[1] >= x[0] && Number.isFinite(x[2]) && x[2] > 0 && x[2] <= 14400));
+    if (!ok) throw new UserError('The published load is not valid.');
+    const old = await store.get(key(ctx, 'load')), projKey = /^[A-Z][A-Z0-9_]{0,49}$/.test(String(projectKey ?? '')) ? projectKey : old?.key ?? null;
+    if (old && old.key === projKey && JSON.stringify(old.runs) === JSON.stringify(runs)) return;
+    await store.set(key(ctx, 'load'), sized({ key: projKey, at: new Date().toISOString(), runs }, 'This plan\'s resource load'));
+    // shortcut: two first-time publishes at the same moment can drop one from the list until its next open or save; use a storage query if that matters.
+    const list = (await store.get('load:projects')) ?? [];
+    if (!list.includes(String(ctx.projectId))) await store.set('load:projects', [...list, String(ctx.projectId)]);
+  }
   async function needAdmin(ctx) {
     if (!(await ctx.canAdmin())) throw new UserError('Only administrators of this Jira project can change its planner settings.');
   }
@@ -115,6 +128,20 @@ export function createService({ store, jira, appJira = jira }) {
       const [scenarios, sharedViews, directory] = await Promise.all([store.get(key(ctx, 'scenarios')), store.get(key(ctx, 'views')), org.directory(ctx)]);
       return { rev, settings, plan: { projectStart: settings.projectStart, calendar: settings.calendar, scheduleFrom: settings.scheduleFrom, projectFinish: settings.projectFinish, tasks: [...tasks, ...externals], links: [...links, ...ext.filter(l => seen.has(l.from))] },
         raid: toRaid(issues), baselines: baselines ?? [], view: view ?? null, sharedViews: sharedViews ?? [], scenarios: scenarios ?? [], ...directory, canAdmin, truncated };
+    },
+
+    /** The plan as Jira holds it at revision `rev` (just opened or saved): what its people are planned for, from `runs` (publishedLoad). */
+    async publishLoad(ctx, { rev, key: projectKey, runs }) {
+      await checkRev(ctx, rev);
+      await writeLoad(ctx, projectKey, runs);
+      return { ok: true };
+    },
+
+    /** What other plans published, from today on. Only keys and hours per person, never their tasks. */
+    async getLoadElsewhere(ctx) {
+      const today = new Date().toISOString().slice(0, 10), ids = ((await store.get('load:projects')) ?? []).filter(id => id !== String(ctx.projectId));
+      const docs = await Promise.all(ids.map(id => store.get('p:' + id + ':load')));
+      return { loads: docs.filter(Boolean).map(d => ({ key: d.key, runs: Object.fromEntries(Object.entries(d.runs).map(([id, runs]) => [id, runs.filter(r => r[1] >= today)]).filter(([, runs]) => runs.length)) })) };
     },
 
     /** Start a save: only one of two saves from the same revision wins. Returns the new revision the chunks must carry. */
@@ -393,8 +420,9 @@ export function createService({ store, jira, appJira = jira }) {
   async function syncPlan(projectId) {
     const ctx = APP_CTX(projectId), settings = await settingsOf(ctx);
     if (!settings.autoSync) return { skipped: true };
-    const res = await api.getPlan(ctx), options = { absences: absenceMap(res.resources) };
-    const pending = changes(res.plan, res.plan, schedule(res.plan, options)), count = changeCount(pending);
+    const res = await api.getPlan(ctx), options = { absences: absenceMap(res.resources) }, result = schedule(res.plan, options);
+    const pending = changes(res.plan, res.plan, result), count = changeCount(pending);
+    await writeLoad(ctx, null, publishedLoad(res.plan, result, new Date().toISOString().slice(0, 10))).catch(e => console.error('writeLoad', projectId, e));
     let out = { failed: [] };
     if (count) {
       const call = async (name, payload) => { const r = await handle(name, ctx, payload); if (r?.error) throw Object.assign(new Error(r.error), { code: r.code }); return r; };

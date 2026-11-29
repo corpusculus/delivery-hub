@@ -19,7 +19,8 @@ npm test
 ```
 
 Local mode runs the real backend in the browser against an in-memory Jira (localStorage) holding two fictional projects
-(ADMS Delivery, SCADA Upgrade) with people, worklogs, RAID items, a cross-project dependency and a portfolio.
+(ADMS Delivery, SCADA Upgrade) with people, worklogs, RAID items, a cross-project dependency, people shared between the two
+(SCADA Upgrade's load and an approved booking show in the ADMS resource view) and a portfolio.
 To start over: clear the site's localStorage.
 
 ## Put it in Jira
@@ -59,6 +60,7 @@ See [ADMIN.md](ADMIN.md) for what the app needs from Jira.
 | People, actual hours, completion dates | Jira users, worklogs, resolution dates |
 | Baselines (up to 11, with approval), scenarios and change requests, change history, saved and shared views | Forge storage, per project |
 | Resource directory (roles, skills, rates, absences), booking requests, templates, portfolio, objectives, demand | Forge storage, site-wide |
+| What each plan's people are planned for (hours per person per day, no task details), read by the other plans | Forge storage, per project |
 
 Every Jira read and write runs as the signed-in user, so Jira's permissions and issue security decide what each person sees and changes.
 
@@ -106,6 +108,10 @@ Every Jira read and write runs as the signed-in user, so Jira's permissions and 
 - Edits stay in the browser until **Save**. Save writes only the changed issues, in chunks, and lists anything Jira refused. Undo history is cleared after a save.
 - If someone else saved after you loaded, your save is refused (export a JSON backup, reload, restore).
 - Resource calendars are the project calendar minus each person's absences; per-person working weeks are not modelled. Load is per day.
+- People are shared between projects. A plan's resource view and leveling give each person only what other projects leave free:
+  their planned hours there, or their approved booking there if it is larger. An approved booking for this project sets that
+  person's share instead. Other plans count as of their last open, save or background sync; a plan never opened since the
+  update counts only its approved bookings. Generic placeholders are not shared.
 - Leveling is a deterministic heuristic, not an optimizer. Portfolio leveling proposes delays; each project applies its own.
 - Split tasks are scheduled with their pauses but drawn as one bar.
 - Portfolio capacity per role assumes 21 working days × 8 h a month per person.

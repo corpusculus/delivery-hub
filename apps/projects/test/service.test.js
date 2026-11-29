@@ -243,3 +243,25 @@ describe('background sync', () => {
     expect((await service.syncDue()).synced).toEqual([]);
   });
 });
+
+describe('load shared between plans', () => {
+  it('publishes a plan\'s load at its revision and shows it to other plans from today on', async () => {
+    const { call, service, store, ctx } = setup(), { rev } = await call('getPlan');
+    expect((await call('publishLoad', { rev: rev + 1, key: 'ADMS', runs: {} })).code).toBe('stale');
+    expect((await call('publishLoad', { rev, key: 'ADMS', runs: { ana: [['2030-01-02', '2030-01-01', 60]] } })).error).toMatch(/not valid/);
+    const runs = { ana: [['2020-01-01', '2020-01-03', 480], ['2030-01-01', '2030-01-04', 240]] };
+    expect(await call('publishLoad', { rev, key: 'ADMS', runs })).toEqual({ ok: true });
+    expect((await call('getLoadElsewhere')).loads).toEqual([]); // not its own
+    const other = { ...ctx, projectId: '10001' };
+    expect((await service.handle('getLoadElsewhere', other)).loads).toEqual([{ key: 'ADMS', runs: { ana: [['2030-01-01', '2030-01-04', 240]] } }]);
+    expect(await store.get('load:projects')).toEqual([DEMO_PROJECT]);
+  });
+  it('background sync publishes too, keeping the key', async () => {
+    const { call, service, store } = setup(), { rev } = await call('getPlan');
+    await call('publishLoad', { rev, key: 'ADMS', runs: {} });
+    await call('saveSettings', { settings: { autoSync: true } });
+    await service.noteChange(DEMO_PROJECT);
+    await service.syncDue();
+    expect((await store.get('p:' + DEMO_PROJECT + ':load')).key).toBe('ADMS');
+  });
+});

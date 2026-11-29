@@ -63,7 +63,7 @@ function resources(el, app) {
   const p = app.plan(), r = app.result(), dir = app.resources(), unit = app.ui.resUnit ?? 'week';
   const used = new Set(p.tasks.flatMap(t => (t.assignments ?? []).map(a => a.resource)));
   const list = [...dir, ...[...used].filter(id => !dir.some(x => x.id === id)).map(id => ({ id, name: id + ' (not in directory)', units: 100, absences: [] }))];
-  const load = resourceLoad(p, r, list), b = bucketLoad(load, unit), over = overallocations(load);
+  const opts = app.capacityOpts(), load = resourceLoad(p, r, list, opts), b = bucketLoad(load, unit), over = overallocations(load);
   const shown = list.filter(x => app.ui.resAll || used.has(x.id));
   const sel = app.selected(), st = sel && app.task(sel), sr = sel && r.byId.get(sel);
   const skills = [...new Set(dir.flatMap(x => (x.skills ?? []).map(s => s.skill)))].sort();
@@ -75,8 +75,8 @@ function resources(el, app) {
     (over.length ? '<p>' + badge('red', over.length + ' overallocated stretch' + (over.length > 1 ? 'es' : '')) + ' ' + over.slice(0, 6).map(o => esc(app.resName(o.resource) + ' ' + fmtDate(o.from) + ' → ' + fmtDate(o.to) + ' (' + o.peak + '%)')).join(', ') + '</p>' : '<p>' + badge('green', 'No one is overallocated') + '</p>') +
     '<h3>Workload (% of capacity)</h3>' +
     heatmap({ rows: shown.map(x => x.id), cols: b.buckets, rowLabel: id => list.find(x => x.id === id)?.name ?? id, colLabel: c => (unit === 'month' ? c : c.slice(5)),
-      cell: (id, c) => { const row = b.rows.get(id), i = b.buckets.indexOf(c), d = row.demand[i], cap = row.capacity[i]; if (!d && cap) return { value: 0, text: '', title: 'free' }; const pct = cap ? Math.round(d / cap * 100) : Infinity; return { value: cap ? d / cap : 1, over: d > cap + 1, text: cap ? pct + '' : 'away', title: (unit === 'month' ? c : 'Week of ' + c) + ': ' + Math.round(d / 60) + ' h planned / ' + Math.round(cap / 60) + ' h available' }; } }) +
-    '<p class="muted">Each cell: planned hours as a share of available hours (working days, minus absences, times the person\'s max units). ▲ red = over capacity.</p>' +
+      cell: (id, c) => { const row = b.rows.get(id), i = b.buckets.indexOf(c), d = row.demand[i], cap = row.capacity[i], other = row.elsewhere[i], note = other ? ' (' + Math.round(other / 60) + ' h taken by other projects)' : ''; if (!d && cap) return { value: 0, text: '', title: Math.round(cap / 60) + ' h free' + note }; const pct = cap ? Math.round(d / cap * 100) : Infinity; return { value: cap ? d / cap : 1, over: d > cap + 1, text: cap ? pct + '' : other ? 'full' : 'away', title: (unit === 'month' ? c : 'Week of ' + c) + ': ' + Math.round(d / 60) + ' h planned / ' + Math.round(cap / 60) + ' h available' + note }; } }) +
+    '<p class="muted">Each cell: planned hours as a share of available hours: working days, minus absences, times the person\'s max units, minus what other projects plan or have booked for them. An approved booking for this project sets the share instead. ▲ red = over capacity. Other projects count as of when their plan was last opened or saved.</p>' +
     '<div class="panel-grid"><div><h3>Staffing suggestions' + (st ? ' for ' + esc(app.label(sel)) : '') + '</h3>' +
     (st && sr && !sr.summary ? '<div class="row-actions"><label>Skill <select id="skill">' + options([['', 'Any'], ...skills.map(s => [s, s])], app.ui.skill) + '</select></label></div><table class="data"><tr><th>Person</th><th>Score</th><th class="l">Why</th><th></th></tr>' +
       recs.slice(0, 8).map(x => '<tr><td>' + esc(x.name) + '</td><td>' + x.score + '</td><td class="l">' + esc(x.reasons.join(' · ')) + '</td><td><button data-assign="' + esc(x.resource) + '">Assign</button></td></tr>').join('') + '</table>'
@@ -94,7 +94,7 @@ function resources(el, app) {
     app.run({ kind: 'patch', id: sel, patch: effortPatch(t, 'assignments', list2) }); resources(el, app);
   }));
   el.querySelector('#levelBtn').onclick = async () => {
-    const { delays, unresolved } = level(p, dir, { today: app.today(), absences: app.absences() });
+    const { delays, unresolved } = level(p, dir, { today: app.today(), absences: app.absences(), ...opts });
     const moved = [...delays].filter(([, d]) => d > 0);
     const c = await dialog('Level resources', moved.length ? '<p>To remove overallocation, these tasks wait (lower priority and more slack wait first; manual, fixed and started tasks never move):</p><table class="data"><tr><th class="l">Task</th><th>Delay</th></tr>' +
       moved.map(([id, d]) => '<tr><td class="l">' + esc(app.label(id) + ' ' + app.task(id).name) + '</td><td>' + formatDays(d, app.per()) + '</td></tr>').join('') + '</table>' + (unresolved.length ? '<p>' + unresolved.length + ' clashes remain on tasks that may not move.</p>' : '')
@@ -198,7 +198,7 @@ function risks(el, app) {
 
 function reports(el, app) {
   const p = app.plan(), r = app.result(), base = app.baseline(), today = app.today(), per = app.per(), dir = app.resources();
-  const load = resourceLoad(p, r, dir), over = overallocations(load);
+  const load = resourceLoad(p, r, dir, app.capacityOpts()), over = overallocations(load);
   const metrics = { ...planMetrics(p, r, { today, baseline: base }), highRisks: risksOpen(app.raid()).filter(x => score(x) >= 15).length, ...(app.ui.evm ?? {}) };
   const h = health(metrics, app.settings().healthRules ?? DEFAULT_HEALTH_RULES), ins = insights(p, r, { today, baseline: base, overallocations: over, cpi: app.ui.evm?.cpi });
   const quality = scheduleQuality(p, r, { today, baseline: base });

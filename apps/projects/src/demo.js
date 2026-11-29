@@ -135,7 +135,11 @@ export function demoOrg() {
     demand: [{ id: 'd1', name: 'DER management pilot', status: 'proposed', start: '2027-03-01', months: 6, value: 400000, cost: 250000, risk: 3, roles: [{ role: 'SCADA engineer', fte: 1 }, { role: 'Network engineer', fte: 0.5 }] }],
     scenarios: []
   };
-  return { resources, portfolio, settings: { managers: ['u1'], finance: ['u1'], portfolio: ['u1'] } };
+  // People shared with SCADA Upgrade: Ivana is booked there half-time in January; ADMS asks for Petra.
+  const booking = (id, resource, project, from, to, units, status, note) => ({ id, resource, project, from, to, units, note, by: 'u1', at: '2026-11-20T09:00:00.000Z', status });
+  const bookings = [booking('demo-b1', 'u3', 'SCU', '2027-01-04', '2027-01-29', 50, 'approved', 'Network model for the SCADA front-ends'),
+    booking('demo-b2', 'u5', 'ADMS', '2027-01-04', '2027-02-26', 50, 'requested', 'OMS configuration support')];
+  return { resources, portfolio, bookings, settings: { managers: ['u1'], finance: ['u1'], portfolio: ['u1'] } };
 }
 
 /**

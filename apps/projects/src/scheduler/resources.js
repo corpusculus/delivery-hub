@@ -23,17 +23,74 @@ export function spread(cal, start, finish, startDate, finishDate) {
   return cal.days(startDate, finishDate).map(([d]) => { const [a, b] = cal.bounds(d); return [d, Math.max(0, Math.min(b, finish) - Math.max(a, start))]; }).filter(x => x[1] > 0);
 }
 
+/** Minutes a person can give this plan on a date: none when away; an approved booking's share; else max units less what other plans take. */
+function capacityOn(r, d, minutes, away, { taken, booked } = {}) {
+  if (away?.has(d)) return 0;
+  const units = r.units ?? 100, share = booked?.get(r.id)?.get(d);
+  if (share) return minutes * Math.min(share, units) / 100;
+  // Generic placeholders ("an engineer") are not the same person in two plans.
+  return Math.max(0, minutes * units / 100 - (r.generic ? 0 : taken?.get(r.id)?.get(d) ?? 0));
+}
+
 /**
- * Demand and capacity per resource and day between `from` and `to`.
- * Returns { days: [iso], rows: Map(resource id → { demand: number[], capacity: number[], tasks: Map(dayIndex → [{ id, minutes }]) }) }.
+ * What a plan tells other plans: { resource id: [[from, to, minutes per working day]] } from `from` (default the project start).
+ * A run joins working days with the same minutes, so it spans the weekends between them.
  */
-export function resourceLoad(plan, result, resources, { from, to } = {}) {
+export function publishedLoad(plan, result, from) {
+  const ids = [...new Set(plan.tasks.filter(t => !t.external).flatMap(t => (t.assignments ?? []).map(a => a.resource)))];
+  const start = from && from > plan.projectStart ? from : plan.projectStart, out = {};
+  if (!ids.length || start > result.finishDate) return out;
+  const load = resourceLoad(plan, result, ids.map(id => ({ id })), { from: start }), work = new Set(result.cal.days(start, result.finishDate).filter(([, m]) => m > 0).map(([d]) => d));
+  for (const [id, r] of load.rows) {
+    const runs = [];
+    load.days.forEach((d, i) => {
+      if (!work.has(d)) return;
+      const m = Math.round(r.demand[i]), last = runs.at(-1);
+      if (last && last[2] === m) last[1] = d; else runs.push([d, d, m]);
+    });
+    const busy = runs.filter(x => x[2] > 0);
+    if (busy.length) out[id] = busy;
+  }
+  return out;
+}
+
+/**
+ * What other plans take of each person, for resourceLoad() and level() of this plan.
+ * `loads` = [{ key, runs }] published by other plans (publishedLoad), `bookings` = booking requests, `own` = this project's key.
+ * Another project takes the larger of its planned load and its approved bookings: a booking reserves time before it is planned.
+ * Returns { taken: Map(resource → Map(date → minutes)), booked: Map(resource → Map(date → units %)) }, booked = this project's approved bookings.
+ */
+export function availability(cal, { loads = [], bookings = [], own } = {}) {
+  const add = (map, res, d, m) => { if (!map.has(res)) map.set(res, new Map()); const x = map.get(res); x.set(d, (x.get(d) ?? 0) + m); };
+  const each = (from, to, fn) => { for (let d = from, n = 0; d <= to && n < 731; d = isoAdd(d, 1), n++) fn(d); };
+  const projects = new Map(), of = k => { if (!projects.has(k)) projects.set(k, { planned: new Map(), booked: new Map() }); return projects.get(k); };
+  loads.forEach((l, i) => { const p = of(l.key || '#' + i); for (const [res, runs] of Object.entries(l.runs ?? {})) for (const [f, t, m] of runs) each(f, t, d => add(p.planned, res, d, m)); });
+  const booked = new Map();
+  for (const b of bookings) {
+    if (b.status !== 'approved') continue;
+    if (b.project === own) each(b.from, b.to, d => add(booked, b.resource, d, b.units));
+    else each(b.from, b.to, d => { const [x, y] = cal.bounds(d); add(of(b.project).booked, b.resource, d, (y - x) * b.units / 100); });
+  }
+  const taken = new Map();
+  for (const { planned, booked: res } of projects.values())
+    for (const id of new Set([...planned.keys(), ...res.keys()])) {
+      const a = planned.get(id) ?? new Map(), b = res.get(id) ?? new Map();
+      for (const d of new Set([...a.keys(), ...b.keys()])) add(taken, id, d, Math.max(a.get(d) ?? 0, b.get(d) ?? 0));
+    }
+  return { taken, booked };
+}
+
+/**
+ * Demand and capacity per resource and day between `from` and `to`. `taken` and `booked` come from availability().
+ * Returns { days: [iso], rows: Map(resource id → { demand, capacity, elsewhere (minutes other plans take): number[], tasks: Map(dayIndex → [{ id, minutes }]) }) }.
+ */
+export function resourceLoad(plan, result, resources, { from, to, taken, booked } = {}) {
   const cal = result.cal, absent = absenceMap(resources);
   from ??= plan.projectStart; to ??= result.finishDate;
   const days = cal.days(from, to), index = new Map(days.map(([d], i) => [d, i])), rows = new Map();
   for (const r of resources) {
     const away = absent.get(r.id);
-    rows.set(r.id, { demand: days.map(() => 0), capacity: days.map(([d, m]) => (away.has(d) ? 0 : m * (r.units ?? 100) / 100)), tasks: new Map() });
+    rows.set(r.id, { demand: days.map(() => 0), capacity: days.map(([d, m]) => capacityOn(r, d, m, away, { taken, booked })), elsewhere: days.map(([d, m]) => (m && !r.generic ? taken?.get(r.id)?.get(d) ?? 0 : 0)), tasks: new Map() });
   }
   for (const t of plan.tasks) {
     const row = result.byId.get(t.id);
@@ -76,9 +133,9 @@ export function bucketLoad(load, unit = 'week') {
   const key = d => (unit === 'month' ? d.slice(0, 7) : isoAdd(d, -((new Date(d + 'T00:00:00Z').getUTCDay() + 6) % 7)));
   const buckets = [...new Set(load.days.map(key))], at = new Map(buckets.map((b, i) => [b, i])), rows = new Map();
   for (const [id, r] of load.rows) {
-    const demand = buckets.map(() => 0), capacity = buckets.map(() => 0);
-    load.days.forEach((d, i) => { demand[at.get(key(d))] += r.demand[i]; capacity[at.get(key(d))] += r.capacity[i]; });
-    rows.set(id, { demand, capacity });
+    const demand = buckets.map(() => 0), capacity = buckets.map(() => 0), elsewhere = buckets.map(() => 0);
+    load.days.forEach((d, i) => { demand[at.get(key(d))] += r.demand[i]; capacity[at.get(key(d))] += r.capacity[i]; elsewhere[at.get(key(d))] += r.elsewhere?.[i] ?? 0; });
+    rows.set(id, { demand, capacity, elsewhere });
   }
   return { buckets, rows };
 }
@@ -86,12 +143,13 @@ export function bucketLoad(load, unit = 'week') {
 /**
  * Resource leveling: a deterministic serial heuristic. Tasks are placed in link order; when a resource would be over capacity,
  * the task waits for the next day. Who waits: lower project priority, then lower task priority, then more slack, then later start.
- * Manual, must-start/finish, done and started tasks never move. Returns { delays: Map(task id → minutes), unresolved: [{ resource, date }] }.
+ * Manual, must-start/finish, done and started tasks never move. With `taken`/`booked` (availability()) people have only
+ * what other plans leave them. Returns { delays: Map(task id → minutes), unresolved: [{ resource, date }] }.
  */
-export function level(plan, resources, { today, absences } = {}) {
+export function level(plan, resources, { today, absences, taken, booked } = {}) {
   const base = { ...plan, tasks: plan.tasks.map(t => (t.levelDelay ? { ...t, levelDelay: 0 } : t)) };
   const result = schedule(base, { today, absences }), cal = result.cal;
-  const byId = new Map(base.tasks.map(t => [t.id, t])), cap = new Map(resources.map(r => [r.id, r.units ?? 100])), away = absenceMap(resources);
+  const byId = new Map(base.tasks.map(t => [t.id, t])), cap = new Map(resources.map(r => [r.id, r])), away = absenceMap(resources);
   const leaves = [...result.byId.entries()].filter(([, r]) => !r.summary).map(([id]) => id);
   const leafSet = new Set(leaves), links = plan.links.filter(l => leafSet.has(l.from) && leafSet.has(l.to));
   const preds = new Map(leaves.map(id => [id, []])), succs = new Map(leaves.map(id => [id, []]));
@@ -100,7 +158,7 @@ export function level(plan, resources, { today, absences } = {}) {
   const rank = id => { const t = byId.get(id), r = result.byId.get(id); return [-(t.projectPriority ?? 500), -(t.priority ?? 500), r.start, -r.ts, id]; };
   const cmp = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return 0; };
   const used = new Map(); // resource → Map(date → minutes)
-  const capacity = (res, d) => { const [a, b] = cal.bounds(d); return away.get(res)?.has(d) ? 0 : (b - a) * (cap.get(res) ?? 100) / 100; };
+  const capacity = (res, d) => { const [a, b] = cal.bounds(d); return capacityOn(cap.get(res) ?? { id: res }, d, b - a, away.get(res), { taken, booked }); };
   const free = (res, d) => capacity(res, d) - (used.get(res)?.get(d) ?? 0);
   const S = new Map(), F = new Map(), delays = new Map(), unresolved = [];
   const indeg = new Map(leaves.map(id => [id, preds.get(id).length]));

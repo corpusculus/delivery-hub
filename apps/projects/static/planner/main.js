@@ -3,7 +3,7 @@ import { call, openIssue, isLocal } from '../common/backend.js';
 import { $, esc, options, dialog, toast, download, pickFile, fmtDate, markTab } from '../common/ui.js';
 import { schedule, tree, LINK_TYPES } from '../../src/scheduler/schedule.js';
 import { history, apply, CONSTRAINTS } from '../../src/scheduler/commands.js';
-import { absenceMap } from '../../src/scheduler/resources.js';
+import { absenceMap, availability, publishedLoad } from '../../src/scheduler/resources.js';
 import { effortPatch, TASK_TYPES, ROLES } from '../../src/scheduler/effort.js';
 import { taskCosts } from '../../src/scheduler/cost.js';
 import { compile } from '../../src/scheduler/formula.js';
@@ -21,7 +21,7 @@ import { saveAll } from '../../src/save.js';
 
 const today = () => isoOf(new Date());
 const S = { rev: 0, settings: null, loaded: null, hist: null, result: null, pending: null, baselines: [], baseline: null, baselineId: '', view: null, canAdmin: false, drawer: null, saving: false,
-  raid: [], resources: [], roles: {}, bookings: [], scenarios: [], sharedViews: [], absences: new Map(), actuals: null, scenario: null, liveHist: null, tab: 'gantt', ui: {} };
+  raid: [], resources: [], roles: {}, bookings: [], elsewhere: [], scenarios: [], sharedViews: [], absences: new Map(), actuals: null, scenario: null, liveHist: null, tab: 'gantt', ui: {} };
 const plan = () => S.hist.plan;
 const per = () => plan().calendar.dayMinutes;
 const task = id => plan().tasks.find(t => t.id === id);
@@ -47,7 +47,8 @@ async function load() {
   Object.assign(S, { rev: res.rev, settings: res.settings, loaded: res.plan, hist: history(res.plan), baselines: res.baselines, canAdmin: res.canAdmin, baseline: null, baselineId: '',
     raid: res.raid, resources: res.resources, roles: res.roles, scenarios: res.scenarios, sharedViews: res.sharedViews, absences: absenceMap(res.resources), actuals: null, scenario: null, liveHist: null });
   S.view = { columns: COLUMNS.filter(c => c.on).map(c => c.name), zoom: 'week', groupBy: '', formulas: [], saved: [], ...res.view };
-  reloadOrg().catch(() => {});
+  Promise.all([reloadOrg(), call('getLoadElsewhere').then(r => (S.elsewhere = r.loads))]).then(refresh, () => {});
+  publishLoad();
   drawViewMenus();
   $('zoom').value = S.view.zoom;
   chart.setZoom(S.view.zoom);
@@ -114,6 +115,17 @@ function drawTab() {
 }
 $('tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) setTab(b.dataset.tab); };
 
+/** Tell other plans what this plan's people are planned for, as Jira holds it now (after opening or saving). */
+function publishLoad() {
+  call('publishLoad', { rev: S.rev, key: app.projectKey(), runs: publishedLoad(S.loaded, schedule(S.loaded, { absences: S.absences }), today()) }).catch(e => console.warn('publishLoad', e.message));
+}
+/** Capacity left by other plans and bookings (availability()); recomputed when they or the calendar change. */
+let avail = null;
+function capacityOpts() {
+  const k = [S.settings, S.elsewhere, S.bookings];
+  if (!avail || avail.k.some((x, i) => x !== k[i])) avail = { k, v: availability(S.result.cal, { loads: S.elsewhere, bookings: S.bookings, own: app.projectKey() }) };
+  return avail.v;
+}
 async function reloadOrg() { const o = await call('getOrg'); S.bookings = o.bookings; S.roles = o.roles; }
 /** Write values Jira already holds (e.g. a gate decision) into both the loaded and the edited plan, outside undo. */
 function patchLocal(id, patch) {
@@ -127,7 +139,7 @@ function patchLocal(id, patch) {
 }
 const app = {
   S, ui: S.ui, plan, result: () => S.result, run, refresh, call, task, label, per, today, openIssue, patchLocal, reloadOrg,
-  resources: () => S.resources, resName, roles: () => S.roles, bookings: () => S.bookings, absences: () => S.absences, raid: () => S.raid,
+  resources: () => S.resources, resName, roles: () => S.roles, bookings: () => S.bookings, capacityOpts, absences: () => S.absences, raid: () => S.raid,
   settings: () => S.settings, canAdmin: () => S.canAdmin, baseline: () => S.baseline, baselines: () => S.baselines, scenarios: () => S.scenarios,
   setScenarios: v => (S.scenarios = v), setBaselines: v => { S.baselines = v; drawBaselines(); }, selected: () => chart.selected(), fileBase: () => fileBase(),
   projectKey: () => plan().tasks.find(t => t.key && !t.external)?.key.split('-')[0] ?? 'Project',
@@ -391,6 +403,7 @@ async function save() {
     const out = await saveAll({ call, rev: S.rev, loaded: S.loaded, plan: plan(), options: { absences: S.absences }, onProgress: (done, total) => drawStatus('Saving to Jira… ' + done + ' / ' + total) });
     S.rev = out.rev; S.loaded = out.loaded; S.hist.reset(out.plan);
     call('appendAudit', audit).catch(() => {});
+    publishLoad();
     if (S.publishing) { call('decideScenario', { id: S.publishing, decision: 'published' }).then(r => (S.scenarios = r.scenarios)).catch(() => {}); S.publishing = null; }
     if (out.failed.length) {
       await dialog('Some changes were not saved', '<p>Jira refused these. They stay as unsaved changes; fix the cause and save again.</p><ul>' +
