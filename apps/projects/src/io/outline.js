@@ -1,4 +1,5 @@
 // Imported outlines (MS Project XML, CSV) → one undoable batch command adding new tasks; JSON backup → restore command.
+import { FIELDS } from '../scheduler/commands.js';
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -37,11 +38,10 @@ export function importCommand(parsed, plan, place = null) {
 }
 
 export const BACKUP_FORMAT = 'pm-planner-backup';
-const FIELDS = ['name', 'duration', 'milestone', 'mode', 'start', 'snet', 'deadline', 'progress', 'excluded'];
 
 export function backupOf(plan, settings) {
   return { format: BACKUP_FORMAT, version: 1, exportedAt: new Date().toISOString(), settings,
-    tasks: plan.tasks.map(t => ({ id: t.id, key: t.key, parent: t.parent ?? null, order: t.order ?? 0, ...Object.fromEntries(FIELDS.map(f => [f, t[f]])) })),
+    tasks: plan.tasks.map(t => ({ id: t.id, key: t.key, parent: t.parent ?? null, order: t.order ?? 0, ...Object.fromEntries([...FIELDS].map(f => [f, t[f]])) })),
     links: plan.links.map(({ from, to, type, lag }) => ({ from, to, type, lag })) };
 }
 
@@ -53,11 +53,19 @@ export function restoreCommand(backup, plan) {
   // Links go first so a task can become a summary again (summaries cannot keep links).
   const want = new Set(backup.links.map(l => l.from + '>' + l.to));
   for (const l of plan.links) if (!want.has(l.from + '>' + l.to)) cmds.push({ kind: 'unlink', from: l.from, to: l.to });
+  // A summary can only be excluded after its subtasks: exclusions go last, deepest first.
+  const parentOf = new Map(backup.tasks.map(t => [String(t.id), t.parent == null ? null : String(t.parent)]));
+  const depth = id => { let n = 0; for (let p = parentOf.get(id); p != null && n < parentOf.size; p = parentOf.get(p)) n++; return n; };
+  const exclude = [];
   for (const b of known) {
     const t = byId.get(String(b.id));
-    for (const f of FIELDS) if (b[f] !== undefined && b[f] !== t[f] && !(f === 'name' && !b[f])) cmds.push({ kind: 'set', id: t.id, field: f, value: b[f] });
+    for (const f of FIELDS) {
+      if (b[f] === undefined || JSON.stringify(b[f]) === JSON.stringify(t[f]) || (f === 'name' && !b[f])) continue;
+      (f === 'excluded' && b[f] ? exclude : cmds).push({ kind: 'set', id: t.id, field: f, value: b[f] });
+    }
     if ((b.parent ?? null) !== (t.parent ?? null) || b.order !== t.order) cmds.push({ kind: 'move', id: t.id, parent: b.parent != null && byId.has(String(b.parent)) ? String(b.parent) : null, order: b.order });
   }
+  cmds.push(...exclude.sort((x, y) => depth(y.id) - depth(x.id)));
   for (const l of backup.links) if (byId.has(String(l.from)) && byId.has(String(l.to))) cmds.push({ kind: 'link', from: String(l.from), to: String(l.to), type: l.type, lag: l.lag });
   return { cmd: { kind: 'batch', cmds }, matched: known.length, missing: backup.tasks.length - known.length };
 }

@@ -1,11 +1,11 @@
 // Jira dashboard gadget: one project's health, finish, progress, next milestones and risks. Edit mode picks the project.
 import { call, isLocal } from '../common/backend.js';
-import { $, esc, options, fmtDate } from '../common/ui.js';
+import { $, esc, options, fmtDate, isoOf } from '../common/ui.js';
 import { tiles, badge, healthStrip } from '../common/charts.js';
 import { schedule } from '../../src/scheduler/schedule.js';
 import { planMetrics, health, DEFAULT_HEALTH_RULES } from '../../src/scheduler/quality.js';
 
-const today = new Date().toISOString().slice(0, 10);
+const today = isoOf(new Date());
 
 async function context() {
   if (isLocal) return { config: { projectId: new URLSearchParams(location.search).get('project') ?? '10000' }, edit: location.hash === '#edit' };

@@ -54,7 +54,7 @@ There are two ways in, with the same data:
      "hours": [{ "issue": "KAN-12", "person": "ana@example.com", "date": "2026-11-20", "hours": 7.5, "ref": "TT-99812" }] }
    ```
 
-   At most 500 records per request. The web trigger reaches every project the app can see, so keep the URL and token secret.
+   At most 50 records per request. The web trigger reaches every project the app can see, so keep the URL and token secret.
    Set it up once per environment:
 
    ```

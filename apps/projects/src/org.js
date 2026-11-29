@@ -4,17 +4,26 @@ import { UserError } from './errors.js';
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v));
-const CHUNK = 150;
+const CHUNK = 150, CHUNK_SIZE = 200 * 1024;
 const MAX_DOC = 230 * 1024;
 const text = (v, n) => String(v ?? '').trim().slice(0, n);
 
-/** Lists bigger than one storage value are split: key → { chunks }, key:N → items. */
+/** Lists bigger than one storage value are split: key → { chunks }, key:N → at most CHUNK items and about CHUNK_SIZE of JSON. */
 function lists(store) {
   return {
     async get(k) { const meta = await store.get(k); if (!meta) return []; return (await Promise.all(Array.from({ length: meta.chunks }, (_, i) => store.get(k + ':' + i)))).flat().filter(Boolean); },
     async set(k, list) {
-      const old = (await store.get(k))?.chunks ?? 0, chunks = Math.ceil(list.length / CHUNK);
-      for (let i = 0; i < chunks; i++) await store.set(k + ':' + i, list.slice(i * CHUNK, (i + 1) * CHUNK));
+      const parts = [];
+      let size = 0;
+      for (const x of list) {
+        const n = JSON.stringify(x).length + 1;
+        if (!parts.length || parts.at(-1).length >= CHUNK || size + n > CHUNK_SIZE) { parts.push([]); size = 2; }
+        parts.at(-1).push(x); size += n;
+      }
+      // Checked before writing: a refused chunk after written ones would leave a mix of old and new.
+      if (parts.some(p => JSON.stringify(p).length > MAX_DOC)) throw new UserError('One entry is too large to store.');
+      const old = (await store.get(k))?.chunks ?? 0, chunks = parts.length;
+      for (let i = 0; i < chunks; i++) await store.set(k + ':' + i, parts[i]);
       for (let i = chunks; i < old; i++) await store.delete(k + ':' + i);
       await store.set(k, { chunks });
     }

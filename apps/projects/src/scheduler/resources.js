@@ -2,9 +2,7 @@
 // A resource: { id, name, accountId?, generic?, role, skills: [{ skill, level 1–5 }], units (max %, default 100),
 //               rates: [{ from: ISO, rate }], absences: [{ from, to, reason }] }.
 import { schedule } from './schedule.js';
-
-const DAY = 86400000;
-const isoAdd = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * DAY).toISOString().slice(0, 10);
+import { isoAdd } from './calendar.js';
 
 /** Map resource id → Set of absent dates. Long ranges are capped at two years. */
 export function absenceMap(resources) {
@@ -162,7 +160,7 @@ export function level(plan, resources, { today, absences, taken, booked } = {}) 
   const result = schedule(base, { today, absences }), cal = result.cal;
   const byId = new Map(base.tasks.map(t => [t.id, t])), cap = new Map(resources.map(r => [r.id, r])), away = absenceMap(resources);
   const leaves = [...result.byId.entries()].filter(([, r]) => !r.summary).map(([id]) => id);
-  const leafSet = new Set(leaves), links = plan.links.filter(l => leafSet.has(l.from) && leafSet.has(l.to));
+  const leafSet = new Set(leaves), links = result.links.filter(l => leafSet.has(l.from) && leafSet.has(l.to));
   const preds = new Map(leaves.map(id => [id, []])), succs = new Map(leaves.map(id => [id, []]));
   for (const l of links) { preds.get(l.to).push(l); succs.get(l.from).push(l); }
   const fixed = t => t.done || (t.progress ?? 0) > 0 || t.mode === 'manual' || ['MSO', 'MFO'].includes(t.constraint?.type) || t.external;

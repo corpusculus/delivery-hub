@@ -1,11 +1,12 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createService } from '../src/service.js';
 import { createFakeJira, START_FIELD } from '../src/fake-jira.js';
 import { demoJira, demoSettings, demoSettings2, DEMO_PROJECT } from '../src/demo.js';
-import { changes, changeCount, renameTasks, markSaved, toPlan, propertyOf } from '../src/jira-map.js';
+import { changes, changeCount, renameTasks, markSaved, toPlan, toRaid, propertyOf } from '../src/jira-map.js';
 import { schedule } from '../src/scheduler/schedule.js';
 import { apply, history } from '../src/scheduler/commands.js';
 import { saveAll } from '../src/save.js';
+import { isoAdd } from '../src/scheduler/calendar.js';
 
 const memStore = (init = {}) => { const m = new Map(Object.entries(init)); return { get: async k => structuredClone(m.get(k)), set: async (k, v) => void m.set(k, structuredClone(v)), delete: async k => void m.delete(k), claim: async k => !m.has(k) && !!m.set(k, 1), m }; };
 const setup = ({ admin = true, fail } = {}) => {
@@ -48,6 +49,16 @@ describe('jira mapping', () => {
     const [a, b] = toPlan(issues, demoSettings()).tasks;
     expect(a).toMatchObject({ snet: '2026-12-01', duration: 3 * 480, saved: null });
     expect(b).toMatchObject({ duration: 120, snet: undefined });
+  });
+  it('drops planning values that fail the planner\'s checks (anyone who may edit the issue can write the property)', () => {
+    const settings = demoSettings();
+    const issues = [{ id: '1', key: 'A-1', fields: { summary: 'a' }, properties: { pmplanner: { v: 1, parent: null, order: 'x', duration: 'long', progress: '<b>', assignments: 'x', deadline: '2026-13-45', priority: '9"><b>', gate: 'x', costs: [{}], milestone: true } } },
+      { id: '2', key: 'A-2', fields: { summary: 'r', labels: ['raid-risk'] }, properties: { pmplanner: { v: 1, raid: { probability: '<b>', impact: 3, tasks: 'x', mitigation: {} } } } }];
+    const plan = { projectStart: settings.projectStart, calendar: settings.calendar, ...toPlan(issues, settings) }, [t] = plan.tasks;
+    expect(t).toMatchObject({ order: 1, duration: settings.calendar.dayMinutes, progress: 0, milestone: true });
+    for (const f of ['assignments', 'priority', 'gate', 'costs', 'deadline']) expect(t[f]).toBeUndefined();
+    expect(() => schedule(plan)).not.toThrow();
+    expect(toRaid(issues)[0]).toMatchObject({ probability: null, impact: 3, tasks: [], mitigation: '' });
   });
   it('stores only non-default dependency details on the successor', () => {
     expect(propertyOf({ id: 'b', duration: 480 }, [{ from: 'a', to: 'b', type: 'FS', lag: 0 }, { from: 'c', to: 'b', type: 'FF', lag: -480 }])).toEqual({ v: 1, parent: null, order: 0, duration: 480, preds: { c: { type: 'FF', lag: -480 } } });
@@ -105,6 +116,23 @@ describe('saving', () => {
     expect(out.upd.failed).toEqual([expect.objectContaining({ id: first.id, error: expect.stringMatching(/appropriate screen/) })]);
     // The refused issue still counts as a change; the rest do not.
     expect(changes(res.plan, out.plan, schedule(out.plan)).update.map(u => u.id)).toEqual([first.id]);
+  });
+});
+
+describe('writes outside a save', () => {
+  it('move the plan revision, so a planner opened before cannot save stale properties over them', async () => {
+    const { call } = setup(), res = await call('getPlan'), gate = res.plan.tasks.find(t => t.name === 'Design approved');
+    expect((await call('decideGate', { id: gate.id, decision: 'approved' })).rev).toBe(res.rev + 1);
+    expect(await call('beginSave', { rev: res.rev })).toMatchObject({ code: 'stale' });
+    await call('includeIssue', { id: gate.id });
+    expect((await call('getPlan')).rev).toBe(res.rev + 2);
+  });
+  it('edits quietly only for project admins; others go straight to a normal edit', async () => {
+    const { call, jira } = setup({ admin: false }), res = await call('getPlan'), t = res.plan.tasks.find(x => x.name === 'Network model design');
+    const edit = vi.spyOn(jira, 'editIssue');
+    await save(call, res.rev, res.plan, apply(res.plan, { kind: 'set', id: t.id, field: 'name', value: 'Renamed' }).plan);
+    expect(edit.mock.calls.length).toBeGreaterThan(0);
+    expect(edit.mock.calls.every(c => c[2]?.quiet === false)).toBe(true);
   });
 });
 
@@ -186,6 +214,28 @@ describe('phase 2 backend', () => {
     expect(projects[1].external).toEqual([expect.objectContaining({ from: expect.any(String), type: 'FS' })]);
     expect(projects[0].plan.tasks.some(t => t.id === projects[1].external[0].from)).toBe(true);
   });
+  it('keeps the change history per day, still reads the old monthly values and keeps a day added at the same moment', async () => {
+    const { call, store } = setup(), k = 'p:' + DEMO_PROJECT + ':audit-months', day = new Date().toISOString().slice(0, 10);
+    await store.set(k, ['2026-10']); await store.set('p:' + DEMO_PROJECT + ':audit:2026-10', [{ summary: 'old' }]);
+    // Another call adds its day right after this one wrote the list it had read.
+    const set = store.set;
+    store.set = async (key, v) => { await set(key, v); if (key === k && !v.includes('2026-10-31')) await set(key, ['2026-10', '2026-10-31']); };
+    await call('appendAudit', { summary: 'new' });
+    store.set = set;
+    const audit = await call('getAudit', {});
+    expect(audit.months).toEqual(['2026-10', '2026-10-31', day]);
+    expect(audit.entries[0]).toMatchObject({ summary: 'new' });
+    expect((await call('getAudit', { month: '2026-10' })).entries).toEqual([{ summary: 'old' }]);
+  });
+  it('splits the resource directory by size, so people with many absences still fit in storage', async () => {
+    const { store, call } = setup();
+    const absences = Array.from({ length: 300 }, (_, i) => ({ from: isoAdd('2027-01-01', i), to: isoAdd('2027-01-01', i), reason: 'leave' }));
+    const resources = Array.from({ length: 150 }, (_, i) => ({ id: 'r' + i, name: 'Person ' + i, absences }));
+    expect((await call('saveResources', { resources })).resources).toHaveLength(150);
+    const chunks = [...store.m].filter(([k]) => /^org:resources:\d+$/.test(k));
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const [, v] of chunks) expect(JSON.stringify(v).length).toBeLessThan(240 * 1024);
+  });
   it('limits the resource directory and rates by role', async () => {
     const { store, service, ctx } = setup();
     const { demoOrg } = await import('../src/demo.js'), org = demoOrg();
@@ -208,6 +258,21 @@ describe('issue action', () => {
     const back = (await call('getPlan')).plan.tasks.find(x => x.id === t.id);
     expect(back).toMatchObject({ excluded: false, duration: t.duration, assignments: t.assignments });
     expect(await call('includeIssue', { id: '99999' })).toMatchObject({ error: expect.stringMatching(/not in this project/) });
+  });
+});
+
+describe('issue panel', () => {
+  it('reads only its issue, named by the Forge context, within the plan\'s project', async () => {
+    const { service, ctx, jira, data } = setup(), res = await service.handle('getPlan', ctx);
+    const link = res.plan.links[0], t = res.plan.tasks.find(x => x.id === link.to), pred = res.plan.tasks.find(x => x.id === link.from);
+    const search = vi.spyOn(jira, 'search');
+    const one = await service.handle('getIssue', { ...ctx, issueId: t.id });
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(one.task).toMatchObject({ id: t.id, name: t.name });
+    expect(one.waitsFor.map(l => l.key)).toContain(pred.key);
+    const other = data.issues.find(i => i.fields.project?.id === '10001');
+    expect((await service.handle('getIssue', { ...ctx, issueId: other.id })).task).toBeNull();
+    expect(await service.handle('getIssue', ctx)).toMatchObject({ error: expect.stringMatching(/issue/) });
   });
 });
 

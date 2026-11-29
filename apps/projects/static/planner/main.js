@@ -1,6 +1,6 @@
 // Planner page: holds the plan, runs every edit as a command, recalculates with the engine and redraws.
 import { call, openIssue, openPage, isLocal } from '../common/backend.js';
-import { $, esc, options, dialog, toast, download, pickFile, fmtDate, markTab } from '../common/ui.js';
+import { $, esc, options, dialog, toast, download, pickFile, fmtDate, markTab, isoOf } from '../common/ui.js';
 import { schedule, tree, LINK_TYPES } from '../../src/scheduler/schedule.js';
 import { history, apply, CONSTRAINTS } from '../../src/scheduler/commands.js';
 import { absenceMap, availability, publishedLoad } from '../../src/scheduler/resources.js';
@@ -16,7 +16,8 @@ import { toXlsx, readXlsx } from '../../src/io/xlsx.js';
 import { importCommand, backupOf, restoreCommand } from '../../src/io/outline.js';
 import { demoOutline } from '../../src/demo.js';
 import { payloadFromTable, MAX_RECORDS } from '../../src/ingest.js';
-import { createChart, COLUMNS, GROUPS, parsePredecessors, parseDuration, formatDays, linkText, isoOf } from './gantt.js';
+import { createChart, COLUMNS, GROUPS, parsePredecessors, formatDays, linkText } from './gantt.js';
+import { parseDuration } from '../../src/scheduler/calendar.js';
 import { saveAll } from '../../src/save.js';
 import { newDecisions } from '../common/bookings.js';
 
@@ -313,24 +314,24 @@ function drawDrawer() {
       row('Duration', '<input type="text" data-f="duration" value="' + (t.milestone ? '0d' : formatDays(t.duration, p)) + '">') +
       (t.mode === 'manual' ? row('Start', '<input type="date" data-f="start" value="' + esc(t.start ?? r?.startDate ?? '') + '">') : '') +
       row('Milestone', '<input type="checkbox" data-f="milestone"' + (t.milestone ? ' checked' : '') + '>') +
-      row('Progress', '<input type="number" min="0" max="100" data-f="progress" value="' + (t.progress ?? 0) + '"' + (t.done ? ' disabled title="Done in Jira"' : '') + '>')) +
+      row('Progress', '<input type="number" min="0" max="100" data-f="progress" value="' + esc(t.progress ?? 0) + '"' + (t.done ? ' disabled title="Done in Jira"' : '') + '>')) +
       row('Deadline', '<input type="date" data-f="deadline" value="' + esc(t.deadline ?? '') + '">'), true) +
     (summary || t.external ? '' : sec('rules', 'Constraints and priority',
       row('Constraint', '<select data-x="ctype">' + options(CONSTRAINTS.map(c => [c, { ASAP: 'As soon as possible', ALAP: 'As late as possible', SNET: 'Start no earlier than', SNLT: 'Start no later than', FNET: 'Finish no earlier than', FNLT: 'Finish no later than', MSO: 'Must start on', MFO: 'Must finish on' }[c]]), cType(t)) + '</select>' +
         (['ASAP', 'ALAP'].includes(cType(t)) ? '' : '<input type="date" data-x="cdate" value="' + esc(t.constraint?.date ?? t.snet ?? '') + '">')) +
-      row('Priority', '<input type="number" min="0" max="1000" data-x="priority" value="' + (t.priority ?? 500) + '" title="Higher priority tasks keep their dates when leveling">') +
-      row('Estimate range', '<input type="number" data-x="low" min="0" max="100" style="width:30%" value="' + (t.range?.low ?? '') + '" placeholder="90"> % to <input type="number" data-x="high" min="100" style="width:30%" value="' + (t.range?.high ?? '') + '" placeholder="130"> %') +
+      row('Priority', '<input type="number" min="0" max="1000" data-x="priority" value="' + esc(t.priority ?? 500) + '" title="Higher priority tasks keep their dates when leveling">') +
+      row('Estimate range', '<input type="number" data-x="low" min="0" max="100" style="width:30%" value="' + esc(t.range?.low ?? '') + '" placeholder="90"> % to <input type="number" data-x="high" min="100" style="width:30%" value="' + esc(t.range?.high ?? '') + '" placeholder="130"> %') +
       (t.milestone ? row('Stage gate', '<input type="checkbox" data-x="gate"' + (t.gate ? ' checked' : '') + '> ' + (t.gate ? esc(t.gate.status) : '')) : '')) +
       sec('people', 'Resources (' + (t.assignments?.length ?? 0) + ')', row('Task type', '<select data-x="ttype">' + options(TASK_TYPES.map(x => [x, x.replace('fixed-', 'Fixed ')]), t.taskType ?? 'fixed-units') + '</select> <label class="check"><input type="checkbox" data-x="effort"' + (t.effortDriven ? ' checked' : '') + '> Effort-driven</label>') +
       row('Work', '<input type="text" data-x="work" value="' + (t.work ? round(t.work / 60) + 'h' : '') + '" placeholder="e.g. 80h">') +
-      '<table class="list">' + (t.assignments ?? []).map((a, i) => '<tr data-a="' + i + '"><td>' + esc(resName(a.resource)) + '</td><td><input type="number" data-a="units" min="0" max="1000" value="' + a.units + '" title="Units %"></td><td><select data-a="role">' + options(ROLES.map(x => [x, x]), a.role ?? 'contributor') + '</select></td><td><label class="check" title="Billable"><input type="checkbox" data-a="billable"' + (a.billable !== false ? ' checked' : '') + '>$</label></td><td><button class="icon" data-a="del" aria-label="Remove">×</button></td></tr>').join('') + '</table>' +
+      '<table class="list">' + (t.assignments ?? []).map((a, i) => '<tr data-a="' + i + '"><td>' + esc(resName(a.resource)) + '</td><td><input type="number" data-a="units" min="0" max="1000" value="' + esc(a.units) + '" title="Units %"></td><td><select data-a="role">' + options(ROLES.map(x => [x, x]), a.role ?? 'contributor') + '</select></td><td><label class="check" title="Billable"><input type="checkbox" data-a="billable"' + (a.billable !== false ? ' checked' : '') + '>$</label></td><td><button class="icon" data-a="del" aria-label="Remove">×</button></td></tr>').join('') + '</table>' +
       row('Assign', '<select data-x="assign">' + options([['', 'Add a person…'], ...S.resources.filter(x => !(t.assignments ?? []).some(a => a.resource === x.id)).map(x => [x.id, x.name + (x.role ? ' · ' + x.role : '')])]) + '</select>'), true)) +
     sec('costs', 'Costs and pauses', (summary || t.external ? '' :
       (t.splits ?? []).map((g, i) => '<div class="row"><span>Pause</span><div>after ' + formatDays(g.at, p) + ' for ' + formatDays(g.gap, p) + ' <button class="link" data-split="' + i + '">remove</button></div></div>').join('') +
       row('Add pause', '<input type="text" data-x="splitAt" placeholder="after (e.g. 3d)" style="width:45%"> <input type="text" data-x="splitGap" placeholder="for (e.g. 2d)" style="width:45%">') +
       (t.costs ?? []).map((c, i) => '<div class="row"><span>' + esc(c.kind) + '</span><div>' + esc(c.name) + ': ' + Math.round(c.amount).toLocaleString() + (c.date ? ' on ' + c.date : '') + ' <button class="link" data-cost="' + i + '">remove</button></div></div>').join('') +
       row('Add cost', '<input type="text" data-x="costName" placeholder="name" style="width:40%"> <input type="number" data-x="costAmount" placeholder="amount" style="width:30%"> <select data-x="costKind" style="width:25%"><option value="fixed">fixed</option><option value="material">material</option></select>')) +
-      row('Budget', '<input type="number" min="0" data-x="budget" value="' + (t.budget ?? '') + '">')) +
+      row('Budget', '<input type="number" min="0" data-x="budget" value="' + esc(t.budget ?? '') + '">')) +
     (summary && !succs.length ? '' : sec('links', 'Dependencies (' + (preds.length + succs.length) + ')', (summary ? '' : '<h4>Predecessors</h4><table>' + preds.map(l => '<tr data-from="' + esc(l.from) + '"><td>' + esc(label(l.from)) + '</td><td><select data-l="type">' + options(LINK_TYPES.map(x => [x, x]), l.type) + '</select></td><td><input data-l="lag" type="number" step="0.25" title="Lag in days" value="' + Math.round(l.lag / p * 100) / 100 + '"></td><td><button class="icon" data-l="del" aria-label="Remove link">×</button></td></tr>').join('') + '</table>' +
       '<div class="row"><span>Add</span><div><input type="text" id="addPred" list="taskKeys" placeholder="Key or #row, e.g. ADMS-3 SS+2d"></div></div><datalist id="taskKeys">' + plan().tasks.filter(x => x.key && x.id !== t.id).slice(0, 2000).map(x => '<option value="' + esc(x.key) + '">' + esc(x.name) + '</option>').join('') + '</datalist>') +
       (succs.length ? '<h4>Successors</h4>' + succs.map(l => '<div>' + esc(linkText({ ...l, from: l.to }, label, p)) + '</div>').join('') : ''), true));

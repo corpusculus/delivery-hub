@@ -4,7 +4,7 @@
 // ':baselines' (list), ':baseline:<baselineId>:<chunk>', ':load' (what its people are planned for, read by other plans;
 // 'load:projects' lists the projects that published one). Per user: 'u:<accountId>:view'.
 import { toPlan, toRaid, toExternal, externalLinks, issueFields, PROPERTY, RAID_LABELS } from './jira-map.js';
-import { DEFAULT_CALENDAR, createCalendar } from './scheduler/calendar.js';
+import { DEFAULT_CALENDAR, DAY_MS, createCalendar } from './scheduler/calendar.js';
 import { schedule } from './scheduler/schedule.js';
 import { createOrg } from './org.js';
 import { saveAll } from './save.js';
@@ -12,7 +12,7 @@ import { absenceMap, publishedLoad } from './scheduler/resources.js';
 import { changes, changeCount } from './jira-map.js';
 
 import { UserError } from './errors.js';
-import { importExternal } from './ingest.js';
+import { importExternal, bumpRev } from './ingest.js';
 export { UserError };
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -130,6 +130,21 @@ export function createService({ store, jira, appJira = jira }) {
         raid: toRaid(issues), baselines: baselines ?? [], view: view ?? null, sharedViews: sharedViews ?? [], scenarios: scenarios ?? [], ...directory, canAdmin, truncated };
     },
 
+    /**
+     * Issue panel: one issue as the plan last saved it (Jira dates, planning property, dependency keys), without reading the whole plan.
+     * The issue comes from Forge's context; Jira's search (as the user) checks it may be seen and is in this plan's scope.
+     */
+    async getIssue(ctx) {
+      if (!/^\d+$/.test(String(ctx.issueId ?? ''))) throw new UserError('Open this from a Jira issue.');
+      const settings = await settingsOf(ctx);
+      const jql = 'project = ' + ctx.projectId + (settings.jql ? ' AND (' + settings.jql + ')' : '') + ' AND id in (' + Number(ctx.issueId) + ')';
+      const [{ issues = [] }, { resources }] = await Promise.all([jira.search({ jql, fields: issueFields(settings), properties: [PROPERTY], maxResults: 1 }), org.directory(ctx)]);
+      const links = (issues[0]?.fields?.issuelinks ?? []).filter(l => l.type?.name === settings.linkType);
+      const keyOf = id => links.find(l => String(l.inwardIssue?.id) === id)?.inwardIssue.key ?? id;
+      return { settings, task: toPlan(issues, settings).tasks[0] ?? null, raid: toRaid(issues)[0] ?? null, resources,
+        waitsFor: externalLinks(issues, settings).map(l => ({ key: keyOf(l.from), type: l.type, lag: l.lag })), holdsUp: links.filter(l => l.outwardIssue).map(l => l.outwardIssue.key) };
+    },
+
     /** The plan as Jira holds it at revision `rev` (just opened or saved): what its people are planned for, from `runs` (publishedLoad). */
     async publishLoad(ctx, { rev, key: projectKey, runs }) {
       await checkRev(ctx, rev);
@@ -175,7 +190,8 @@ export function createService({ store, jira, appJira = jira }) {
     async updateIssues(ctx, { rev, items }) {
       await checkRev(ctx, rev);
       if (!Array.isArray(items) || items.length > CHUNK.update) throw new UserError('Update at most ' + CHUNK.update + ' issues at a time.');
-      const settings = await settingsOf(ctx);
+      // Silent edits are for project admins (and the app); others go straight to a normal edit.
+      const [settings, quiet] = await Promise.all([settingsOf(ctx), ctx.accountId === 'app' || ctx.canAdmin()]);
       const results = await pool(items, 5, async item => {
         if (!/^\d+$/.test(String(item.id))) throw new UserError('Not a Jira issue.');
         for (const d of [item.start, item.due]) if (d != null && !isIso(d)) throw new UserError('Dates must be YYYY-MM-DD.');
@@ -183,7 +199,7 @@ export function createService({ store, jira, appJira = jira }) {
         const fields = { duedate: item.due ?? null };
         if (item.name != null) { if (!String(item.name).trim()) throw new UserError('A task needs a name.'); fields.summary = String(item.name).slice(0, 255); }
         if (settings.startField) fields[settings.startField] = item.start ?? null;
-        await jira.editIssue(item.id, { fields, properties: [{ key: PROPERTY, value: item.property }] });
+        await jira.editIssue(item.id, { fields, properties: [{ key: PROPERTY, value: item.property }] }, { quiet });
       });
       // The app's own read-only fields (Schedule status, Total slack) for JQL, on the issues the user just edited.
       const published = items.filter((it, i) => results[i].ok && it.property?.pub).map(it => ({ id: it.id, ...it.property.pub }));
@@ -324,16 +340,21 @@ export function createService({ store, jira, appJira = jira }) {
       return { scenarios: list.filter(x => x !== meta) };
     },
 
-    // ---- change history: who changed which planned values, per month ----
+    // ---- change history: who changed which planned values, one storage value per day ('audit:YYYY-MM-DD'; older ones per month,
+    // 'audit:YYYY-MM'). 'audit-months' lists both kinds, oldest first. ----
     async appendAudit(ctx, { summary, changes }) {
-      const month = new Date().toISOString().slice(0, 7), k = key(ctx, 'audit:' + month), list = (await store.get(k)) ?? [];
+      const day = new Date().toISOString().slice(0, 10), k = key(ctx, 'audit:' + day), list = (await store.get(k)) ?? [];
       const entry = { at: new Date().toISOString(), by: ctx.accountId, summary: String(summary ?? '').slice(0, 300),
         changes: (Array.isArray(changes) ? changes : []).slice(0, 60).map(c => ({ key: String(c.key ?? '').slice(0, 30), field: String(c.field ?? '').slice(0, 30), from: String(c.from ?? '').slice(0, 60), to: String(c.to ?? '').slice(0, 60) })) };
       let next = [entry, ...list];
       while (JSON.stringify(next).length > MAX_DOC) next = next.slice(0, -1);
       await store.set(k, next);
-      const months = (await store.get(key(ctx, 'audit-months'))) ?? [];
-      if (!months.includes(month)) await store.set(key(ctx, 'audit-months'), [...months, month].sort());
+      // Read back after writing: a day added by another call at the same moment is kept, not overwritten.
+      for (let tries = 0; tries < 3; tries++) {
+        const days = (await store.get(key(ctx, 'audit-months'))) ?? [];
+        if (days.includes(day)) break;
+        await store.set(key(ctx, 'audit-months'), [...days, day].sort());
+      }
       return {};
     },
     async getAudit(ctx, { month }) {
@@ -347,9 +368,13 @@ export function createService({ store, jira, appJira = jira }) {
       let nextPageToken;
       do {
         const page = await jira.search({ jql: 'project = ' + ctx.projectId + ' AND timespent > 0', fields: ['worklog'], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
+        // Imported hours are logged by the app; the person who charged them is in the worklog's property, which the search leaves out:
+        // read for the whole page at once. Issues with more worklogs than the search lists are read one by one.
+        const complete = w => (w?.total ?? 0) <= (w?.worklogs ?? []).length;
+        const appIds = (page.issues ?? []).filter(i => complete(i.fields?.worklog)).flatMap(i => (i.fields?.worklog?.worklogs ?? []).filter(l => l.author?.accountType === 'app').map(l => String(l.id)));
+        const withProps = new Map((appIds.length ? await jira.worklogsById(appIds) : []).map(l => [String(l.id), l]));
         for (const issue of page.issues ?? []) {
-          // Imported hours are logged by the app; the person who charged them is in the worklog's property, read with the full list.
-          const w = issue.fields?.worklog ?? {}, listed = w.worklogs ?? [], logs = (w.total ?? 0) > listed.length || listed.some(l => l.author?.accountType === 'app') ? await jira.worklogs(issue.id) : listed;
+          const w = issue.fields?.worklog ?? {}, logs = complete(w) ? (w.worklogs ?? []).map(l => withProps.get(String(l.id)) ?? l) : await jira.worklogs(issue.id);
           for (const l of logs) out.push({ issueId: String(issue.id), accountId: l.properties?.find(x => x.key === PROPERTY)?.value?.person ?? l.author?.accountId ?? '', date: String(l.started ?? '').slice(0, 10), minutes: Math.round((l.timeSpentSeconds ?? 0) / 60) });
         }
         nextPageToken = page.isLast === false || page.nextPageToken ? page.nextPageToken : undefined;
@@ -379,8 +404,7 @@ export function createService({ store, jira, appJira = jira }) {
       await needAdmin(ctx);
       if (!['approved', 'rejected', 'pending'].includes(decision)) throw new UserError('Unknown decision.');
       const gate = { status: decision, by: ctx.accountId, at: new Date().toISOString(), note: String(note ?? '').slice(0, 500) };
-      await patchProperty(ctx, id, { gate });
-      return { gate };
+      return { gate, rev: await patchProperty(ctx, id, { gate }) };
     },
     /** Issue action "Add to plan": bring an excluded issue back into the plan. */
     async includeIssue(ctx, { id }) {
@@ -441,20 +465,25 @@ export function createService({ store, jira, appJira = jira }) {
     for (const id of (await store.get('sync:projects')) ?? []) {
       if (Date.now() > deadline) break;
       const dirty = await store.get('p:' + id + ':dirty'), last = (await store.get('p:' + id + ':sync'))?.at;
-      if (!dirty && last && now - Date.parse(last) < 86400000) continue;
+      if (!dirty && last && now - Date.parse(last) < DAY_MS) continue;
       try { done.push({ id, ...(await syncPlan(id)) }); } catch (e) { console.error('syncPlan', id, e); await store.set('p:' + id + ':sync', { at: new Date().toISOString(), error: e.message }); }
     }
     return { synced: done };
   }
 
-  /** Change some fields of one issue's planning property, keeping the rest. The issue must be in this project and visible to the caller. */
+  /**
+   * Change some fields of one issue's planning property, keeping the rest. The issue must be in this project and visible to the caller.
+   * Returns the plan's new revision: open planners must reload before they save over it.
+   */
   async function patchProperty(ctx, id, patch) {
     if (!/^\d+$/.test(String(id))) throw new UserError('Not a Jira issue.');
     const issue = (await jira.search({ jql: 'project = ' + ctx.projectId + ' AND id in (' + Number(id) + ')', fields: ['summary'], properties: [PROPERTY], maxResults: 1 })).issues?.[0];
     if (!issue) throw new UserError('That issue is not in this project or not visible to you.');
     const value = { ...(issue.properties?.[PROPERTY] ?? { v: 1 }), ...patch };
     for (const k of Object.keys(value)) if (value[k] === undefined) delete value[k];
+    const rev = await bumpRev(store, ctx.projectId);
     await jira.editIssue(String(issue.id), { properties: [{ key: PROPERTY, value }] });
+    return rev;
   }
 
   /**

@@ -2,7 +2,7 @@
 import { START_FIELD, DEMO_USERS } from './fake-jira.js';
 import { toPlan, propertyOf, publishedOf, RAID_LABELS } from './jira-map.js';
 import { schedule } from './scheduler/schedule.js';
-import { DEFAULT_CALENDAR } from './scheduler/calendar.js';
+import { DEFAULT_CALENDAR, isoAdd } from './scheduler/calendar.js';
 
 export const DEMO_PROJECT = '10000';
 export const demoSettings = () => ({
@@ -63,7 +63,6 @@ const details = (name, days, assignee, rid) => ({
   ...(name === 'Hardware delivery' ? { costs: [{ name: 'RTU hardware', amount: 48000, kind: 'material' }] } : {}),
   ...(name === 'Design approved' || name === 'Site acceptance passed' ? { gate: { status: 'pending' } } : {})
 });
-const isoAdd = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 
 /** One demo project's issues and links (ids from `state.next`). */
 function buildProject(state, project, rows, settings) {

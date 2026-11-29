@@ -1,4 +1,5 @@
 // Schedule quality (DCMA-14 inspired), traffic-light health and rule-based insights. Pure: plan + schedule result in, findings out.
+import { isoAdd } from './calendar.js';
 
 const isDone = t => !!t.done || t.statusCategory === 'done';
 const labelOf = t => t.key || t.name || t.id;
@@ -95,7 +96,6 @@ export function planMetrics(plan, result, { today, baseline } = {}) {
 }
 
 const SEVERITY = { high: 0, medium: 1, low: 2 };
-const addDays = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 
 /**
  * Deterministic rule-based findings, one per rule with every task it hits, high severity first.
@@ -118,7 +118,7 @@ export function insights(plan, result, { today, baseline, overallocations = [], 
   }
   add('medium', 'cost-overrun', leaves.filter(t => (t.spent ?? 0) > (t.estimate ?? Infinity)), n => 'Potential cost overrun: ' + n + ' have spent more than estimated.');
   if (today) {
-    const soon = addDays(today, 14);
+    const soon = isoAdd(today, 14);
     add('medium', 'staffing', open.filter(t => !t.milestone && !(t.assignments ?? []).length && row(t.id).startDate >= today && row(t.id).startDate <= soon),
       n => 'Staffing risk: ' + n + ' start within 14 days with nobody assigned.');
   }

@@ -23,7 +23,8 @@ if (fresh) {
 }
 const jira = createFakeJira(read('jira'), { save: data => write('jira', data) });
 const service = createService({ store, jira });
-const ctx = { accountId: 'u1', projectId: DEMO_PROJECT, canAdmin: async () => true, isSiteAdmin: async () => true };
+// The issue page names its issue in the URL here; in Jira it comes from Forge's context.
+const ctx = { accountId: 'u1', projectId: DEMO_PROJECT, issueId: new URLSearchParams(location.search).get('issue') ?? '10105', canAdmin: async () => true, isSiteAdmin: async () => true };
 // The preview only opens ADMS, so SCADA Upgrade publishes its load once here, as if someone had opened it.
 const seeded = fresh ? (async () => {
   const scu = { ...ctx, projectId: '10001' }, res = await service.handle('getPlan', scu);

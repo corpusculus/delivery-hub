@@ -125,7 +125,7 @@ export function monthly(plan, result, resources, { actuals, statusDate } = {}) {
 }
 
 /** Total budget: a task's budget counts unless an ancestor already has one (an epic's budget covers its stories). */
-function planBudget(plan) {
+export function planBudget(plan) {
   const byId = new Map(live(plan).map(t => [t.id, t]));
   const covered = t => { for (let p = byId.get(t.parent), seen = new Set(); p && !seen.has(p.id); seen.add(p.id), p = byId.get(p.parent)) if (p.budget != null) return true; return false; };
   const list = [...byId.values()].filter(t => t.budget != null && !covered(t));

@@ -79,6 +79,11 @@ describe('resources', () => {
     expect(dates(r, 'c')).toEqual(['2026-12-04', '2026-12-04']);
     expect(overallocations(resourceLoad(leveled, r, [ana]))).toEqual([]);
   });
+  it('levels a plan whose links loop, without the link that closes the loop', () => {
+    const p = plan([{ id: 'a', assignments: [{ resource: 'ana', units: 100 }] }, { id: 'b' }, { id: 'c' }, { id: 'd', assignments: [{ resource: 'ana', units: 100 }] }],
+      [{ from: 'a', to: 'b', type: 'FS' }, { from: 'b', to: 'a', type: 'FS' }, { from: 'b', to: 'c', type: 'FS' }]);
+    expect(level(p, [ana]).delays.size).toBe(1); // a and d clash on the first day
+  });
   it('reports clashes it may not move', () => {
     const p = { ...two, tasks: two.tasks.map(t => ({ ...t, mode: 'manual', start: MON })) };
     expect(level(p, [ana]).unresolved.length).toBe(2);

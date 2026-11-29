@@ -37,6 +37,10 @@ export function pickFile(accept, binary = false) {
   });
 }
 
+const pad = n => String(n).padStart(2, '0');
+/** A Date's local calendar date as ISO (today is `isoOf(new Date())`: the reader's day, not UTC's). */
+export const isoOf = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+
 const DATE = [{ day: 'numeric', month: 'short' }, { day: 'numeric', month: 'short', year: '2-digit' }].map(o => new Intl.DateTimeFormat(undefined, o));
 /** '2026-11-24' → '24 Nov' in the reader's locale, for the screen (files keep ISO dates). The year shows when it is not this year. */
 export const fmtDate = iso => {

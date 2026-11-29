@@ -3,7 +3,8 @@ import { esc, options, dialog, toast, download, fmtDate } from '../common/ui.js'
 import { chart, heatmap, tiles, badge, meter, healthStrip, STATUS } from '../common/charts.js';
 import { layout, NODE } from '../../src/scheduler/network.js';
 import { resourceLoad, overallocations, bucketLoad, level, recommend } from '../../src/scheduler/resources.js';
-import { taskCosts, actualCosts, earnedValue, monthly, costAlerts } from '../../src/scheduler/cost.js';
+import { taskCosts, actualCosts, earnedValue, monthly, costAlerts, planBudget } from '../../src/scheduler/cost.js';
+import { isoAdd, DAY_MS } from '../../src/scheduler/calendar.js';
 import { scheduleQuality, health, planMetrics, insights, DEFAULT_HEALTH_RULES } from '../../src/scheduler/quality.js';
 import { simulate } from '../../src/scheduler/montecarlo.js';
 import { effortPatch } from '../../src/scheduler/effort.js';
@@ -12,7 +13,6 @@ import { decideBooking, bookingActions } from '../common/bookings.js';
 
 const money = v => (v == null || !Number.isFinite(v) ? '–' : Math.round(v).toLocaleString());
 const ratio = v => (v == null || !Number.isFinite(v) ? '–' : (Math.round(v * 100) / 100).toFixed(2));
-const isoAdd = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 const weekOf = iso => isoAdd(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7));
 const risksOpen = raid => raid.filter(r => r.kind === 'risk' && !r.done);
 const score = r => (r.probability ?? 0) * (r.impact ?? 0);
@@ -143,7 +143,7 @@ async function costs(el, app) {
   const p = app.plan(), r = app.result(), dir = app.resources(), actuals = await app.actuals();
   const c = taskCosts(p, r, dir), act = actualCosts(p, actuals, dir), base = app.baseline();
   const evm = earnedValue(p, r, { baseline: base, costs: c, actual: act, statusDate: app.today() }), pr = evm.project;
-  const budget = app.settings().budget ?? (p.tasks.filter(t => t.budget && !p.tasks.some(x => x.id === t.parent && x.budget)).reduce((s, t) => s + t.budget, 0) || null);
+  const budget = app.settings().budget ?? planBudget(p);
   const alerts = costAlerts({ evm, budget, plan: p }), months = monthly(p, r, dir, { actuals, statusDate: app.today() }), tot = c.get('project');
   const summaries = app.result().rows.filter(o => o.summary && o.depth === 0);
   el.innerHTML = '<div class="section">' +
@@ -190,16 +190,21 @@ function risks(el, app) {
     }).join('') + '</table>' : '<p class="muted">Mark a milestone as a stage gate in its details.</p>') + '</div></div>' +
     '<h3>RAID log</h3><div class="row-actions"><select id="raidKind">' + options([['', 'All'], ...Object.entries(kinds)], filter) + '</select><button id="raidNew" class="primary">New…</button><span class="muted">Each item is a Jira issue (labelled raid-… or change-request) with its own workflow and comments.</span></div>' +
     '<table class="data"><tr><th class="l">Key</th><th class="l">Title</th><th class="l">Type</th><th>P</th><th>I</th><th>Score</th><th class="l">Owner</th><th class="l">Status</th><th class="l">Affects</th><th class="l">Mitigation</th></tr>' +
-    shown.map(x => '<tr data-raid="' + x.id + '"><td class="l"><button class="link" data-open="' + esc(x.key) + '">' + esc(x.key) + '</button></td><td class="l">' + esc(x.name) + '</td><td class="l">' + kinds[x.kind] + '</td><td>' + (x.probability ?? '') + '</td><td>' + (x.impact ?? '') + '</td><td>' + (score(x) ? badge(scoreStatus(score(x)), String(score(x))) : '') + '</td><td class="l">' + esc(x.assignee) + '</td><td class="l">' + esc(x.status) + '</td><td class="l">' + esc(x.tasks.map(keyOf).join(', ')) + '</td><td class="l">' + esc(x.mitigation) + ' <button class="link" data-edit="' + x.id + '">Edit</button></td></tr>').join('') + '</table></div>';
+    shown.map(x => '<tr data-raid="' + x.id + '"><td class="l"><button class="link" data-open="' + esc(x.key) + '">' + esc(x.key) + '</button></td><td class="l">' + esc(x.name) + '</td><td class="l">' + kinds[x.kind] + '</td><td>' + esc(x.probability ?? '') + '</td><td>' + esc(x.impact ?? '') + '</td><td>' + (score(x) ? badge(scoreStatus(score(x)), String(score(x))) : '') + '</td><td class="l">' + esc(x.assignee) + '</td><td class="l">' + esc(x.status) + '</td><td class="l">' + esc(x.tasks.map(keyOf).join(', ')) + '</td><td class="l">' + esc(x.mitigation) + ' <button class="link" data-edit="' + x.id + '">Edit</button></td></tr>').join('') + '</table></div>';
 
   el.querySelector('#raidKind').onchange = e => { app.ui.raidKind = e.target.value; risks(el, app); };
   el.querySelectorAll('[data-open]').forEach(b => (b.onclick = () => app.openIssue(b.dataset.open)));
   el.querySelectorAll('[data-gate]').forEach(b => (b.onclick = async () => {
     const [id, decision] = b.dataset.gate.split(':');
-    try { const { gate } = await app.call('decideGate', { id, decision }); app.patchLocal(id, { gate }); risks(el, app); toast('Gate ' + decision + '.'); } catch (e) { toast(e.message, 'error'); }
+    try {
+      const { gate, rev } = await app.call('decideGate', { id, decision });
+      // Only our own write moved the revision: keep saving. A bigger jump means someone else saved too, so the next save is refused.
+      if (rev === app.S.rev + 1) app.S.rev = rev;
+      app.patchLocal(id, { gate }); risks(el, app); toast('Gate ' + decision + '.');
+    } catch (e) { toast(e.message, 'error'); }
   }));
-  const form = x => '<label>Probability (1–5) <input type="number" id="rP" min="1" max="5" value="' + (x?.probability ?? '') + '"></label><label>Impact (1–5) <input type="number" id="rI" min="1" max="5" value="' + (x?.impact ?? '') + '"></label>' +
-    '<label>Cost impact <input type="number" id="rC" min="0" value="' + (x?.cost ?? '') + '"></label><label>Delay impact (days) <input type="number" id="rD" min="0" value="' + (x?.days ?? '') + '"></label>' +
+  const form = x => '<label>Probability (1–5) <input type="number" id="rP" min="1" max="5" value="' + esc(x?.probability ?? '') + '"></label><label>Impact (1–5) <input type="number" id="rI" min="1" max="5" value="' + esc(x?.impact ?? '') + '"></label>' +
+    '<label>Cost impact <input type="number" id="rC" min="0" value="' + esc(x?.cost ?? '') + '"></label><label>Delay impact (days) <input type="number" id="rD" min="0" value="' + esc(x?.days ?? '') + '"></label>' +
     '<label>Affected tasks (keys) <input id="rT" value="' + esc((x?.tasks ?? []).map(keyOf).join(', ')) + '"></label><label>Mitigation / notes <textarea id="rM">' + esc(x?.mitigation ?? '') + '</textarea></label>';
   const read = () => { const v = id => document.getElementById(id).value; return { probability: v('rP') || null, impact: v('rI') || null, cost: v('rC') || null, days: v('rD') || null, mitigation: v('rM'), tasks: v('rT').split(/[,\s]+/).filter(Boolean).map(k => p.tasks.find(t => t.key === k.toUpperCase())?.id).filter(Boolean) }; };
   el.querySelector('#raidNew').onclick = async () => {
@@ -270,8 +275,8 @@ function statusReport(app, { h, ins, milestones, metrics }) {
     (metrics.finishVarianceDays != null ? ' (' + (metrics.finishVarianceDays > 0 ? '+' : '') + metrics.finishVarianceDays + ' working days vs baseline)' : '') + '. ' + metrics.percentComplete + '% complete.</p>' +
     '<h2>Completed last 7 days</h2>' + li(done.map(t => '<li>' + esc(t.key + ' ' + t.name) + '</li>')) +
     '<h2>In progress or starting in the next 14 days</h2>' + li(coming.map(t => { const s = r.byId.get(t.id); return '<li>' + esc(t.key + ' ' + t.name) + ' — ' + s.startDate + ' → ' + s.finishDate + (t.assignee ? ', ' + esc(t.assignee) : '') + '</li>'; })) +
-    '<h2>Milestones</h2>' + li(milestones.filter(m => !m.t.done).map(({ t, s, b }) => '<li>' + esc(t.name) + ': ' + s.finishDate + (b ? ' (baseline ' + b[2] + ')' : '') + (t.deadline ? ', deadline ' + t.deadline : '') + '</li>')) +
-    '<h2>Top risks</h2>' + li(top.map(x => '<li>' + esc(x.key + ' ' + x.name) + ' — P' + x.probability + ' × I' + x.impact + (x.mitigation ? ': ' + esc(x.mitigation) : '') + '</li>')) +
+    '<h2>Milestones</h2>' + li(milestones.filter(m => !m.t.done).map(({ t, s, b }) => '<li>' + esc(t.name) + ': ' + s.finishDate + (b ? ' (baseline ' + b[2] + ')' : '') + (t.deadline ? ', deadline ' + esc(t.deadline) : '') + '</li>')) +
+    '<h2>Top risks</h2>' + li(top.map(x => '<li>' + esc(x.key + ' ' + x.name) + ' — P' + esc(x.probability) + ' × I' + esc(x.impact) + (x.mitigation ? ': ' + esc(x.mitigation) : '') + '</li>')) +
     '<h2>Attention</h2>' + li(ins.slice(0, 8).map(x => '<li>' + esc(x.text) + '</li>'));
   const doc = '<!doctype html><meta charset="utf-8"><title>Status report</title><style>body{font:14px/1.5 -apple-system,Segoe UI,sans-serif;max-width:760px;margin:24px auto;color:#1e332c}h1{font-size:20px}h2{font-size:15px;margin-top:20px}</style>' + html;
   dialog('Weekly status report', '<div class="report">' + html + '</div>', [['download', 'Download (HTML)'], ['copy', 'Copy text'], ['close', 'Close', true]]).then(c => {
@@ -283,7 +288,7 @@ function statusReport(app, { h, ins, milestones, metrics }) {
 /** A self-contained HTML page with the task table and an SVG timeline, for printing to PDF. */
 function printable(app) {
   const p = app.plan(), r = app.result(), rows = r.rows.filter(o => r.byId.get(o.task.id));
-  const t0 = Date.parse(p.projectStart), t1 = Date.parse(r.finishDate) + 86400000, W = 700, rh = 20;
+  const t0 = Date.parse(p.projectStart), t1 = Date.parse(r.finishDate) + DAY_MS, W = 700, rh = 20;
   const x = d => Math.round(((Date.parse(d) - t0) / (t1 - t0)) * W);
   const bars = rows.map((o, i) => { const s = r.byId.get(o.task.id), y = i * rh + 4, a = x(s.startDate), b = Math.max(a + 2, x(isoAdd(s.finishDate, 1))); return o.task.milestone ? '<path d="M' + a + ',' + (y + 6) + ' l6,6 l-6,6 l-6,-6z" fill="#3f524b"/>' : '<rect x="' + a + '" y="' + (y + 3) + '" width="' + (b - a) + '" height="' + (o.summary ? 6 : 12) + '" rx="2" fill="' + (s.critical ? '#b5553c' : o.summary ? '#3f524b' : '#86a3c0') + '"/>'; }).join('');
   const table = rows.map(o => { const s = r.byId.get(o.task.id); return '<tr><td>' + o.wbs + '</td><td>' + esc(o.task.key ?? '') + '</td><td style="padding-left:' + o.depth * 12 + 'px">' + esc(o.task.name) + '</td><td>' + s.startDate + '</td><td>' + s.finishDate + '</td></tr>'; }).join('');

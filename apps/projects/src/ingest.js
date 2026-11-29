@@ -4,7 +4,8 @@
 import { UserError } from './errors.js';
 import { PROPERTY } from './jira-map.js';
 
-export const MAX_RECORDS = 500;
+// Each record costs at least one Jira call, one after another, inside a 25 s resolver call.
+export const MAX_RECORDS = 50;
 const KEY = /^[A-Z][A-Z0-9_]+-\d+$/, ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DONE = /^(done|closed|resolved|completed|removed)$/i, NEW = /^(new|to do|proposed|open)$/i;
 const text = (v, n) => String(v ?? '').trim().slice(0, n);
@@ -58,6 +59,13 @@ export function progressOf(items) {
   return each.length ? Math.round(each.reduce((a, b) => a + b, 0) / each.length) : null;
 }
 
+/** Bump a plan's revision: planners open on it must reload before they save over what was written to its issues. */
+export async function bumpRev(store, projectId) {
+  const k = 'p:' + projectId + ':rev', rev = ((await store.get(k)) ?? 0) + 1;
+  await store.set(k, rev);
+  return rev;
+}
+
 /** Person text (resource id, Jira account id, name or email) → { id, name }; id is null when nobody matches. */
 function people(jira, resources) {
   const cache = new Map();
@@ -91,11 +99,12 @@ export async function importExternal({ jira, store, resources, payload, projectI
     if (pct == null) { skip(k, 'state "' + items[0].state + '" says nothing about progress; send progress or completed and remaining work'); continue; }
     if (!prop) { skip(k, 'not in a saved plan yet'); continue; }
     if ((prop.progress ?? 0) === pct) { out.progress.unchanged++; continue; }
+    // Before the edit, so a call cut short after it still makes open planners reload.
+    const project = String(issue.fields.project.id);
+    if (!touched.has(project)) { await bumpRev(store, project); touched.add(project); }
     await jira.editIssue(String(issue.id), { properties: [{ key: PROPERTY, value: { ...prop, progress: pct } }] });
-    out.progress.updated++; touched.add(String(issue.fields.project.id));
+    out.progress.updated++;
   }
-  // Planners open on these projects must reload before they save over the new progress.
-  for (const id of touched) await store.set('p:' + id + ':rev', ((await store.get('p:' + id + ':rev')) ?? 0) + 1);
 
   // Rows without their own ref are one worklog per person, day and issue.
   const merged = new Map();

@@ -27,7 +27,8 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
       const ids = /id in \(([^)]*)\)/.exec(jql)?.[1].split(',').map(s => s.trim()), project = /project = (\d+)/.exec(jql)?.[1];
       const all = data.issues.filter(i => (!ids || ids.includes(i.id)) && (!project || projectOf(i) === project) && (!/timespent > 0/.test(jql) || i.fields.timespent > 0)), from = Number(nextPageToken ?? 0), page = all.slice(from, from + maxResults);
       const more = from + maxResults < all.length;
-      const shown = page.map(i => { const v = view(i), w = i.worklogs ?? []; if (fields?.includes('worklog')) v.fields.worklog = { total: w.length, maxResults: 20, worklogs: w.slice(0, 20) }; return v; });
+      // Like Jira, the search lists worklogs without their properties.
+      const shown = page.map(i => { const v = view(i), w = i.worklogs ?? []; if (fields?.includes('worklog')) v.fields.worklog = { total: w.length, maxResults: 20, worklogs: w.slice(0, 20).map(({ properties, ...l }) => l) }; return v; });
       return { issues: structuredClone(shown), isLast: !more, ...(more ? { nextPageToken: String(from + maxResults) } : {}) };
     },
     async editIssue(id, { fields = {}, properties = [] }) {
@@ -66,6 +67,7 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
     issueTypes: async () => ISSUE_TYPES,
     canBrowse: async ids => new Set(ids.map(String)),
     worklogs: async id => structuredClone(byId(id).worklogs ?? []),
+    worklogsById: async ids => structuredClone(data.issues.flatMap(i => i.worklogs ?? []).filter(w => ids.includes(String(w.id)))),
     issuesByKey: async keys => structuredClone(data.issues.filter(i => keys.includes(i.key)).map(view)),
     /** Worklogs written by the app (imported hours). */
     async addWorklog(id, body) {

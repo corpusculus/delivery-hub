@@ -1,10 +1,28 @@
 // Jira issues ⇄ plan. The schedule lives on the issues: Start date / Due date fields, issue links of one type,
 // and the issue property `pmplanner` for what Jira has no field for. Used by the browser and the backend.
 import { createCalendar } from './scheduler/calendar.js';
+import { FIELDS, check } from './scheduler/commands.js';
+import { LINK_TYPES } from './scheduler/schedule.js';
 
 export const PROPERTY = 'pmplanner';
 const keyNumber = key => Number(String(key ?? '').split('-').pop()) || 0;
 const isoOrNull = v => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null);
+const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const finiteOr = (v, d) => (Number.isFinite(v) ? v : d);
+
+/** The `pmplanner` property without the values that fail the planner's own checks: anyone who may edit the issue can write it through REST. */
+function trusted(p) {
+  if (!isObject(p)) return null;
+  const valid = (k, v) => {
+    if (k === 'parent') return v == null || typeof v === 'string';
+    if (k === 'order') return Number.isFinite(v);
+    if (k === 'preds') return isObject(v);
+    try { if (FIELDS.has(k)) check(k, v); return true; } catch { return false; }
+  };
+  return Object.fromEntries(Object.entries(p).filter(([k, v]) => valid(k, v)));
+}
+/** Type and lag of a link from a successor's `preds` entry. */
+const linkDetail = extra => ({ type: LINK_TYPES.includes(extra?.type) ? extra.type : 'FS', lag: finiteOr(extra?.lag, 0) });
 
 /** Jira fields the planner reads. */
 export const issueFields = settings => ['summary', 'status', 'assignee', 'parent', 'duedate', 'issuetype', 'timeoriginalestimate', 'timespent', 'issuelinks', 'labels', 'resolutiondate', 'components', 'fixVersions', 'priority', 'created', ...(settings.startField ? [settings.startField] : [])];
@@ -17,9 +35,9 @@ export const raidKind = issue => { for (const l of issue.fields?.labels ?? []) i
 /** RAID items and change requests (Jira issues) → [{ id, key, kind, name, status, done, assignee, created, probability, impact, mitigation, tasks }]. */
 export function toRaid(issues) {
   return issues.filter(raidKind).map(i => {
-    const f = i.fields ?? {}, p = i.properties?.[PROPERTY]?.raid ?? {};
+    const f = i.fields ?? {}, raw = i.properties?.[PROPERTY]?.raid, p = isObject(raw) ? raw : {}, n = v => finiteOr(v, null);
     return { id: String(i.id), key: i.key, kind: raidKind(i), name: f.summary ?? i.key, status: f.status?.name ?? '', done: f.status?.statusCategory?.key === 'done', assignee: f.assignee?.displayName ?? '', created: String(f.created ?? '').slice(0, 10), duedate: f.duedate ?? null,
-      probability: p.probability ?? null, impact: p.impact ?? null, mitigation: p.mitigation ?? '', tasks: p.tasks ?? [], cost: p.cost ?? null, days: p.days ?? null, saved: i.properties?.[PROPERTY] ?? null };
+      probability: n(p.probability), impact: n(p.impact), mitigation: typeof p.mitigation === 'string' ? p.mitigation : '', tasks: Array.isArray(p.tasks) ? p.tasks.map(String) : [], cost: n(p.cost), days: n(p.days), saved: i.properties?.[PROPERTY] ?? null };
   });
 }
 
@@ -27,8 +45,9 @@ export function toRaid(issues) {
 export function toPlan(issues, settings) {
   issues = issues.filter(i => !raidKind(i));
   const cal = createCalendar(settings.calendar, settings.projectStart), ids = new Set(issues.map(i => String(i.id)));
+  const props = new Map(issues.map(i => [String(i.id), trusted(i.properties?.[PROPERTY])]));
   const tasks = issues.map(issue => {
-    const f = issue.fields ?? {}, p = issue.properties?.[PROPERTY] ?? null;
+    const f = issue.fields ?? {}, p = props.get(String(issue.id));
     const start = isoOrNull(f[settings.startField]), due = isoOrNull(f.duedate);
     // Issues not planned yet keep the dates they have in Jira: their start as "no earlier than", the span as duration.
     const guess = f.timeoriginalestimate > 0 ? Math.round(f.timeoriginalestimate / 60)
@@ -48,14 +67,13 @@ export function toPlan(issues, settings) {
       jira: { start, due, summary: f.summary ?? issue.key }, saved: p
     };
   });
-  const preds = new Map(issues.map(i => [String(i.id), i.properties?.[PROPERTY]?.preds ?? {}]));
   const links = [];
   for (const issue of issues)
     for (const l of issue.fields?.issuelinks ?? []) {
       // On the predecessor the link shows its outward side ("blocks"); each link is read once, from that end.
       if (l.type?.name !== settings.linkType || !l.outwardIssue || !ids.has(String(l.outwardIssue.id))) continue;
-      const from = String(issue.id), to = String(l.outwardIssue.id), extra = preds.get(to)[from] ?? {};
-      links.push({ from, to, type: extra.type ?? 'FS', lag: extra.lag ?? 0, jiraId: String(l.id) });
+      const from = String(issue.id), to = String(l.outwardIssue.id);
+      links.push({ from, to, ...linkDetail(props.get(to)?.preds?.[from]), jiraId: String(l.id) });
     }
   return { tasks, links };
 }
@@ -69,8 +87,8 @@ export function externalLinks(issues, settings) {
   for (const issue of issues.filter(i => !raidKind(i)))
     for (const l of issue.fields?.issuelinks ?? []) {
       if (l.type?.name !== settings.linkType || !l.inwardIssue || ids.has(String(l.inwardIssue.id))) continue;
-      const extra = issue.properties?.[PROPERTY]?.preds?.[l.inwardIssue.id] ?? {};
-      out.push({ from: String(l.inwardIssue.id), to: String(issue.id), type: extra.type ?? 'FS', lag: extra.lag ?? 0, jiraId: String(l.id) });
+      const preds = issue.properties?.[PROPERTY]?.preds;
+      out.push({ from: String(l.inwardIssue.id), to: String(issue.id), ...linkDetail(isObject(preds) ? preds[l.inwardIssue.id] : null), jiraId: String(l.id) });
     }
   return out;
 }

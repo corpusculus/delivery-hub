@@ -49,7 +49,7 @@ export function findCycle(edges, start) {
 /**
  * Schedule a plan. Options: `today` (ISO) drives overdue warnings; `absences` (Map resource id → Set of ISO dates)
  * stops work on days when every resource of a task is away.
- * Returns { byId: Map(id → row), start, finish, warnings, cal } where a row is
+ * Returns { byId: Map(id → row), start, finish, warnings, cal, links (the scheduled links: loops broken) } where a row is
  * { start, finish (working minutes), startDate, finishDate, ts, fs (slack minutes), critical, summary, warnings[] }.
  */
 export function schedule(plan, opts = {}) {
@@ -189,7 +189,7 @@ export function schedule(plan, opts = {}) {
     const start = Math.min(...kids.map(k => k.start)), end = Math.max(...kids.map(k => k.finish));
     byId.set(r.task.id, { start, finish: end, startDate: cal.dateOf(start), finishDate: end > start ? cal.finishDateOf(end) : cal.dateOf(start), ts: Math.min(...kids.map(k => k.ts)), fs: 0, critical: kids.some(k => k.critical), summary: true, warnings: rowWarn.get(r.task.id) ?? [] });
   }
-  return { byId, start: projectStart, finish, finishDate: finish > projectStart ? cal.finishDateOf(finish) : plan.projectStart, warnings, cal, rows };
+  return { byId, start: projectStart, finish, finishDate: finish > projectStart ? cal.finishDateOf(finish) : plan.projectStart, warnings, cal, rows, links };
 }
 
 /** Duration-weighted progress of a summary from its leaf descendants, or the task's own. */

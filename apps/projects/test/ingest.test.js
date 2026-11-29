@@ -1,18 +1,18 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createFakeJira } from '../src/fake-jira.js';
 import { createService } from '../src/service.js';
 import { demoJira, demoOrg, DEMO_PROJECT } from '../src/demo.js';
 import { payloadFromTable, progressOf, checkPayload } from '../src/ingest.js';
 import { parseRecords } from '../src/io/csv.js';
 
-function setup() {
-  const data = demoJira(), mem = new Map(), org = demoOrg();
+function setup({ fail } = {}) {
+  const data = demoJira(), mem = new Map(), org = demoOrg(), jira = createFakeJira(data, { fail });
   const store = { get: async k => structuredClone(mem.get(k)), set: async (k, v) => mem.set(k, structuredClone(v)), delete: async k => mem.delete(k), claim: async k => (mem.has(k) ? false : (mem.set(k, 1), true)) };
   mem.set('org:resources', { chunks: 1 }); mem.set('org:resources:0', org.resources); mem.set('org:settings', org.settings);
-  const service = createService({ store, jira: createFakeJira(data) });
+  const service = createService({ store, jira });
   const ctx = { accountId: 'u1', projectId: DEMO_PROJECT, canAdmin: async () => true, isSiteAdmin: async () => true };
   const key = name => data.issues.find(i => i.fields.summary === name).key;
-  return { data, mem, service, ctx, key, call: (name, payload) => service.handle(name, ctx, payload) };
+  return { data, mem, jira, service, ctx, key, call: (name, payload) => service.handle(name, ctx, payload) };
 }
 
 describe('imports from TFS and a time-charging tool', () => {
@@ -31,7 +31,7 @@ describe('imports from TFS and a time-charging tool', () => {
   });
 
   it('sets progress, logs hours once, and charges them to the right person', async () => {
-    const { data, mem, call, key } = setup(), design = key('Network model design');
+    const { data, mem, jira, call, key } = setup(), design = key('Network model design');
     const payload = { source: 'TFS', workItems: [{ issue: design, state: 'Active', completed: 30, remaining: 10 }, { issue: 'NOPE-1', state: 'Closed' }],
       hours: [{ issue: design, person: 'Ivana Kovač', date: '2026-11-20', hours: 4 }, { issue: design, person: 'ivana kovač', date: '2026-11-20', hours: 3 }, { issue: design, person: 'Someone Else', date: '2026-11-21', hours: 2, ref: 'T-9' }] };
     const first = await call('importExternal', { payload });
@@ -44,9 +44,19 @@ describe('imports from TFS and a time-charging tool', () => {
     expect((await call('importExternal', { payload })).hours).toEqual({ created: 0, updated: 0, unchanged: 2 });
     payload.hours[2].hours = 5;
     expect((await call('importExternal', { payload })).hours).toEqual({ created: 0, updated: 1, unchanged: 1 });
+    // The charged person comes from worklog properties, read in bulk, not one request per issue.
+    const perIssue = vi.spyOn(jira, 'worklogs');
     const { actuals } = await call('getActuals');
+    expect(perIssue).not.toHaveBeenCalled();
     const mine = actuals.filter(a => a.issueId === data.issues.find(i => i.key === design).id && a.date >= '2026-11-20');
     expect(mine.map(a => [a.accountId, a.minutes])).toEqual(expect.arrayContaining([['u3', 420], ['app', 300]]));
+  });
+
+  it('moves the plan revision before the first edit, so a call cut short still makes open planners reload', async () => {
+    const fail = new Set(), { data, mem, call, key } = setup({ fail }), design = key('Network model design');
+    fail.add(data.issues.find(i => i.key === design).id);
+    expect(await call('importExternal', { payload: { workItems: [{ issue: design, progress: 55 }] } })).toHaveProperty('error');
+    expect(mem.get('p:' + DEMO_PROJECT + ':rev')).toBe(1);
   });
 
   it('keeps planner uploads inside the project and to project admins', async () => {

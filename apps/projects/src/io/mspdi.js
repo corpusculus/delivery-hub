@@ -1,6 +1,7 @@
 // Microsoft Project XML (MSPDI) import and export. Runs in the browser (DOMParser); tests use jsdom.
 // Import returns a neutral "outline" ({ tasks with ref/level, links by ref }) that io/outline.js turns into plan commands.
 import { outline, LINK_TYPES } from '../scheduler/schedule.js';
+import { DAY_MS } from '../scheduler/calendar.js';
 
 const MS_LINK = { 0: 'FF', 1: 'FS', 2: 'SF', 3: 'SS' }, TO_MS = { FF: 0, FS: 1, SF: 2, SS: 3 };
 const ELAPSED = new Set([4, 6, 8, 10, 12, 20]);
@@ -37,7 +38,7 @@ export function parseMspdi(xml) {
       return sum + Math.max(0, to - from);
     }, 0);
     const addRange = (from, to) => {
-      for (let d = Date.parse(from.slice(0, 10) + 'T00:00:00Z'), end = Date.parse(to.slice(0, 10) + 'T00:00:00Z'), n = 0; d <= end && n < 366; d += 86400000, n++) holidays.push(new Date(d).toISOString().slice(0, 10));
+      for (let d = Date.parse(from.slice(0, 10) + 'T00:00:00Z'), end = Date.parse(to.slice(0, 10) + 'T00:00:00Z'), n = 0; d <= end && n < 366; d += DAY_MS, n++) holidays.push(new Date(d).toISOString().slice(0, 10));
     };
     for (const wd of kids(kid(cal, 'WeekDays'), 'WeekDay')) {
       const type = Number(text(wd, 'DayType')), working = text(wd, 'DayWorking') === '1';
@@ -89,7 +90,7 @@ const tag = (name, v) => (v === undefined || v === null || v === '' ? '' : '<' +
 
 /** MSPDI document for a scheduled plan. `name` is the project title. */
 export function toMspdi(plan, result, name = 'Project plan') {
-  const { cal } = result, rows = outline(plan.tasks.filter(t => !t.excluded)), uid = new Map(rows.map((r, i) => [r.task.id, i + 1]));
+  const { cal } = result, rows = outline(plan.tasks.filter(t => !t.excluded && !t.external)), uid = new Map(rows.map((r, i) => [r.task.id, i + 1]));
   const hm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0') + ':00';
   const at = (w, end) => { const t = cal.timeOf(w, end); return t.date + 'T' + hm(Math.min(t.minute, 1439)); };
   const c = plan.calendar;

@@ -40,6 +40,11 @@ const FIXTURE = `<?xml version="1.0" encoding="UTF-8"?>
 </Tasks><Resources><Resource><UID>1</UID><Name>Engineer</Name></Resource></Resources></Project>`;
 
 describe('MS Project XML', () => {
+  it('leaves other projects\' tasks out of the export', () => {
+    const plan = demoPlan();
+    plan.tasks.push({ id: '9', key: 'EXT-1', name: 'Elsewhere', external: true, parent: null, order: 1e9, mode: 'manual', start: plan.projectStart, duration: 480 });
+    expect(toMspdi(plan, schedule(plan))).not.toContain('Elsewhere');
+  });
   it('reads durations', () => {
     expect(durationMinutes('PT40H0M0S')).toBe(2400);
     expect(durationMinutes('P1DT4H30M0S')).toBe(480 + 270);
@@ -93,6 +98,9 @@ describe('CSV', () => {
     expect(csv).toContain(`"'=HYPERLINK(""x"")"`);
     expect(parseCsv(csv).tasks[0].name).toBe('=HYPERLINK("x")');
   });
+  it('reads durations in hours and weeks, as the planner does', () => {
+    expect(parseCsv('Name,Duration (days)\nA,4h\nB,2w\nC,"1,5"\nD,\n').tasks.map(t => t.duration)).toEqual([240, 2 * 5 * 480, 720, 0]);
+  });
   it('needs a Name column', () => {
     expect(() => parseCsv('Task,Days\na,1')).toThrow(/Name/);
   });
@@ -107,6 +115,16 @@ describe('JSON backup', () => {
     const { cmd, matched, missing } = restoreCommand(backup, changed);
     expect([matched, missing]).toEqual([plan.tasks.length, 0]);
     expect(shape(apply(changed, cmd).plan)).toEqual(shape(plan));
+  });
+});
+
+describe('JSON backup of every planning field', () => {
+  it('round-trips assignments and an excluded summary with its subtask', () => {
+    const people = [{ resource: 'ana', units: 50, role: 'primary' }];
+    const live = { ...demoPlan(), tasks: [{ id: '1', name: 'Phase', parent: null, order: 1, duration: 0 }, { id: '2', name: 'Work', parent: '1', order: 1, duration: 480 }], links: [] };
+    const then = { ...live, tasks: [{ ...live.tasks[0], excluded: true }, { ...live.tasks[1], excluded: true, assignments: people, priority: 700 }] };
+    const back = apply(live, restoreCommand(JSON.parse(JSON.stringify(backupOf(then, demoSettings()))), live).cmd).plan;
+    expect(back.tasks.map(t => [t.excluded, t.assignments, t.priority])).toEqual([[true, undefined, undefined], [true, people, 700]]);
   });
 });
 

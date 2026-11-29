@@ -26,7 +26,7 @@ param(
   [string]$Token,
   [string]$OutFile,
   [string]$Source = 'TFS',
-  [int]$BatchSize = 200
+  [int]$BatchSize = 50
 )
 $ErrorActionPreference = 'Stop'
 if (-not $HookUrl -and -not $OutFile) { throw 'Give -HookUrl and -Token to send the data, or -OutFile to save it for upload.' }

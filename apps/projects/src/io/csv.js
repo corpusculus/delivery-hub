@@ -1,5 +1,6 @@
 // CSV export/import in the column layout Excel users know from MS Project's export. Import reads the same columns back.
 import { outline } from '../scheduler/schedule.js';
+import { DAY_MS, parseDuration } from '../scheduler/calendar.js';
 
 export const CSV_COLUMNS = ['ID', 'WBS', 'Outline level', 'Key', 'Name', 'Duration (days)', 'Start', 'Finish', 'Predecessors', 'Milestone', 'Mode', 'Deadline', '% Complete', 'Total slack (days)', 'Critical', 'Status', 'Assignee'];
 // Text starting with = + - @ would run as an Excel formula, so it gets a leading apostrophe; numbers stay numbers.
@@ -49,16 +50,16 @@ export function parseTable(table, dayMinutes = 480) {
   const at = (r, name) => { const i = col(name); return i < 0 ? '' : String(r[i] ?? '').trim().replace(/^'(?=[=+\-@])/, ''); };
   if (col('Name') < 0) throw new Error('The file needs a "Name" column. Export a plan to CSV to see the expected columns.');
   // Excel keeps dates as day numbers since 1899-12-30 when the cell is formatted as a date.
-  const iso = v => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : /^\d{5}(\.\d+)?$/.test(v) && v > 20000 && v < 80000 ? new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * 86400000).toISOString().slice(0, 10) : undefined), skipped = [], links = [];
+  const iso = v => (/^\d{4}-\d{2}-\d{2}$/.test(v) ? v : /^\d{5}(\.\d+)?$/.test(v) && v > 20000 && v < 80000 ? new Date(Date.UTC(1899, 11, 30) + Math.floor(v) * DAY_MS).toISOString().slice(0, 10) : undefined), skipped = [], links = [];
   const tasks = records.map((r, i) => {
-    const ref = at(r, 'ID') || String(i + 1), dur = Number(at(r, 'Duration (days)').replace(',', '.').replace(/d$/i, ''));
+    const ref = at(r, 'ID') || String(i + 1), durText = at(r, 'Duration (days)'), dur = durText ? parseDuration(durText, dayMinutes) : 0;
     for (const p of at(r, 'Predecessors').split(/[;,]/).map(s => s.trim()).filter(Boolean)) {
       const m = /^(\d+)\s*(FS|SS|FF|SF)?\s*(?:([+-]\s*\d+(?:[.,]\d+)?)\s*d?)?$/i.exec(p);
       if (!m) { skipped.push('predecessor "' + p + '" on row ' + (i + 2)); continue; }
       links.push({ from: m[1], to: ref, type: (m[2] ?? 'FS').toUpperCase(), lag: m[3] ? Math.round(Number(m[3].replace(/\s/g, '').replace(',', '.')) * dayMinutes) : 0 });
     }
     const milestone = /^(yes|true|1)$/i.test(at(r, 'Milestone')), manual = /^manual/i.test(at(r, 'Mode'));
-    return { ref, level: Math.max(1, Number(at(r, 'Outline level')) || 1), name: at(r, 'Name') || 'Task ' + ref, duration: Number.isFinite(dur) ? Math.round(dur * dayMinutes) : dayMinutes, milestone,
+    return { ref, level: Math.max(1, Number(at(r, 'Outline level')) || 1), name: at(r, 'Name') || 'Task ' + ref, duration: Number.isFinite(dur) ? dur : dayMinutes, milestone,
       mode: manual ? 'manual' : 'auto', start: iso(at(r, 'Start')), snet: manual ? undefined : iso(at(r, 'Start')), deadline: iso(at(r, 'Deadline')), progress: Math.max(0, Math.min(100, Number(at(r, '% Complete')) || 0)) };
   });
   // A start date only pins tasks the links don't place (otherwise every imported task would get a constraint).

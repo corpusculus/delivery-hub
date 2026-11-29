@@ -1,22 +1,14 @@
 // DHTMLX Gantt adapter. DHTMLX only draws and reports gestures; every edit becomes a command, and every date comes from our engine.
 import { gantt } from 'dhtmlx-gantt';
 import 'dhtmlx-gantt/codebase/dhtmlxgantt.css';
-import { esc, fmtDate } from '../common/ui.js';
+import { esc, fmtDate, isoOf } from '../common/ui.js';
 import { progressOf } from '../../src/scheduler/schedule.js';
+import { parseDuration } from '../../src/scheduler/calendar.js';
 
 const TO_DHX = { FS: '0', SS: '1', FF: '2', SF: '3' }, FROM_DHX = { 0: 'FS', 1: 'SS', 2: 'FF', 3: 'SF' };
-const pad = n => String(n).padStart(2, '0');
-export const isoOf = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const localDate = (iso, minute = 0) => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d, 0, minute); };
 const round2 = v => Math.round(v * 100) / 100;
 
-/** "5", "5d", "4h", "2w", "30m" → working minutes (days and weeks use the calendar's day length). */
-export function parseDuration(text, dayMinutes) {
-  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(d|day|days|h|hr|hrs|hours?|w|wk|weeks?|m|min|mins?)?\s*$/i.exec(String(text));
-  if (!m) return NaN;
-  const n = Number(m[1].replace(',', '.')), u = (m[2] ?? 'd').toLowerCase()[0];
-  return Math.round(u === 'h' ? n * 60 : u === 'w' ? n * 5 * dayMinutes : u === 'm' ? n : n * dayMinutes);
-}
 export const formatDays = (minutes, dayMinutes) => round2(minutes / dayMinutes) + 'd';
 const lagText = (lag, per) => (lag ? (lag > 0 ? '+' : '−') + round2(Math.abs(lag) / per) + 'd' : '');
 export const linkText = (l, label, per) => label(l.from) + (l.type !== 'FS' || l.lag ? ' ' + l.type + lagText(l.lag, per) : '');
@@ -274,10 +266,10 @@ export function createChart(el, on) {
       wbs: t => esc(t.wbs), key: t => esc(t.key || (String(t.id).startsWith('new:') ? 'new' : '')), text: t => esc(t.text),
       dur: t => (t.dur === '' ? '' : formatDays(t.dur, p())), start: t => (t.start_d ? fmtDate(isoOf(t.start_d)) : ''), finish: t => (t.finish_d ? fmtDate(isoOf(t.finish_d)) : ''),
       preds: t => esc(t.preds), slack: t => (t.slack === '' ? '' : formatDays(t.slack, p())), free: t => (t.free === '' ? '' : formatDays(t.free, p())),
-      mode: t => (t.mode === 'manual' ? 'Manual' : 'Auto'), deadline: t => (t.deadline_d ? fmtDate(isoOf(t.deadline_d)) : ''), pct: t => t.pct + '%',
+      mode: t => (t.mode === 'manual' ? 'Manual' : 'Auto'), deadline: t => (t.deadline_d ? fmtDate(isoOf(t.deadline_d)) : ''), pct: t => esc(t.pct) + '%',
       status: t => esc(t.status), assignee: t => esc(t.assignee), work: t => t.work, actual: t => t.actual, bstart: t => fmtDate(t.bstart), bfinish: t => fmtDate(t.bfinish),
       bvar: t => (t.bvar === '' ? '' : (t.bvar > 0 ? '+' : '') + t.bvar + 'd'), resources: t => esc(t.resources), pwork: t => t.pwork, constraint: t => esc(t.constraint),
-      ttype: t => t.ttype, priority: t => (String(t.id).startsWith('g:') ? '' : t.priority), cost: t => (t.cost ? Math.round(t.cost).toLocaleString() : ''), components: t => esc(t.components), versions: t => esc(t.versions)
+      ttype: t => t.ttype, priority: t => (String(t.id).startsWith('g:') ? '' : esc(t.priority)), cost: t => (t.cost ? Math.round(t.cost).toLocaleString() : ''), components: t => esc(t.components), versions: t => esc(t.versions)
     };
     const mapTo = { text: 'text', dur: 'dur_text', start: 'start_d', finish: 'finish_d', preds: 'preds', deadline: 'deadline_d', pct: 'pct', mode: 'mode', priority: 'priority' };
     const sortBy = { wbs: 'seq', dur: 'dur', start: 'start_d', finish: 'finish_d', slack: 'slack', free: 'free', deadline: 'deadline_d', pct: 'pct' };

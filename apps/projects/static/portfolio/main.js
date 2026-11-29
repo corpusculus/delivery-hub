@@ -2,16 +2,16 @@
 // Cross-project views: health, timeline and milestones, consolidated resources, capacity vs demand, prioritization, OKRs, scenarios.
 import { call, openPage } from '../common/backend.js';
 import { decideBooking, bookingActions } from '../common/bookings.js';
-import { $, esc, options, dialog, toast, fmtDate, markTab } from '../common/ui.js';
+import { $, esc, options, dialog, toast, fmtDate, markTab, isoOf } from '../common/ui.js';
 import { chart, heatmap, tiles, badge, meter, STATUS } from '../common/charts.js';
 import { schedule } from '../../src/scheduler/schedule.js';
 import { absenceMap, resourceLoad, bucketLoad, level, publishedLoad } from '../../src/scheduler/resources.js';
 import { taskCosts } from '../../src/scheduler/cost.js';
 import { planMetrics, health, DEFAULT_HEALTH_RULES } from '../../src/scheduler/quality.js';
+import { isoAdd, DAY_MS } from '../../src/scheduler/calendar.js';
 
 const P = { portfolio: null, roles: {}, all: [], projects: [], org: null, tab: 'overview', ui: {} };
-const today = new Date().toISOString().slice(0, 10);
-const isoAdd = (iso, n) => new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const today = isoOf(new Date());
 const weekOf = iso => isoAdd(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7));
 const money = v => (v == null || !Number.isFinite(v) ? '–' : Math.round(v).toLocaleString());
 const score = r => (r.probability ?? 0) * (r.impact ?? 0);
@@ -28,8 +28,9 @@ async function load() {
   Object.assign(P, { portfolio: pf.portfolio, roles: pf.roles, org, all: list.projects });
   const ids = [...new Set(P.portfolio.nodes.flatMap(n => n.projects))];
   const pick = ids.length ? ids : list.projects.slice(0, 20).map(p => p.id);
-  const data = [];
-  for (let i = 0; i < pick.length; i += 40) data.push(...(await call('getProjectsData', { ids: pick.slice(i, i + 40) })).projects);
+  // A few projects per call (each reads its whole plan), the calls side by side; results stay in order.
+  const parts = Array.from({ length: Math.ceil(pick.length / 3) }, (_, i) => pick.slice(i * 3, i * 3 + 3));
+  const data = (await Promise.all(parts.map(ids => call('getProjectsData', { ids })))).flatMap(r => r.projects);
   const absences = absenceMap(org.resources);
   P.projects = data.map(d => {
     const info = list.projects.find(p => p.id === d.id) ?? { key: d.id, name: d.id };
@@ -83,7 +84,7 @@ function overview(el) {
 /** Roadmap: one bar per project with its milestones, on the Overview and the Timeline tab. The SVG scales to the page width. */
 function roadmap() {
   const ps = P.projects, from = ps.map(p => p.plan.projectStart).sort()[0] ?? today, to = ps.map(p => p.result.finishDate).sort().at(-1) ?? today;
-  const t0 = Date.parse(weekOf(from)), t1 = Date.parse(to) + 14 * 86400000, W = 900, L = 200, rh = 40, x = d => L + Math.round(((Date.parse(d) - t0) / (t1 - t0)) * W);
+  const t0 = Date.parse(weekOf(from)), t1 = Date.parse(to) + 14 * DAY_MS, W = 900, L = 200, rh = 40, x = d => L + Math.round(((Date.parse(d) - t0) / (t1 - t0)) * W);
   let svg = '';
   for (let m = from.slice(0, 7) + '-01'; Date.parse(m) <= t1; m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 10)) if (Date.parse(m) >= t0) svg += '<line x1="' + x(m) + '" x2="' + x(m) + '" y1="16" y2="' + (ps.length * rh + 24) + '" stroke="#e6ebe8"/><text x="' + (x(m) + 3) + '" y="12" class="axis">' + new Date(m).toLocaleDateString(undefined, { month: 'short', year: '2-digit', timeZone: 'UTC' }) + '</text>';
   svg += '<line x1="' + x(today) + '" x2="' + x(today) + '" y1="16" y2="' + (ps.length * rh + 24) + '" stroke="#125c4b" stroke-width="2" opacity=".55"><title>Today</title></line>';
@@ -150,7 +151,7 @@ function capacity(el, scenario) {
   const dir = P.org.resources, roles = [...new Set(dir.map(r => r.role).filter(Boolean))].sort(), shifts = scenario?.shifts ?? {}, excluded = new Set(scenario?.excluded ?? []);
   const months = []; for (let m = today.slice(0, 7); months.length < 18; m = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 1)).toISOString().slice(0, 7)) months.push(m);
   const cap = Object.fromEntries(roles.map(r => [r, months.map(() => 0)])), dem = Object.fromEntries(roles.map(r => [r, months.map(() => 0)]));
-  const shiftMonth = (m, weeks) => (weeks ? new Date(Date.parse(m + '-15T00:00:00Z') + weeks * 7 * 86400000).toISOString().slice(0, 7) : m);
+  const shiftMonth = (m, weeks) => (weeks ? new Date(Date.parse(m + '-15T00:00:00Z') + weeks * 7 * DAY_MS).toISOString().slice(0, 7) : m);
   for (const p of P.projects) {
     if (excluded.has(p.id)) continue;
     const b = bucketLoad(resourceLoad(p.plan, p.result, dir), 'month');

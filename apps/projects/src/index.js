@@ -56,11 +56,12 @@ function makeJira(as = () => api.asUser()) {
   const send = (method, body) => ({ method, body: JSON.stringify(body) });
   return {
     search: body => request(route`/rest/api/3/search/jql`, send('POST', body)),
-    async editIssue(id, body) {
+    async editIssue(id, body, { quiet = true } = {}) {
       // Silent edits need project admin rights; others edit with Jira's normal notifications.
-      const quiet = await request(route`/rest/api/3/issue/${id}?notifyUsers=false`, send('PUT', body), { allow: [400, 403] });
-      if (quiet.status === 403 || (quiet?.status === 400 && /notif/i.test(JSON.stringify(quiet.body)))) return request(route`/rest/api/3/issue/${id}`, send('PUT', body));
-      if (quiet.status === 400) throw new UserError([...(quiet.body?.errorMessages ?? []), ...Object.values(quiet.body?.errors ?? {})].join(' ') || 'Jira refused the change.');
+      if (!quiet) return request(route`/rest/api/3/issue/${id}`, send('PUT', body));
+      const silent = await request(route`/rest/api/3/issue/${id}?notifyUsers=false`, send('PUT', body), { allow: [400, 403] });
+      if (silent.status === 403 || (silent?.status === 400 && /notif/i.test(JSON.stringify(silent.body)))) return request(route`/rest/api/3/issue/${id}`, send('PUT', body));
+      if (silent.status === 400) throw new UserError([...(silent.body?.errorMessages ?? []), ...Object.values(silent.body?.errors ?? {})].join(' ') || 'Jira refused the change.');
       return null;
     },
     async createIssues(issueUpdates) {
@@ -75,6 +76,12 @@ function makeJira(as = () => api.asUser()) {
     issueTypes: projectId => request(route`/rest/api/3/issuetype/project?projectId=${projectId}`),
     isSiteAdmin: async () => (await request(route`/rest/api/3/mypermissions?permissions=ADMINISTER`)).permissions?.ADMINISTER?.havePermission === true,
     worklogs: async id => { const out = []; for (let at = 0; ; at += 1000) { const r = await request(route`/rest/api/3/issue/${id}/worklog?startAt=${at}&maxResults=1000&expand=properties`); out.push(...(r.worklogs ?? [])); if (at + 1000 >= (r.total ?? 0)) return out; } },
+    /** Worklogs by id with their properties, 1000 per request. */
+    async worklogsById(ids) {
+      const out = [];
+      for (let i = 0; i < ids.length; i += 1000) out.push(...((await request(route`/rest/api/3/worklog/list?expand=properties`, send('POST', { ids: ids.slice(i, i + 1000).map(Number) }))) ?? []));
+      return out;
+    },
     /** Issues by key with the plan property; keys that do not exist or are hidden are left out. */
     async issuesByKey(keys) {
       const out = [];
@@ -117,7 +124,7 @@ for (const name of service.names)
   resolver.define(name, ({ payload, context }) => {
     // The project comes from Forge's context, never from the browser (the portfolio and gadget read projects through getProjectsData).
     const projectId = context.extension?.project?.id;
-    return service.handle(name, { accountId: context.accountId, projectId, canAdmin: () => jira.canAdmin(projectId), isSiteAdmin: () => jira.isSiteAdmin() }, payload);
+    return service.handle(name, { accountId: context.accountId, projectId, issueId: context.extension?.issue?.id, canAdmin: () => jira.canAdmin(projectId), isSiteAdmin: () => jira.isSiteAdmin() }, payload);
   });
 
 export const handler = resolver.getDefinitions();

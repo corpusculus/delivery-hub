@@ -4,13 +4,14 @@ import { LINK_TYPES, findCycle, tree } from './schedule.js';
 
 export class CommandError extends Error {}
 
-const FIELDS = new Set(['name', 'duration', 'milestone', 'mode', 'start', 'snet', 'deadline', 'progress', 'excluded',
+export const FIELDS = new Set(['name', 'duration', 'milestone', 'mode', 'start', 'snet', 'deadline', 'progress', 'excluded',
   'constraint', 'taskType', 'effortDriven', 'work', 'assignments', 'splits', 'levelDelay', 'costs', 'budget', 'priority', 'gate', 'range']);
 export const CONSTRAINTS = ['ASAP', 'ALAP', 'SNET', 'SNLT', 'FNET', 'FNLT', 'MSO', 'MFO'];
 const num = v => Number.isFinite(v);
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
-function check(field, v) {
+/** Throws a CommandError when `v` is not a valid value of task field `field`. */
+export function check(field, v) {
   const fail = msg => { throw new CommandError(msg); };
   if (field === 'name' && !String(v ?? '').trim()) fail('A task needs a name.');
   if (field === 'duration' && !(Number.isFinite(v) && v >= 0)) fail('Duration must be zero or more.');
@@ -27,6 +28,7 @@ function check(field, v) {
   if (field === 'assignments' && new Set(v.map(a => a.resource)).size !== v.length) fail('A resource is assigned once per task.');
   if (field === 'splits' && !(Array.isArray(v) && v.every(g => num(g.at) && g.at > 0 && num(g.gap) && g.gap > 0))) fail('A split needs the work done before it and the length of the pause.');
   if (field === 'costs' && !(Array.isArray(v) && v.every(c => c && String(c.name ?? '').trim() && num(c.amount) && ['fixed', 'material'].includes(c.kind) && (c.date == null || date(c.date))))) fail('Each cost needs a name, an amount and a kind (fixed or material).');
+  if (field === 'gate' && !['pending', 'approved', 'rejected'].includes(v.status)) fail('A stage gate is pending, approved or rejected.');
   if (field === 'range' && !(num(v.low) && num(v.high) && v.low >= 0 && v.low <= 100 && v.high >= 100)) fail('The optimistic duration is up to 100% and the pessimistic at least 100%.');
 }
 

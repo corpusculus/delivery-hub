@@ -3,6 +3,16 @@
 export const DAY_MS = 86400000;
 const iso = ms => new Date(ms).toISOString().slice(0, 10);
 const msOf = d => Date.parse(String(d).slice(0, 10) + 'T00:00:00Z');
+/** ISO date `n` calendar days after `d`. */
+export const isoAdd = (d, n) => iso(msOf(d) + n * DAY_MS);
+
+/** "5", "5d", "4h", "2w", "30m" → working minutes (days and weeks use the calendar's day length). */
+export function parseDuration(text, dayMinutes) {
+  const m = /^\s*(\d+(?:[.,]\d+)?)\s*(d|day|days|h|hr|hrs|hours?|w|wk|weeks?|m|min|mins?)?\s*$/i.exec(String(text));
+  if (!m) return NaN;
+  const n = Number(m[1].replace(',', '.')), u = (m[2] ?? 'd').toLowerCase()[0];
+  return Math.round(u === 'h' ? n * 60 : u === 'w' ? n * 5 * dayMinutes : u === 'm' ? n : n * dayMinutes);
+}
 
 export const DEFAULT_CALENDAR = { week: [0, 480, 480, 480, 480, 480, 0], dayStart: 540, dayMinutes: 480, holidays: [] };
 
