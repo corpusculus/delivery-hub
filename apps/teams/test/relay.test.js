@@ -1115,3 +1115,40 @@ describe('reserved time settings', () => {
     expect(GENERAL.overheadHours).toBe(0);
   });
 });
+
+describe('reserved time', () => {
+  // Two engineers on one project; Mon 30 Nov 2026 is today and workday 0 (4h slots, 2 per day; Friday = slots 8, 9).
+  const setup = (general = {}, extra = {}, today = '2026-11-30') => {
+    const settings = sampleSettings();
+    settings.general = { ...settings.general, ...general };
+    settings.people = settings.people.slice(0, 2).map(p => ({ ...p, skills: [0], days: [0, 1, 2, 3, 4], hoursPerDay: 8 }));
+    settings.projects = [{ ...settings.projects[0], name: 'Grid', lead: 0, back: 1, load: 'off', factors: [] }];
+    settings.factors = [...settings.factors, { id: 'prod', name: 'Production', multiplier: 1, label: 'production', field: '', fieldValues: '', noFriday: true }];
+    const M = createModel(settings, today);
+    return { settings, M, state: { ...emptyState(settings), ...extra } };
+  };
+  const task = (id, slots, more = {}) => ({ id, p: 0, s: 0, type: 0, name: id, work: slots, buffer: 0, rank: 1, deps: [], ready: 0, ...more });
+
+  it('never plans production work on a Friday', () => {
+    const { M, state } = setup({}, { tasks: [task('p', 3, { ready: 6, factors: ['prod'] }), task('q', 3, { ready: 6, rank: 2, prefer: 1 })] });
+    const plan = M.schedule(state);
+    expect(plan.get('p').at).toEqual([6, 7, 10]); // Thursday, then Monday
+    expect(plan.get('q').at).toEqual([6, 7, 8]);  // not production: Friday is fine
+  });
+
+  it('counts a project factor as production too, and refuses a production fixed start on a Friday', () => {
+    const { settings, M, state } = setup({}, { tasks: [task('p', 2, { ready: 8 })] }); // ready on Friday
+    settings.projects[0].factors = ['prod'];
+    const M2 = createModel(settings, '2026-11-30');
+    expect(M2.schedule(state).get('p').at).toEqual([10, 11]); // Monday
+    expect(M.schedule(state).get('p').at).toEqual([8, 9]);    // without the factor: Friday
+    expect(() => M2.applyOp(state, { kind: 'draft', v: { kind: 'timing', taskId: 'p', stamp: '2026-12-04' } }, { person: 0 })).toThrow(/Fridays/);
+    expect(() => M.applyOp(state, { kind: 'draft', v: { kind: 'timing', taskId: 'p', stamp: '2026-12-04' } }, { person: 0 })).not.toThrow();
+  });
+
+  it('marks a task added in Delivery Hub Teams as production', () => {
+    const { M, state } = setup();
+    const { next } = M.applyOp(state, { kind: 'draft', v: { kind: 'queued', p: 0, s: 0, type: 0, name: 'Patch prod', hours: 8, buffer: 0, start: 0, production: 'on' } }, { person: 0 });
+    expect(next.tasks.at(-1).factors).toEqual(['prod']);
+  });
+});

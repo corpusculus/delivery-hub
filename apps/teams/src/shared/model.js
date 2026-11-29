@@ -158,6 +158,11 @@ export function createModel(settings, todayIso) {
     if (t.prefer != null && list.includes(t.prefer)) list.sort((a, b) => (b === t.prefer) - (a === t.prefer));
     return list;
   }
+  // Production work (a factor with noFriday, on the issue or its project) is never planned on a Friday.
+  const noFriday = new Set((settings.factors ?? []).filter(f => f.noFriday).map(f => f.id));
+  const production = t => noFriday.size > 0 && [...(t.factors ?? []), ...(projects[t.p]?.factors ?? [])].some(id => noFriday.has(id));
+  const friday = s => Math.floor(s / spd) % 5 === 4;
+  const fridays = t => (production(t) ? friday : null);
 
   function schedule(state) {
     const occupied = people.map(() => new Set()), slots = new Map();
@@ -179,7 +184,7 @@ export function createModel(settings, todayIso) {
     }
     for (const t of state.tasks.filter(t => t.started)) {
       // A started task is not dropped for time off or private time: it pauses over them and ends later.
-      const { who: w, start } = t.started, work = take(w, start, remaining(t), s => away[w].has(s)), end = work.at(-1) + 1;
+      const { who: w, start } = t.started, work = take(w, start, remaining(t), s => away[w].has(s) || (production(t) && friday(s))), end = work.at(-1) + 1;
       for (const d of work) {
         if (occupied[w].has(d)) throw new UserError(who(w).short + ' has a conflict on ' + fmt(d) + ' with ' + t.name + '. Check the recorded work or availability.');
         occupied[w].add(d);
@@ -200,9 +205,9 @@ export function createModel(settings, todayIso) {
       }
       const contacts = eligible(task);
       if (contacts.includes(fixed.preferred)) contacts.sort((a, b) => Number(b === fixed.preferred) - Number(a === fixed.preferred));
-      const w = contacts.find(c => fixed.start >= availableFrom[c] && !off(c, fixed.start) && take(c, fixed.start, duration(task)).every(d => !occupied[c].has(d)));
+      const w = contacts.find(c => fixed.start >= availableFrom[c] && !off(c, fixed.start) && take(c, fixed.start, duration(task), fridays(task)).every(d => !occupied[c].has(d)));
       if (w === undefined) throw new UserError('No qualified contact is available for ' + projects[task.p].name + ' · ' + task.name + ' on its fixed start date, ' + fmt(fixed.start) + '.');
-      const days = take(w, fixed.start, duration(task));
+      const days = take(w, fixed.start, duration(task), fridays(task));
       for (const day of days) occupied[w].add(day);
       reservations.set(task.id, { who: w, start: fixed.start, end: days.at(-1) + 1, at: days });
     }
@@ -226,8 +231,8 @@ export function createModel(settings, todayIso) {
       const ready = Math.max(prereq, now);
       let best = null;
       for (const w of eligible(t)) {
-        let work = take(w, Math.max(ready, availableFrom[w]), remaining(t)), clash;
-        while ((clash = work.find(d => occupied[w].has(d))) !== undefined) work = take(w, clash + 1, remaining(t));
+        let work = take(w, Math.max(ready, availableFrom[w]), remaining(t), fridays(t)), clash;
+        while ((clash = work.find(d => occupied[w].has(d))) !== undefined) work = take(w, clash + 1, remaining(t), fridays(t));
         // Earliest finish wins, so a part-time contact does not get work a full-time one would finish sooner.
         if (!best || work.at(-1) < best.work.at(-1)) best = { who: w, work };
       }
@@ -304,6 +309,7 @@ export function createModel(settings, todayIso) {
         const elapsed = (Date.parse(v.stamp + 'T00:00:00Z') - cal.epoch) / DAY_MS;
         if (!Number.isInteger(elapsed) || elapsed < 0 || elapsed % 7 > 4) throw new UserError('Choose a weekday on or after ' + g.planStart + '.');
         const start = (Math.floor(elapsed / 7) * 5 + (elapsed % 7)) * spd;
+        if (production(t) && friday(start)) throw new UserError('No production work on Fridays. Choose another day for ' + t.name + '.');
         const preferred = v.prefer != null && v.prefer !== '' ? Number(v.prefer) : plan.get(t.id).who;
         if (v.prefer != null && v.prefer !== '' && !eligible(t).includes(preferred)) throw new UserError(who(preferred).short + ' does not cover ' + systems[t.s] + ' on ' + projects[t.p].name + '.');
         next.fixed.push({ taskId: t.id, start, preferred });
@@ -339,7 +345,8 @@ export function createModel(settings, todayIso) {
         id: 'u' + crypto.randomUUID().slice(0, 8), p, s, type, name,
         work: slotsOf(v.hours, 1), buffer: slotsOf(v.buffer), source: text(v.source, 120) || 'Entered in Delivery Hub Teams',
         rank: v.kind === 'urgent' ? (ranks.length ? Math.min(...ranks) : 0) - 1 : (ranks.length ? Math.max(...ranks) : 0) + 1,
-        deps: [], ready: slotIdx(v.start), ...(v.prefer != null && v.prefer !== '' && people[Number(v.prefer)] ? { prefer: Number(v.prefer) } : {})
+        deps: [], ready: slotIdx(v.start), ...(v.prefer != null && v.prefer !== '' && people[Number(v.prefer)] ? { prefer: Number(v.prefer) } : {}),
+        ...(v.production && noFriday.size ? { factors: [[...noFriday][0]] } : {})
       };
       next.tasks.push(t);
       summary = projects[p].name + ' · ' + name;
@@ -478,6 +485,6 @@ export function createModel(settings, todayIso) {
   return {
     settings, people, projects, systems, types, cal, spd, slotH, weekSlots, now,
     fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, fmtIso, missesFinal,
-    effectiveWork, duration, spent, remaining, statusOf, eligible, schedule, likelySchedule, finish, startBlocker, makeDraft, applyOp, off, isHoliday, take
+    effectiveWork, duration, spent, remaining, statusOf, eligible, schedule, likelySchedule, finish, startBlocker, makeDraft, applyOp, off, isHoliday, take, production
   };
 }
