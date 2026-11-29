@@ -59,7 +59,7 @@ dialog footer{display:flex;flex-direction:row-reverse;justify-content:flex-start
 .tile>span:first-child{color:var(--muted);font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em}
 .tile small{color:var(--muted)}
 .tile b{font-size:26px;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
-.tile .badge{align-self:flex-start;margin-top:2px}
+.tile .badge{align-self:flex-start;margin-top:2px;max-width:100%;white-space:normal}
 .tile.red{border-left:3px solid #dc3c3d;background:linear-gradient(120deg,#fff 45%,#fbefe6)}.tile.amber{border-left:3px solid #fbb315;background:linear-gradient(120deg,#fff 45%,#fbf6e8)}.tile.green{border-left:3px solid #0aac23;background:linear-gradient(120deg,#fff 45%,#eef6f1)}
 /* inline progress bar */
 .meter{display:inline-block;width:64px;height:6px;border-radius:3px;background:#eef1ee;vertical-align:middle;margin-right:6px;overflow:hidden}
