@@ -24,7 +24,8 @@ let appFields;
 async function planFieldIds() {
   if (appFields) return appFields;
   const res = await api.asApp().requestJira(route`/rest/api/3/field`, { headers: JSON_HEADERS });
-  const fields = res.ok ? await res.json() : [];
+  if (!res.ok) throw new Error('Jira did not list the fields (HTTP ' + res.status + ').'); // not cached: the next save tries again
+  const fields = await res.json();
   const find = key => fields.find(f => String(f.schema?.custom ?? '').endsWith('/static/' + key))?.id;
   return (appFields = { status: find(FIELD_KEYS.status), slack: find(FIELD_KEYS.slack) });
 }
