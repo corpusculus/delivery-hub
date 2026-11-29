@@ -28,9 +28,10 @@ async function load() {
   Object.assign(P, { portfolio: pf.portfolio, roles: pf.roles, org, all: list.projects });
   const ids = [...new Set(P.portfolio.nodes.flatMap(n => n.projects))];
   const pick = ids.length ? ids : list.projects.slice(0, 20).map(p => p.id);
-  // A few projects per call (each reads its whole plan), the calls side by side; results stay in order.
-  const parts = Array.from({ length: Math.ceil(pick.length / 3) }, (_, i) => pick.slice(i * 3, i * 3 + 3));
-  const data = (await Promise.all(parts.map(ids => call('getProjectsData', { ids })))).flatMap(r => r.projects);
+  // One project per call (each reads its whole plan, and a big one can fill a call's time), the calls side by side; results stay in order.
+  // A project that fails is listed as unavailable; the others still show.
+  const got = await Promise.allSettled(pick.map(id => call('getProjectsData', { ids: [id] })));
+  const data = got.flatMap(r => r.value?.projects ?? []), failed = pick.filter((_, i) => got[i].status === 'rejected').map(id => list.projects.find(p => p.id === id)?.key ?? id);
   const absences = absenceMap(org.resources);
   P.projects = data.map(d => {
     const info = list.projects.find(p => p.id === d.id) ?? { key: d.id, name: d.id };
@@ -42,7 +43,7 @@ async function load() {
   });
   drawTabs();
   $('who').textContent = P.projects.length + ' projects · ' + (P.roles.managePortfolio ? 'you can edit the portfolio' : 'read only');
-  if (!ids.length) notice('No portfolio is set up yet, so the first projects you can see are shown. Portfolio managers organise them under Directory & access → Portfolio structure.');
+  notice([failed.length ? 'Unavailable right now (try again later): ' + failed.join(', ') + '.' : '', ids.length ? '' : 'No portfolio is set up yet, so the first projects you can see are shown. Portfolio managers organise them under Directory & access → Portfolio structure.'].filter(Boolean).join(' ') || null);
   draw();
 }
 /** A project name that opens its plan (clicks are handled once, on the view). */
