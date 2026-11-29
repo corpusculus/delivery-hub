@@ -135,10 +135,12 @@ export function demoOrg() {
     demand: [{ id: 'd1', name: 'DER management pilot', status: 'proposed', start: '2027-03-01', months: 6, value: 400000, cost: 250000, risk: 3, roles: [{ role: 'SCADA engineer', fte: 1 }, { role: 'Network engineer', fte: 0.5 }] }],
     scenarios: []
   };
-  // People shared with SCADA Upgrade: Ivana is booked there half-time in January; ADMS asks for Petra.
-  const booking = (id, resource, project, from, to, units, status, note) => ({ id, resource, project, from, to, units, note, by: 'u1', at: '2026-11-20T09:00:00.000Z', status });
-  const bookings = [booking('demo-b1', 'u3', 'SCU', '2027-01-04', '2027-01-29', 50, 'approved', 'Network model for the SCADA front-ends'),
-    booking('demo-b2', 'u5', 'ADMS', '2027-01-04', '2027-02-26', 50, 'requested', 'OMS configuration support')];
+  // People shared with SCADA Upgrade: Ivana is booked there half-time in January (you asked, Marko approved); ADMS asks for Petra,
+  // and Marko asks for Luka in December, when SCADA Upgrade already takes him (approving it warns).
+  const booking = (id, resource, project, from, to, units, status, note, by = 'u1', decided = {}) => ({ id, resource, project, from, to, units, note, by, at: '2026-11-20T09:00:00.000Z', status, ...decided });
+  const bookings = [booking('demo-b1', 'u3', 'SCU', '2027-01-04', '2027-01-29', 50, 'approved', 'Network model for the SCADA front-ends', 'u1', { decidedBy: 'u2', decidedAt: '2026-11-21T10:00:00.000Z' }),
+    booking('demo-b2', 'u5', 'ADMS', '2027-01-04', '2027-02-26', 50, 'requested', 'OMS configuration support'),
+    booking('demo-b3', 'u4', 'ADMS', '2026-12-14', '2026-12-31', 50, 'requested', 'SCADA interface build', 'u2')];
   return { resources, portfolio, bookings, settings: { managers: ['u1'], finance: ['u1'], portfolio: ['u1'] } };
 }
 

@@ -18,6 +18,7 @@ import { demoOutline } from '../../src/demo.js';
 import { payloadFromTable, MAX_RECORDS } from '../../src/ingest.js';
 import { createChart, COLUMNS, GROUPS, parsePredecessors, parseDuration, formatDays, linkText, isoOf } from './gantt.js';
 import { saveAll } from '../../src/save.js';
+import { newDecisions } from '../common/bookings.js';
 
 const today = () => isoOf(new Date());
 const S = { rev: 0, settings: null, loaded: null, hist: null, result: null, pending: null, baselines: [], baseline: null, baselineId: '', view: null, canAdmin: false, drawer: null, saving: false,
@@ -126,7 +127,15 @@ function capacityOpts() {
   if (!avail || avail.k.some((x, i) => x !== k[i])) avail = { k, v: availability(S.result.cal, { loads: S.elsewhere, bookings: S.bookings, own: app.projectKey() }) };
   return avail.v;
 }
-async function reloadOrg() { const o = await call('getOrg'); S.bookings = o.bookings; S.roles = o.roles; }
+async function reloadOrg() {
+  const o = await call('getOrg');
+  Object.assign(S, { bookings: o.bookings, roles: o.roles, me: o.me });
+  // Resource managers see how many booking requests wait for them, on the way to the portfolio where all of them are.
+  const waiting = S.roles.manageResources ? S.bookings.filter(b => b.status === 'requested').length : 0;
+  $('portfolioLink').textContent = 'Portfolio' + (waiting ? ' · ' + waiting + ' to decide' : '');
+  const news = newDecisions(S.bookings, S.me, resName);
+  if (news) toast(news);
+}
 /** Write values Jira already holds (e.g. a gate decision) into both the loaded and the edited plan, outside undo. */
 function patchLocal(id, patch) {
   const fix = p => ({ ...p, tasks: p.tasks.map(t => (t.id === id ? { ...t, ...patch, saved: t.saved ? { ...t.saved, ...patch } : t.saved } : t)) });

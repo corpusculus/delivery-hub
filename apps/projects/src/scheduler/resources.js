@@ -81,6 +81,17 @@ export function availability(cal, { loads = [], bookings = [], own } = {}) {
 }
 
 /**
+ * Before approving a booking: the most that other projects take of its person on any working day of it, in % of the day.
+ * `loads` and `bookings` as for availability(); the booking's own project and the booking itself are left out.
+ */
+export function takenDuring(cal, booking, { loads = [], bookings = [] } = {}) {
+  const { taken } = availability(cal, { loads: loads.filter(l => l.key !== booking.project), bookings: bookings.filter(b => b.id !== booking.id), own: booking.project });
+  let peak = 0;
+  for (const [d, m] of cal.days(booking.from, booking.to)) if (m) peak = Math.max(peak, (taken.get(booking.resource)?.get(d) ?? 0) / m * 100);
+  return Math.round(peak);
+}
+
+/**
  * Demand and capacity per resource and day between `from` and `to`. `taken` and `booked` come from availability().
  * Returns { days: [iso], rows: Map(resource id → { demand, capacity, elsewhere (minutes other plans take): number[], tasks: Map(dayIndex → [{ id, minutes }]) }) }.
  */

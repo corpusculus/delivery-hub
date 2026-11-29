@@ -97,7 +97,8 @@ Every Jira read and write runs as the signed-in user, so Jira's permissions and 
 | See and edit a plan | Anyone who can browse/edit the project's issues in Jira (all calls run as the user) |
 | Project settings, approve baselines, gates and change requests, share views, save templates | Project admins |
 | Require approval for plan changes | Project setting: other users' saves become change requests |
-| Resource directory, approve bookings | Resource managers (and Jira admins) |
+| Request a booking (a share of someone's time), withdraw your own | Anyone who can open a plan |
+| Resource directory, approve or reject bookings (with a warning when the person is already taken elsewhere) | Resource managers (and Jira admins) |
 | See rates and costs | Finance viewers and resource managers |
 | Edit the portfolio | Portfolio managers |
 
@@ -119,3 +120,5 @@ Every Jira read and write runs as the signed-in user, so Jira's permissions and 
 - Import/export: MS Project XML, Excel `.xlsx` (first sheet, plain cells), CSV, JSON. No native `.mpp`; no connectors outside Jira (Tempo, SAP, Teams); no AI.
 - With background sync on, the planner owns Start and Due date of planned issues: a date typed directly in Jira is replaced at the next sync.
 - Up to 5,000 issues per plan and 40 projects per portfolio load.
+- Booking notices are shown inside the app (a count for resource managers, a message to the requester when decided), not sent
+  by email: Forge apps can only notify through Jira issues. The person being booked is not told.

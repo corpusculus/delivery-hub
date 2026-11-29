@@ -55,7 +55,7 @@ export function createOrg({ store, jira }) {
   }
 
   const api = {
-    getOrg: async ctx => ({ ...(await directory(ctx)), settings: (await roles(ctx)).siteAdmin ? await orgSettings() : null, bookings: await L.get('org:bookings') }),
+    getOrg: async ctx => ({ ...(await directory(ctx)), settings: (await roles(ctx)).siteAdmin ? await orgSettings() : null, bookings: await L.get('org:bookings'), me: ctx.accountId }),
     async saveOrgSettings(ctx, { settings }) {
       await need(ctx, 'siteAdmin', 'Only Jira administrators choose resource managers, finance viewers and portfolio managers.');
       const ids = v => (Array.isArray(v) ? v : []).map(x => text(x, 128)).filter(Boolean).slice(0, 200);
@@ -82,11 +82,13 @@ export function createOrg({ store, jira }) {
       await L.set('org:bookings', [...list, entry].slice(-3000));
       return { booking: entry };
     },
+    /** Resource managers approve, reject or cancel; whoever asked may withdraw (cancel) their own booking. A withdrawn booking stays withdrawn. */
     async decideBooking(ctx, { id, decision }) {
-      await need(ctx, 'manageResources', 'Only resource managers approve bookings.');
       if (!['approved', 'rejected', 'cancelled'].includes(decision)) throw new UserError('Unknown decision.');
-      const list = await L.get('org:bookings');
-      if (!list.some(b => b.id === id)) throw new UserError('That booking no longer exists.');
+      const list = await L.get('org:bookings'), b = list.find(x => x.id === id);
+      if (!b) throw new UserError('That booking no longer exists.');
+      if (b.status === 'cancelled') throw new UserError('That booking was withdrawn.');
+      if (!(decision === 'cancelled' && b.by === ctx.accountId)) await need(ctx, 'manageResources', 'Only resource managers approve bookings. You can withdraw your own.');
       const next = list.map(b => (b.id === id ? { ...b, status: decision, decidedBy: ctx.accountId, decidedAt: new Date().toISOString() } : b));
       await L.set('org:bookings', next);
       return { bookings: next };

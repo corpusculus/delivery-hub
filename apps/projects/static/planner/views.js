@@ -8,6 +8,7 @@ import { scheduleQuality, health, planMetrics, insights, DEFAULT_HEALTH_RULES } 
 import { simulate } from '../../src/scheduler/montecarlo.js';
 import { effortPatch } from '../../src/scheduler/effort.js';
 import { formatDays } from './gantt.js';
+import { decideBooking, bookingActions } from '../common/bookings.js';
 
 const money = v => (v == null || !Number.isFinite(v) ? '–' : Math.round(v).toLocaleString());
 const ratio = v => (v == null || !Number.isFinite(v) ? '–' : (Math.round(v * 100) / 100).toFixed(2));
@@ -81,9 +82,9 @@ function resources(el, app) {
     (st && sr && !sr.summary ? '<div class="row-actions"><label>Skill <select id="skill">' + options([['', 'Any'], ...skills.map(s => [s, s])], app.ui.skill) + '</select></label></div><table class="data"><tr><th>Person</th><th>Score</th><th class="l">Why</th><th></th></tr>' +
       recs.slice(0, 8).map(x => '<tr><td>' + esc(x.name) + '</td><td>' + x.score + '</td><td class="l">' + esc(x.reasons.join(' · ')) + '</td><td><button data-assign="' + esc(x.resource) + '">Assign</button></td></tr>').join('') + '</table>'
       : '<p class="muted">Select a task in the Gantt to see who could do it.</p>') +
-    '</div><div><h3>Booking requests for this project</h3>' + (bookings.length ? '<table class="data"><tr><th>Person</th><th>From</th><th>To</th><th>Units</th><th>Status</th><th class="l">Note</th><th></th></tr>' +
+    '</div><div><h3>Booking requests for this project</h3><p class="muted">A booking asks resource managers for a share of someone\'s time. Approved, it sets that person\'s share here and reserves it from other projects.</p>' + (bookings.length ? '<table class="data"><tr><th>Person</th><th>From</th><th>To</th><th>Units</th><th>Status</th><th class="l">Note</th><th></th></tr>' +
       bookings.map(x => '<tr><td>' + esc(app.resName(x.resource)) + '</td><td>' + fmtDate(x.from) + '</td><td>' + fmtDate(x.to) + '</td><td>' + x.units + '%</td><td>' + esc(x.status) + '</td><td class="l">' + esc(x.note) + '</td><td>' +
-        (app.roles().manageResources && x.status === 'requested' ? '<button data-decide="' + x.id + ':approved">Approve</button><button data-decide="' + x.id + ':rejected">Reject</button>' : '') + '</td></tr>').join('') + '</table>' : '<p class="muted">None yet.</p>') + '</div></div></div>';
+        bookingActions(x, { manage: app.roles().manageResources, me: app.S.me }) + '</td></tr>').join('') + '</table>' : '<p class="muted">None yet.</p>') + '</div></div></div>';
 
   el.querySelector('#resUnit').onchange = e => { app.ui.resUnit = e.target.value; resources(el, app); };
   el.querySelector('#resAll').onchange = e => { app.ui.resAll = e.target.checked; resources(el, app); };
@@ -109,9 +110,9 @@ function resources(el, app) {
     if (c !== 'ok') return;
     try { await app.call('requestBooking', { booking: { resource: document.getElementById('bRes').value, from: document.getElementById('bFrom').value, to: document.getElementById('bTo').value, units: Number(document.getElementById('bUnits').value), note: document.getElementById('bNote').value, project: app.projectKey() } }); await app.reloadOrg(); resources(el, app); toast('Booking requested.'); } catch (e) { toast(e.message, 'error'); }
   };
-  el.querySelectorAll('[data-decide]').forEach(btn => (btn.onclick = async () => {
-    const [id, decision] = btn.dataset.decide.split(':');
-    try { await app.call('decideBooking', { id, decision }); await app.reloadOrg(); resources(el, app); } catch (e) { toast(e.message, 'error'); }
+  el.querySelectorAll('[data-bk]').forEach(btn => (btn.onclick = async () => {
+    const [id, decision] = btn.dataset.bk.split(':'), b = app.bookings().find(x => x.id === id);
+    try { if (await decideBooking(b, decision, { cal: r.cal, loads: app.S.elsewhere, bookings: app.bookings(), person: dir.find(x => x.id === b.resource) })) { await app.reloadOrg(); resources(el, app); } } catch (e) { toast(e.message, 'error'); }
   }));
 }
 

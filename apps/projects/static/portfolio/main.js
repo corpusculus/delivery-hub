@@ -1,10 +1,11 @@
 // Portfolio page (Jira global page): every project the user can browse that belongs to the portfolio, scheduled with the same engine.
 // Cross-project views: health, timeline and milestones, consolidated resources, capacity vs demand, prioritization, OKRs, scenarios.
 import { call, openPage } from '../common/backend.js';
+import { decideBooking, bookingActions } from '../common/bookings.js';
 import { $, esc, options, dialog, toast, fmtDate, markTab } from '../common/ui.js';
 import { chart, heatmap, tiles, badge, meter, STATUS } from '../common/charts.js';
 import { schedule } from '../../src/scheduler/schedule.js';
-import { absenceMap, resourceLoad, bucketLoad, level } from '../../src/scheduler/resources.js';
+import { absenceMap, resourceLoad, bucketLoad, level, publishedLoad } from '../../src/scheduler/resources.js';
 import { taskCosts } from '../../src/scheduler/cost.js';
 import { planMetrics, health, DEFAULT_HEALTH_RULES } from '../../src/scheduler/quality.js';
 
@@ -38,6 +39,7 @@ async function load() {
     const elapsed = Math.max(0, Math.min(1, (Date.parse(today) - Date.parse(d.plan.projectStart)) / Math.max(1, Date.parse(result.finishDate) - Date.parse(d.plan.projectStart))));
     return { ...d, ...info, result, baseline, metrics, cost, health: health(metrics, d.settings.healthRules ?? DEFAULT_HEALTH_RULES), elapsed, priority: nodeOf(d.id)?.priority ?? d.settings.priority ?? 500 };
   });
+  drawTabs();
   $('who').textContent = P.projects.length + ' projects · ' + (P.roles.managePortfolio ? 'you can edit the portfolio' : 'read only');
   if (!ids.length) notice('No portfolio is set up yet, so the first projects you can see are shown. Portfolio managers organise them under Directory & access → Portfolio structure.');
   draw();
@@ -124,9 +126,13 @@ function resources(el) {
   el.innerHTML = '<div class="row-actions"><button id="pfLevel">Project-priority leveling proposal</button><span class="muted">' + (over.length ? over.length + ' people are overbooked across projects.' : 'No one is overbooked across projects.') + '</span></div>' +
     '<h3>Utilization across all projects (%)</h3>' + heatmap({ rows: dir.map(r => r.id).filter(id => rows.has(id)), cols: weeks.filter(w => w >= weekOf(today)).slice(0, 26), rowLabel: id => dir.find(r => r.id === id)?.name ?? id, colLabel: w => w.slice(5),
       cell: (id, w) => { const c = rows.get(id).get(w); if (!c) return null; const pct = c.capacity ? Math.round(c.demand / c.capacity * 100) : 0; return c.demand ? { value: c.capacity ? c.demand / c.capacity : 1, over: c.demand > c.capacity + 1, text: c.capacity ? String(pct) : 'away', title: 'Week of ' + w + ': ' + Object.entries(c.by).map(([k, m]) => k + ' ' + Math.round(m / 60) + 'h').join(', ') + ' of ' + Math.round(c.capacity / 60) + 'h' } : { value: 0, text: '', title: 'free' }; } }) +
-    '<div class="panel-grid"><div><h3>Booking requests</h3>' + (bookings.length ? '<table class="data"><tr><th class="l">Person</th><th class="l">Project</th><th>From</th><th>To</th><th>Units</th><th class="l">Status</th><th></th></tr>' + bookings.map(b => '<tr><td class="l">' + esc(dir.find(r => r.id === b.resource)?.name ?? b.resource) + '</td><td class="l">' + esc(b.project) + '</td><td>' + fmtDate(b.from) + '</td><td>' + fmtDate(b.to) + '</td><td>' + b.units + '%</td><td class="l">' + esc(b.status) + '</td><td>' +
-      (P.roles.manageResources && b.status === 'requested' ? '<button data-bk="' + b.id + ':approved">Approve</button><button data-bk="' + b.id + ':rejected">Reject</button>' : '') + '</td></tr>').join('') + '</table>' : '<p class="muted">No requests.</p>') + '</div><div id="pfLevelOut"></div></div>';
-  el.querySelectorAll('[data-bk]').forEach(b => (b.onclick = async () => { const [id, decision] = b.dataset.bk.split(':'); try { P.org.bookings = (await call('decideBooking', { id, decision })).bookings; draw(); } catch (e) { toast(e.message, 'error'); } }));
+    '<div class="panel-grid"><div><h3>Booking requests</h3><p class="muted">Projects ask for a share of someone\'s time; resource managers decide. Approving warns when other projects already take too much of the person.</p>' + (bookings.length ? '<table class="data"><tr><th class="l">Person</th><th class="l">Project</th><th>From</th><th>To</th><th>Units</th><th class="l">Status</th><th></th></tr>' + [...bookings].sort((a, b) => (b.status === 'requested') - (a.status === 'requested')).map(b => '<tr><td class="l">' + esc(dir.find(r => r.id === b.resource)?.name ?? b.resource) + '</td><td class="l">' + planLink(b.project, esc(b.project)) + '</td><td>' + fmtDate(b.from) + '</td><td>' + fmtDate(b.to) + '</td><td>' + b.units + '%</td><td class="l">' + esc(b.status) + '</td><td>' +
+      bookingActions(b, { manage: P.roles.manageResources, me: P.org.me }) + '</td></tr>').join('') + '</table>' : '<p class="muted">No requests.</p>') + '</div><div id="pfLevelOut"></div></div>';
+  el.querySelectorAll('[data-bk]').forEach(btn => (btn.onclick = async () => {
+    const [id, decision] = btn.dataset.bk.split(':'), b = bookings.find(x => x.id === id), p = P.projects.find(x => x.key === b.project) ?? P.projects[0];
+    const loads = P.projects.map(x => ({ key: x.key, runs: publishedLoad(x.plan, x.result, today) }));
+    try { const next = await decideBooking(b, decision, { cal: p.result.cal, loads, bookings, person: dir.find(r => r.id === b.resource) }); if (next) { P.org.bookings = next; drawTabs(); draw(); } } catch (e) { toast(e.message, 'error'); }
+  }));
   el.querySelector('#pfLevel').onclick = () => {
     // One combined plan: issue ids are unique on a site; projects keep their own links and priority.
     const first = P.projects[0];
@@ -349,6 +355,11 @@ function admin(el) {
 
 
 const VIEWS = { overview, timeline, resources, capacity: el => capacity(el), priorities, objectives, scenarios, admin };
+/** Resource managers see on the tab how many booking requests wait for them. */
+function drawTabs() {
+  const waiting = P.roles.manageResources ? (P.org.bookings ?? []).filter(b => b.status === 'requested').length : 0, tab = $('tabs').querySelector('[data-tab=resources]');
+  tab.innerHTML = 'People across projects' + (waiting ? ' <span class="count" title="Booking requests to decide">' + waiting + '</span>' : '');
+}
 function draw() {
   markTab($('tabs'), P.tab);
   try { VIEWS[P.tab]($('view')); } catch (e) { $('view').innerHTML = '<p class="notice">' + esc(e.message) + '</p>'; console.error(e); }

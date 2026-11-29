@@ -269,3 +269,20 @@ describe('load shared between plans', () => {
     expect((await store.get('p:' + DEMO_PROJECT + ':load')).key).toBe('ADMS');
   });
 });
+
+describe('booking requests', () => {
+  it('lets resource managers decide and whoever asked withdraw', async () => {
+    const { service, ctx, store } = setup();
+    await store.set('org:settings', { managers: ['boss'], finance: [], portfolio: [] });
+    const as = id => ({ ...ctx, accountId: id, isSiteAdmin: async () => false }), call = (who, name, p) => service.handle(name, as(who), p);
+    const req = async () => (await call('pm', 'requestBooking', { booking: { resource: 'u3', project: 'ADMS', from: '2027-01-04', to: '2027-01-08', units: 50 } })).booking;
+    const a = await req();
+    expect(await call('other', 'decideBooking', { id: a.id, decision: 'approved' })).toMatchObject({ error: expect.stringMatching(/resource managers/) });
+    expect(await call('pm', 'decideBooking', { id: a.id, decision: 'approved' })).toMatchObject({ error: expect.stringMatching(/withdraw your own/) });
+    expect(await call('other', 'decideBooking', { id: a.id, decision: 'cancelled' })).toMatchObject({ error: expect.any(String) });
+    expect((await call('boss', 'decideBooking', { id: a.id, decision: 'approved' })).bookings[0]).toMatchObject({ status: 'approved', decidedBy: 'boss' });
+    expect((await call('pm', 'decideBooking', { id: a.id, decision: 'cancelled' })).bookings[0].status).toBe('cancelled');
+    expect(await call('boss', 'decideBooking', { id: a.id, decision: 'approved' })).toMatchObject({ error: expect.stringMatching(/withdrawn/) });
+    expect((await call('pm', 'getOrg')).me).toBe('pm');
+  });
+});

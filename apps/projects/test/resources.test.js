@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { DEFAULT_CALENDAR } from '../src/scheduler/calendar.js';
 import { schedule } from '../src/scheduler/schedule.js';
-import { resourceLoad, overallocations, level, recommend, absenceMap, bucketLoad, rateOn, publishedLoad, availability } from '../src/scheduler/resources.js';
+import { resourceLoad, overallocations, level, recommend, absenceMap, bucketLoad, rateOn, publishedLoad, availability, takenDuring } from '../src/scheduler/resources.js';
 import { effortPatch, workOf } from '../src/scheduler/effort.js';
 import { apply } from '../src/scheduler/commands.js';
 
@@ -109,6 +109,12 @@ describe('people shared with other projects', () => {
     expect(cap({ loads, own: 'ADMS', bookings: [booking('SCADA', 75)] }).get('ana').capacity).toEqual([120, 120]);
     expect(cap({ loads, own: 'ADMS', bookings: [booking('SCADA', 75, 'requested'), booking('OTHER', 25)] }).get('ana').capacity).toEqual([120, 120]);
     expect(cap({ loads, own: 'ADMS', bookings: [booking('ADMS', 50)] }).get('ana').capacity).toEqual([240, 240]);
+  });
+  it('tells an approver how much of the person other projects already take', () => {
+    const b = { id: 'b1', resource: 'ana', project: 'ADMS', from: MON, to: FRI, units: 50, status: 'requested' };
+    const loads = [{ key: 'SCU', runs: { ana: [[MON, '2026-12-01', 240]] } }, { key: 'ADMS', runs: { ana: [[MON, FRI, 480]] } }];
+    expect(takenDuring(cal, b, { loads, bookings: [b] })).toBe(50); // ADMS's own plan does not count against its booking
+    expect(takenDuring(cal, b, { loads, bookings: [b, { ...b, id: 'b2', project: 'OPS', units: 75, status: 'approved' }] })).toBe(125); // Monday: SCU 50% + OPS 75%
   });
   it('levels around time other projects take', () => {
     const opts = availability(cal, { loads: [{ key: 'SCADA', runs: { ana: [[MON, '2026-12-01', 480]] } }], own: 'ADMS' });
