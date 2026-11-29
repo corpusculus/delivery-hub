@@ -281,6 +281,16 @@ describe('phase 2 backend', () => {
     expect(audit.entries[0]).toMatchObject({ summary: 'new' });
     expect((await call('getAudit', { month: '2026-10' })).entries).toEqual([{ summary: 'old' }]);
   });
+  it('keeps a day of change history within the storage limit in bytes, which Croatian letters take two of', async () => {
+    const { call, store } = setup(), day = new Date().toISOString().slice(0, 10), k = 'p:' + DEMO_PROJECT + ':audit:' + day;
+    const old = Array.from({ length: 600 }, (_, i) => ({ at: '2026-11-01T00:00:00.000Z', by: 'me', summary: 'Promjena ' + i + ' ' + 'čćšžđ'.repeat(50), changes: [] }));
+    expect(JSON.stringify(old).length).toBeLessThan(230 * 1024);
+    await store.set(k, old);
+    await call('appendAudit', { summary: 'nova' });
+    const kept = await store.get(k);
+    expect(kept[0].summary).toBe('nova');
+    expect(new TextEncoder().encode(JSON.stringify(kept)).length).toBeLessThanOrEqual(230 * 1024);
+  });
   it('splits the resource directory by size, so people with many absences still fit in storage', async () => {
     const { store, call } = setup();
     const absences = Array.from({ length: 300 }, (_, i) => ({ from: isoAdd('2027-01-01', i), to: isoAdd('2027-01-01', i), reason: 'leave' }));

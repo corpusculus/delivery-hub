@@ -5,8 +5,11 @@ import { UserError } from './errors.js';
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v));
 const CHUNK = 150, CHUNK_SIZE = 200 * 1024;
-const MAX_DOC = 230 * 1024;
-const text = (v, n) => String(v ?? '').trim().slice(0, n);
+export const MAX_DOC = 230 * 1024;
+const utf8 = new TextEncoder();
+/** Size of a value as Forge storage counts it: UTF-8 bytes of its JSON (č, ć, š, ž, đ take two). */
+export const bytes = v => utf8.encode(JSON.stringify(v)).length;
+export const text = (v, n) => String(v ?? '').trim().slice(0, n);
 /** Site-wide documents are saved whole from the browser: a save must start from the revision stored now (documents stored before revisions are 0). */
 const checkRev = (rev, stored, what) => { if (rev !== (stored ?? 0)) throw new UserError('Someone else changed the ' + what + ' meanwhile. Reload to see their changes, then make yours again.', 'stale'); };
 
@@ -18,12 +21,12 @@ function lists(store) {
       const parts = [];
       let size = 0;
       for (const x of list) {
-        const n = JSON.stringify(x).length + 1;
+        const n = bytes(x) + 1;
         if (!parts.length || parts.at(-1).length >= CHUNK || size + n > CHUNK_SIZE) { parts.push([]); size = 2; }
         parts.at(-1).push(x); size += n;
       }
       // Checked before writing: a refused chunk after written ones would leave a mix of old and new.
-      if (parts.some(p => JSON.stringify(p).length > MAX_DOC)) throw new UserError('One entry is too large to store.');
+      if (parts.some(p => bytes(p) > MAX_DOC)) throw new UserError('One entry is too large to store.');
       const old = (await store.get(k))?.chunks ?? 0, chunks = parts.length;
       for (let i = 0; i < chunks; i++) await store.set(k + ':' + i, parts[i]);
       for (let i = chunks; i < old; i++) await store.delete(k + ':' + i);
@@ -136,7 +139,7 @@ export function createOrg({ store, jira }) {
         demand: arr(p?.demand, 200).map(d => ({ id: text(d.id, 40), name: text(d.name, 120), status: ['proposed', 'approved', 'rejected'].includes(d.status) ? d.status : 'proposed', start: isIso(d.start) ? d.start : null, months: Math.max(1, Math.min(60, Number(d.months) || 1)), value: Number(d.value) || 0, cost: Number(d.cost) || 0, risk: Math.max(1, Math.min(5, Number(d.risk) || 3)), roles: arr(d.roles, 20).map(r => ({ role: text(r.role, 60), fte: Math.max(0, Math.min(100, Number(r.fte) || 0)) })) })),
         scenarios: arr(p?.scenarios, 30).map(s => ({ id: text(s.id, 40), name: text(s.name, 80), shifts: Object.fromEntries(Object.entries(s.shifts ?? {}).slice(0, 500).map(([k, v]) => [text(k, 40), Math.max(-104, Math.min(104, Math.round(Number(v) || 0)))])), excluded: arr(s.excluded, 500).map(x => text(x, 40)) }))
       };
-      if (JSON.stringify(next).length > MAX_DOC) throw new UserError('The portfolio is too large to store.');
+      if (bytes(next) > MAX_DOC) throw new UserError('The portfolio is too large to store.');
       const stored = (await store.get('org:portfolio'))?.rev;
       checkRev(p?.rev, stored, 'portfolio');
       next.rev = (stored ?? 0) + 1;
@@ -155,7 +158,7 @@ export function createOrg({ store, jira }) {
       if (list.length >= 200) throw new UserError('There are already 200 templates. Delete one first.');
       const t = { id: Date.now().toString(36), name, by: ctx.accountId, at: new Date().toISOString(), count: outline.tasks.length };
       const body = { ...t, outline: { tasks: outline.tasks.slice(0, 2000), links: (outline.links ?? []).slice(0, 5000) } };
-      if (JSON.stringify(body).length > MAX_DOC) throw new UserError('This plan is too large for a template (about 1,000 tasks fit).');
+      if (bytes(body) > MAX_DOC) throw new UserError('This plan is too large for a template (about 1,000 tasks fit).');
       await store.set('org:template:' + t.id, body);
       await store.set('org:templates', [...list, t]);
       return { template: t };

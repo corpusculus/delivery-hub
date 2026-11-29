@@ -3,12 +3,12 @@
 // only as the caller), with the person who charged them kept in a worklog property so costs still go to them.
 import { UserError } from './errors.js';
 import { PROPERTY } from './jira-map.js';
+import { text } from './org.js';
 
 // Each record costs at least one Jira call, one after another, inside a 25 s resolver call.
 export const MAX_RECORDS = 50;
 const KEY = /^[A-Z][A-Z0-9_]+-\d+$/, ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DONE = /^(done|closed|resolved|completed|removed)$/i, NEW = /^(new|to do|proposed|open)$/i;
-const text = (v, n) => String(v ?? '').trim().slice(0, n);
 const num = v => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 const group = (list, by) => { const m = new Map(); for (const x of list) m.set(by(x), [...(m.get(by(x)) ?? []), x]); return m; };
 

@@ -6,7 +6,7 @@
 import { toPlan, toRaid, toExternal, externalLinks, issueFields, PROPERTY, RAID_LABELS } from './jira-map.js';
 import { DEFAULT_CALENDAR, DAY_MS, createCalendar } from './scheduler/calendar.js';
 import { schedule } from './scheduler/schedule.js';
-import { createOrg } from './org.js';
+import { createOrg, MAX_DOC, bytes } from './org.js';
 import { saveAll } from './save.js';
 import { absenceMap, publishedLoad } from './scheduler/resources.js';
 import { changes, changeCount } from './jira-map.js';
@@ -57,8 +57,7 @@ export function validateSettings(input, prev) {
 }
 
 const RAID_KINDS = Object.fromEntries(Object.entries(RAID_LABELS).map(([label, kind]) => [kind, label]));
-const MAX_DOC = 230 * 1024;
-const sized = (v, what) => { if (JSON.stringify(v).length > MAX_DOC) throw new UserError(what + ' is too large to store.'); return v; };
+const sized = (v, what) => { if (bytes(v) > MAX_DOC) throw new UserError(what + ' is too large to store.'); return v; };
 
 function checkRaid(r) {
   const n = (v, lo, hi) => v == null || v === '' ? null : Number.isInteger(Number(v)) && v >= lo && v <= hi ? Number(v) : (() => { throw new UserError('Probability and impact are 1 to 5.'); })();
@@ -364,7 +363,7 @@ export function createService({ store, jira, appJira = jira }) {
       const entry = { at: new Date().toISOString(), by: ctx.accountId, summary: String(summary ?? '').slice(0, 300),
         changes: (Array.isArray(changes) ? changes : []).slice(0, 60).map(c => ({ key: String(c.key ?? '').slice(0, 30), field: String(c.field ?? '').slice(0, 30), from: String(c.from ?? '').slice(0, 60), to: String(c.to ?? '').slice(0, 60) })) };
       let next = [entry, ...list];
-      while (JSON.stringify(next).length > MAX_DOC) next = next.slice(0, -1);
+      while (bytes(next) > MAX_DOC) next = next.slice(0, -1);
       await store.set(k, next);
       // Read back after writing: a day added by another call at the same moment is kept, not overwritten.
       for (let tries = 0; tries < 3; tries++) {
