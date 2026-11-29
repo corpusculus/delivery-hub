@@ -3,7 +3,8 @@
 // 'releases' (Jira versions of the connected projects, read every 5 minutes), 'sync' (the last runs of scripts that copy other tools into Jira, read every 5 minutes; kept apart so it never races a plan save),
 // 'logs:YYYY-MM' (demo timesheets only — in live mode time is logged as Jira work logs), 'plan-undo' (the plan before the last change),
 // 'loads-failed' (the day the scheduled monthly load measurement was last tried, so a failing one retries once a day),
-// 'refresh-failed' ({ at, error } of the last automatic refresh if it failed; {} once a refresh succeeds).
+// 'refresh-failed' ({ at, error } of the last automatic refresh if it failed; {} once a refresh succeeds),
+// 'refreshed-at' (when Jira was last read; plans saved before it have the plan's refreshedAt, so a refresh that changes nothing saves no new revision).
 // Several teams: 'teams' lists them; the first team uses the keys above, team tN the same keys prefixed 'tN:'.
 import { createModel, normalize, emptyState, applyLogOp, leaveMode, absenceOf, absenceIssue, dateStatus, LEAVE_REASONS, UserError, DAY_MS } from './shared/model.js';
 import { sampleSettings, sampleState, liveSettings, sampleReleases, sampleSync } from './shared/defaults.js';
@@ -106,6 +107,7 @@ function createTeamService({ store, jira, today }) {
   }
 
   const settingsOf = async () => (await store.get('settings')) ?? sampleSettings();
+  const refreshedAt = async state => (await store.get('refreshed-at')) ?? state.refreshedAt ?? null;
   /** Jira admins configure every team; a live team's team manager configures their own, so they need not ask an admin. */
   async function configure(ctx, settings) {
     if (!settings.demo && identify(settings, ctx.accountId)?.access === 'team') return;
@@ -259,6 +261,7 @@ function createTeamService({ store, jira, today }) {
     const me = identify(settings, ctx.accountId, demo);
     if (!me) return { notMember: true, isAdmin: await ctx.isAdmin() };
     if (me.demo || me.access === 'team') state.completed = (await store.get('history')) ?? []; // redact() empties it for everyone else
+    state.refreshedAt = await refreshedAt(state);
     const period = rangeFor(range, ctx.today);
     const { logs, warning } = await timesheets(settings, state, period, { me });
     state.logs = logs;
@@ -329,10 +332,14 @@ function createTeamService({ store, jira, today }) {
     // The plan only grows otherwise: private time and time off that ended before the history window go, and so do tasks added here that finished before it.
     const model = createModel(settings, day), cut = model.cal.dayIndex(new Date(historyCutoff(settings, day)).toISOString()) * model.spd, before = model.schedule(state);
     const kept = { privateTime: state.privateTime.filter(b => b.start + b.len > cut), leave: state.leave.filter(l => l.start + l.len > cut), tasks: state.tasks.filter(t => t.id.startsWith('jira-') || t.actual == null || !(before.get(t.id)?.end <= cut)) };
-    const next = mergeTasks({ ...state, ...kept, ...other, unmapped: unmapped.slice(0, 200), unmappedTotal: unmapped.length, refreshedAt: new Date().toISOString() }, tasks);
+    const next = mergeTasks({ ...state, ...kept, ...other, unmapped: unmapped.slice(0, 200), unmappedTotal: unmapped.length }, tasks);
     model.schedule(next);
-    if (by !== 'Automatic refresh') logChange(next, by, 'Refreshed from Jira: ' + tasks.length + ' issues planned, ' + unmapped.length + ' need mapping');
-    await savePlan(next, settings, day, state.rev);
+    // Nothing new: no save, so the revision stays and Undo and open previews keep working. Only the time of the read is kept.
+    if (JSON.stringify(next) !== JSON.stringify(state)) {
+      if (by !== 'Automatic refresh') logChange(next, by, 'Refreshed from Jira: ' + tasks.length + ' issues planned, ' + unmapped.length + ' need mapping');
+      await savePlan(next, settings, day, state.rev);
+    }
+    await store.set('refreshed-at', new Date().toISOString());
     if ((await store.get('refresh-failed'))?.at) await store.set('refresh-failed', {});
   }
 
@@ -535,7 +542,7 @@ function createTeamService({ store, jira, today }) {
     async getSettings(ctx) {
       const { settings, state } = await load(ctx.today);
       await configure(ctx, settings);
-      return { settings, sync: settings.demo ? sampleSync() : (await store.get('sync')) ?? [], admin: await ctx.isAdmin(), completed: state.completed, unmapped: state.unmapped, unmappedTotal: state.unmappedTotal ?? state.unmapped.length, refreshedAt: state.refreshedAt ?? null, today: ctx.today, jira: !!jira };
+      return { settings, sync: settings.demo ? sampleSync() : (await store.get('sync')) ?? [], admin: await ctx.isAdmin(), completed: state.completed, unmapped: state.unmapped, unmappedTotal: state.unmappedTotal ?? state.unmapped.length, refreshedAt: await refreshedAt(state), today: ctx.today, jira: !!jira };
     },
 
     async saveSettings(ctx, { settings: input, switchMode }) {
@@ -695,7 +702,7 @@ function createTeamService({ store, jira, today }) {
     const day = today(), { settings, state } = await load(day), active = activeProjects(settings);
     if (settings.demo || !jira || !active.length) return { skipped: true };
     // After a failure the next try waits the hour too, whatever changed in Jira: a refresh that keeps failing would rerun every 5 minutes.
-    const failed = await store.get('refresh-failed'), minutes = Math.ceil((now - Math.max(Date.parse(state.refreshedAt ?? '') || 0, Date.parse(failed?.at ?? '') || 0)) / 60000);
+    const failed = await store.get('refresh-failed'), minutes = Math.ceil((now - Math.max(Date.parse((await refreshedAt(state)) ?? '') || 0, Date.parse(failed?.at ?? '') || 0)) / 60000);
     let changed = minutes >= 60;
     try {
       if (!changed && !failed?.at) {

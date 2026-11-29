@@ -437,9 +437,28 @@ describe('service', () => {
     expect(queries).toEqual(['project in ("PA") AND updated >= -11m']);
     changed = true;
     expect(await svc.autoRefresh(now)).toEqual({ refreshed: true });
-    const later = Date.parse((await store.get('plan')).refreshedAt) + 61 * 60000;
+    const later = Date.parse(await store.get('refreshed-at')) + 61 * 60000;
     changed = false;
     expect(await svc.autoRefresh(later)).toEqual({ refreshed: true }); // hourly full refresh even without changes
+  });
+
+  it('saves nothing when a refresh finds no change, so Undo and open previews keep working', async () => {
+    const store = await jiraStore(), now = Date.parse('2026-11-26T10:00:00Z');
+    const issue = { id: '100', key: 'PA-1', fields: { project: { key: 'PA' }, summary: 'Secret 0', issuetype: { name: 'Task' }, components: [{ name: 'Integration' }] } };
+    const jira = { worklogs: async () => [], search: async ({ jql }) => ({ issues: jql.includes('worklogDate') ? [] : [issue], isLast: true }) };
+    const svc = createService({ store, jira, today: () => TODAY });
+    expect(await svc.autoRefresh(now)).toEqual({ refreshed: true }); // the first refresh maps the issue
+    const ws = await svc.handle('apply', ctx('max'), { op: { kind: 'note', p: 0, text: 'hi' } });
+    const rev = (await store.get('plan')).rev;
+    expect(ws.undo).toBeTruthy();
+    expect(await svc.autoRefresh(now + 61 * 60000)).toEqual({ refreshed: true }); // hourly, nothing changed in Jira
+    expect((await store.get('plan')).rev).toBe(rev);
+    const after = await svc.handle('getWorkspace', ctx('max'), {});
+    expect(after.state.refreshedAt).toBe(await store.get('refreshed-at'));
+    expect(after.state.refreshedAt >= ws.state.refreshedAt).toBe(true);
+    expect(after.undo).toBe(ws.undo);
+    expect((await svc.handle('undo', ctx('max'), {})).error).toBeUndefined();
+    expect((await svc.handle('getSettings', ctx('max'), {})).refreshedAt).toBe(after.state.refreshedAt);
   });
 
   it('waits an hour after a failed automatic refresh, still reads sync, and tells the team manager', async () => {
