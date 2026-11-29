@@ -441,7 +441,9 @@ details.explain summary{cursor:pointer;font-weight:600}
 .in-settings :is(nav.tabs,main:not(#settingsMain),#roleBox,#memberPreview,#identity,#refresh,#settingsLink),body:not(.in-settings) :is(#settingsMain,.only-settings),body:not(.in-settings):not(.settings) #plannerLink{display:none}
 /* The SAP export opens the same way (#sap) */
 .in-sap :is(nav.tabs,main:not(#sapMain),#roleBox,#memberPreview,#identity,#refresh,#settingsLink,#sapLink,#teamPick),body:not(.in-sap) #sapMain{display:none}
-#sapMain .data input{width:100%;min-width:90px}
+#sapMain .data :is(input:not([type=checkbox]),select){width:100%;min-width:90px}
+#sapMain .data td.row button{min-width:0;padding:6px 10px}#sapMain .data select{min-width:160px}#sapMain .data input[type=date]{min-width:130px}
+#sapMain .checks{display:flex;flex-direction:column;gap:2px;font-size:13px}#sapMain .checks label{display:flex;gap:6px;align-items:center;white-space:nowrap}
 #sapMain details{margin:0 0 12px}#sapMain summary{cursor:pointer;padding:6px 0}
 /* Report column chart: one column per day or week; heights come from flex ratios against the tallest column */
 .cols{display:flex;gap:8px;height:210px}

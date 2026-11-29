@@ -26,6 +26,16 @@ function makeJira(as) {
   return {
     search: body => request(route`/rest/api/3/search/jql`, send('POST', body)),
     // Jira matches the query against project names and keys; the first 50 matches are enough to pick from.
+    /** Every Jira project the caller can see, with its work types (at most 1000). */
+    allProjects: async () => {
+      const out = [];
+      for (let at = 0; at < 1000; at += 100) {
+        const page = await request(route`/rest/api/3/project/search?maxResults=100&startAt=${at}&orderBy=name&expand=issueTypes`);
+        out.push(...(page.values ?? []));
+        if (page.isLast !== false) break;
+      }
+      return out;
+    },
     projects: (query = '') => request(route`/rest/api/3/project/search?maxResults=50&orderBy=name&query=${query}`),
     fields: () => request(route`/rest/api/3/field`),
     project: key => request(route`/rest/api/3/project/${key}`),
@@ -70,7 +80,7 @@ const service = createService({ store, jira: userJira });
 const appService = createService({ store, jira: makeJira(() => api.asApp()) });
 
 const resolver = new Resolver();
-for (const name of ['getWorkspace', 'apply', 'undo', 'pushToJira', 'answerDate', 'getSettings', 'saveSettings', 'forgetPerson', 'refresh', 'measureLoads', 'importHistory', 'jiraProjects', 'jiraFields', 'jiraIssues', 'jiraWorkTypes', 'searchUsers', 'listTeams', 'addTeam', 'renameTeam', 'issuePlan', 'getSap', 'saveSap', 'exportSap'])
+for (const name of ['getWorkspace', 'apply', 'undo', 'pushToJira', 'answerDate', 'getSettings', 'saveSettings', 'forgetPerson', 'refresh', 'measureLoads', 'importHistory', 'jiraProjects', 'jiraFields', 'jiraIssues', 'jiraWorkTypes', 'searchUsers', 'listTeams', 'addTeam', 'renameTeam', 'issuePlan', 'getSap', 'saveSap', 'exportSap', 'sapProjects'])
   // The issue panel's issue comes from Forge's context, never from the browser.
   resolver.define(name, ({ payload, context }) => service.handle(name, { accountId: context.accountId, isAdmin: userJira.isAdmin, issueId: context.extension?.issue?.id }, payload));
 

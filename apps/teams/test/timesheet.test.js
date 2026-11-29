@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { period, periodOf, defaultPeriod, shiftPeriod, validateSap, buildTimesheets, snapshotOf, changesSince, sheetRows } from '../src/shared/timesheet.js';
+import { period, periodOf, defaultPeriod, shiftPeriod, validateSap, ruleJql, buildTimesheets, snapshotOf, changesSince, sheetRows } from '../src/shared/timesheet.js';
 import { createService } from '../src/service.js';
 import { liveSettings, sampleSettings } from '../src/shared/defaults.js';
 import { toXlsx } from '../static/sap/xlsx.js';
@@ -32,11 +32,18 @@ describe('SAP periods', () => {
 
 describe('SAP settings', () => {
   it('checks rules', () => {
-    expect(validateSap({ rules: [{ name: ' A ', costCenter: '41-00', jql: 'project = A' }], exportGroup: 'sap' })).toEqual({ rules: [{ name: 'A', costCenter: '41-00', from: '', to: '', jql: 'project = A' }], exportGroup: 'sap' });
+    expect(validateSap({ rules: [{ name: ' A ', costCenter: '41-00', jql: 'project = A' }], exportGroup: 'sap' })).toEqual({ rules: [{ name: 'A', costCenter: '41-00', from: '', to: '', project: '', types: [], jql: 'project = A' }], exportGroup: 'sap' });
     expect(() => validateSap({ rules: [{ name: 'A', costCenter: '=1+1', jql: 'x' }] })).toThrow(/cost center/);
     expect(() => validateSap({ rules: [{ name: 'A', jql: 'project = A ORDER BY rank' }] })).toThrow(/ORDER BY/);
     expect(() => validateSap({ rules: [{ name: 'A', jql: 'x', from: '2026-02-01', to: '2026-01-01' }] })).toThrow(/before/);
     expect(() => validateSap({ rules: [{ name: '', jql: 'x' }] })).toThrow(/name/);
+    expect(() => validateSap({ rules: [{ name: 'A' }] })).toThrow(/choose a project/);
+    expect(() => validateSap({ rules: [{ name: 'A', project: 'acme' }] })).toThrow(/Jira project/);
+    const [r] = validateSap({ rules: [{ name: 'A', project: 'ACME', types: ['Service request', 'Incident', 'Incident'] }] }).rules;
+    expect(r.types).toEqual(['Service request', 'Incident']);
+    expect(ruleJql(r)).toBe('project = "ACME" AND issuetype in ("Service request", "Incident")');
+    expect(ruleJql({ project: 'ACME', types: [], jql: 'labels = sales' })).toBe('project = "ACME" AND (labels = sales)');
+    expect(ruleJql({ types: ['Say "hi"'], jql: '' })).toBe('issuetype in ("Say \\"hi\\"")');
   });
 });
 

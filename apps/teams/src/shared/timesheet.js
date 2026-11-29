@@ -42,15 +42,26 @@ export function validateSap(input) {
     if (!name || name.length > 80) fail(label + ': enter a name of up to 80 characters.');
     // Goes into a spreadsheet cell; letters, digits and simple separators only, so it is never read as a formula.
     if (costCenter.length > 20 || !/^[\w./ -]*$/.test(costCenter)) fail(name + ': the cost center may hold up to 20 letters, digits, spaces and . / - _');
-    if (!jql || jql.length > 1000) fail(name + ': enter a Jira search (JQL) of up to 1000 characters.');
+    const project = String(r?.project ?? '').trim();
+    const types = [...new Set((Array.isArray(r?.types) ? r.types : []).map(t => String(t).trim()).filter(Boolean))];
+    if (project && !/^[A-Z][A-Z0-9_]{0,19}$/.test(project)) fail(name + ': choose a Jira project.');
+    if (types.length > 30 || types.some(t => t.length > 60)) fail(name + ': choose at most 30 work types.');
+    if (!project && !types.length && !jql) fail(name + ': choose a project, or enter a Jira search (JQL).');
+    if (jql.length > 1000) fail(name + ': the Jira search (JQL) may hold up to 1000 characters.');
     if (/\border\s+by\b/i.test(jql)) fail(name + ': leave ORDER BY out of the search; it is combined with other conditions.');
     if ((from && !ISO.test(from)) || (to && !ISO.test(to))) fail(name + ': dates must be YYYY-MM-DD.');
     if (from && to && to < from) fail(name + ': "valid to" is before "valid from".');
-    return { name, costCenter, from, to, jql };
+    return { name, costCenter, from, to, project, types, jql };
   });
   const exportGroup = String(input?.exportGroup ?? '').trim();
   if (exportGroup.length > 255) fail('The export group name is too long.');
   return { rules: out, exportGroup };
+}
+
+/** The Jira search a rule stands for: its project, work types and extra JQL, all of which must match. */
+export function ruleJql(r) {
+  const quote = v => '"' + String(v).replace(/["\\]/g, '\\$&') + '"';
+  return [r.project && 'project = ' + quote(r.project), r.types?.length && 'issuetype in (' + r.types.map(quote).join(', ') + ')', r.jql && '(' + r.jql + ')'].filter(Boolean).join(' AND ');
 }
 
 const hours = minutes => Math.round(minutes / 60 * 100) / 100;

@@ -9,7 +9,7 @@ import { sampleSettings, sampleState, liveSettings, sampleReleases, sampleSync }
 import { validateSettings } from './shared/validate.js';
 import { mapIssues, historyFromIssues, mergeTasks, issueFields, projectOf, splitFields, matchValues, ignored } from './shared/jira-map.js';
 import { pastMonths, LOAD_MONTHS } from './shared/capacity.js';
-import { period, defaultPeriod, validateSap, buildTimesheets, snapshotOf, changesSince } from './shared/timesheet.js';
+import { period, defaultPeriod, validateSap, ruleJql, buildTimesheets, snapshotOf, changesSince } from './shared/timesheet.js';
 
 const MEMBER_OPS = new Set(['start', 'log', 'deleteLog', 'releasePrivate', 'releaseLeave', 'requestLeave', 'cancelRequest', 'draft']);
 const MEMBER_DRAFTS = new Set(['private', 'leave', 'pause', 'resume', 'estimate', 'finish', 'revise']);
@@ -832,11 +832,17 @@ export function createService({ store, jira, today = utcToday }) {
       if (!access.exporter) throw new UserError('Only the SAP export group and Jira administrators can change the cost center rules.');
       const next = validateSap({ rules: payload.rules, exportGroup: access.admin ? payload.exportGroup : sap.exportGroup });
       if (jira && next.rules.length) {
-        const { queries = [] } = await jira.parseJql(next.rules.map(r => r.jql));
+        const { queries = [] } = await jira.parseJql(next.rules.map(ruleJql));
         queries.forEach((q, i) => { if (q.errors?.length) throw new UserError(next.rules[i].name + ': ' + q.errors[0]); });
       }
       await store.set('sap', { ...sap, ...next });
       return { rules: next.rules, exportGroup: next.exportGroup };
+    },
+    /** Jira projects and their work types, to pick in the cost center rules. Exporters only. */
+    async sapProjects(ctx) {
+      const sap = await sapSettings(), access = await sapAccess(ctx, sap, await liveTeams());
+      if (!access.exporter || !jira) return { projects: [] };
+      return { projects: (await jira.allProjects()).map(p => ({ key: p.key, name: p.name, types: [...new Set((p.issueTypes ?? []).map(t => t.name))].sort() })) };
     },
     /** The timesheets to send to SAP. What is returned is stored, so later changes to the period can be listed. */
     async exportSap(ctx, payload) {
@@ -917,7 +923,7 @@ export function createService({ store, jira, today = utcToday }) {
     const matches = {};
     for (const [i, r] of rules.entries()) for (const part of chunks(keys, 100)) {
       let found;
-      try { found = await searchCapped('(' + r.jql + ') AND key in (' + part.join(',') + ')', ['summary'], 100, ''); }
+      try { found = await searchCapped('(' + ruleJql(r) + ') AND key in (' + part.join(',') + ')', ['summary'], 100, ''); }
       catch (e) { throw new UserError('Cost center rule "' + r.name + '": Jira could not run its search. ' + (e instanceof UserError ? e.message : '')); }
       for (const issue of found) (matches[issue.key] ??= []).push(i);
     }
