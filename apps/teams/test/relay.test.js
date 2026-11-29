@@ -739,9 +739,11 @@ describe('service', () => {
     const store = await jiraStore(), st = await store.get('settings');
     st.sources = [{ name: 'Bugzilla', label: 'from-bugzilla', issue: 'INT-9', every: 15 }, { name: 'Jira Server', label: 'from-jira-server', issue: 'INT-10', every: 15 }];
     await store.set('settings', st);
-    const jira = { worklogs: async () => [], search: async b => (b.properties
-      ? { issues: [{ key: 'INT-9', properties: { 'relay.sync': { at: '2026-11-26T10:00:00Z', created: 3, updated: '5', closed: 1, errors: 0, note: 'ok' } } }] }
-      : { issues: [], isLast: true }) };
+    // INT-10 was deleted: Jira refuses any search that names it.
+    const jira = { worklogs: async () => [], search: async b => {
+      if (b.jql.includes('INT-10')) throw new Error('HTTP 400');
+      return b.properties ? { issues: [{ key: 'INT-9', properties: { 'relay.sync': { at: '2026-11-26T10:00:00Z', created: 3, updated: '5', closed: 1, errors: 0, note: 'ok' } } }] } : { issues: [], isLast: true };
+    } };
     const svc = createService({ store, jira, today: () => TODAY });
     await svc.autoRefresh(Date.parse('2026-11-26T10:05:00Z'));
     expect(await store.get('sync')).toEqual([
@@ -888,6 +890,100 @@ describe('service', () => {
     const res = await svc.handle('saveSettings', ctx('vera', true), { switchMode: true });
     expect(res.settings.people).toEqual([expect.objectContaining({ name: 'Vera Admin', accountId: 'vera', access: 'team' })]);
     expect((await svc.handle('getWorkspace', ctx('vera'), {})).notMember).toBeUndefined();
+  });
+
+  it('searches only the work logs a project manager or member may see', async () => {
+    const store = await jiraStore();
+    await setGeneral(store, { internalIssue: 'INT-1', absenceToJira: true, absenceIssues: { none: 'ABS-1' } });
+    const st = await store.get('settings');
+    st.projects[1].jiraKey = 'PB';
+    await store.set('settings', st);
+    const jql = [], jira = { search: async b => (jql.push(b.jql), { issues: [], isLast: true }), canBrowse: async () => new Set() };
+    const svc = createService({ store, jira, today: () => TODAY });
+    for (const who of ['pia', 'ana', 'max']) await svc.handle('getWorkspace', ctx(who), {});
+    const week = ' AND worklogDate >= "2026-11-23" AND worklogDate <= "2026-11-29"';
+    expect(jql).toEqual(['(project in ("PA"))' + week, '(project in ("PA","PB") OR key in ("INT-1","ABS-1"))' + week + ' AND worklogAuthor = currentUser()', '(project in ("PA","PB") OR key in ("INT-1","ABS-1"))' + week]);
+  });
+
+  it('reads estimation history only for callers that see or save it', async () => {
+    const base = await jiraStore(), read = [], store = { ...base, get: k => (read.push(k), base.get(k)) };
+    const svc = createService({ store, jira: { search: async () => ({ issues: [], isLast: true }), canBrowse: async () => new Set() }, today: () => TODAY });
+    await svc.handle('getWorkspace', ctx('max'), {}); // stores the plan in today's format first
+    read.length = 0;
+    await svc.handle('getWorkspace', ctx('ana'), {});
+    await svc.handle('getWorkspace', ctx('pia'), {});
+    await svc.handle('issuePlan', { ...ctx('anyone'), issueId: '100' }, {});
+    expect(read).not.toContain('history');
+    await svc.handle('getWorkspace', ctx('max'), {});
+    expect(read).toContain('history');
+  });
+
+  it('refuses a save when a slower save from the same revision took an expired claim', async () => {
+    const base = liveStore();
+    // Another save claimed plan-rev:4 over a minute ago and stored revision 4; its claim has expired.
+    const store = { ...base, claim: async k => { await base.set('plan', { ...(await base.get('plan')), rev: 4 }); return base.claim(k); } };
+    const res = await createService({ store, jira: null, today: () => TODAY }).handle('apply', ctx('max'), { op: { kind: 'note', p: 0, text: 'hi' } });
+    expect(res.code).toBe('stale');
+    expect((await base.get('plan')).notes[0]).toBeUndefined();
+  });
+
+  it('drops private time, time off and tasks added here that ended before the history window, at refresh', async () => {
+    const store = await jiraStore(), day = '2027-06-01';
+    await setGeneral(store, { historyMonths: 1, planStart: '2027-01-04' });
+    const M = createModel(await store.get('settings'), day), recent = M.cal.dayIndex('2027-05-20') * M.spd, plan = await store.get('plan');
+    plan.privateTime = [{ id: 'old', who: 0, start: 0, len: 1, name: 'Old' }, { id: 'new', who: 0, start: recent, len: 1, name: 'New' }];
+    plan.leave = [{ who: 0, start: 2, len: 2 }, { who: 0, start: recent + 2, len: 2 }];
+    plan.tasks.push({ id: 'u-old', p: 0, s: 1, type: 1, name: 'Done long ago', work: 2, buffer: 0, rank: 5, deps: [], ready: 0, started: { who: 0, start: 4 }, actual: 2 });
+    await store.set('plan', plan);
+    const jira = { search: async () => ({ issues: [], isLast: true }) };
+    expect((await createService({ store, jira, today: () => day }).handle('refresh', ctx('max'), {})).error).toBeUndefined();
+    const after = await store.get('plan');
+    expect([after.privateTime.map(b => b.id), after.leave.map(l => l.start), after.tasks.map(t => t.id)]).toEqual([['new'], [recent + 2], ['t1']]);
+  });
+
+  it('still refreshes when another Jira project is refused, and leaves it out of the 5-minute check', async () => {
+    const store = await jiraStore(), plan = await store.get('plan'), now = Date.parse('2026-11-26T10:00:00Z');
+    await setGeneral(store, { loadProjects: 'GONE' });
+    await store.set('plan', { ...plan, refreshedAt: '2026-11-26T09:50:00Z' });
+    const queries = [], jira = { search: async ({ jql }) => { queries.push(jql); if (jql.includes('GONE')) throw new Error('HTTP 400'); return { issues: [], isLast: true }; } };
+    const svc = createService({ store, jira, today: () => TODAY });
+    expect(await svc.autoRefresh(now)).toEqual({ skipped: true });
+    expect(queries).toEqual(['project in ("PA") AND updated >= -11m']);
+    expect((await svc.handle('refresh', ctx('max'), {})).error).toBeUndefined();
+    expect((await store.get('plan')).external).toEqual([]);
+  });
+
+  it('lets only Jira admins un-archive a connected project', async () => {
+    const store = await jiraStore(), st = await store.get('settings');
+    st.projects[0].archived = true;
+    await store.set('settings', st);
+    const svc = createService({ store, jira: null, today: () => TODAY });
+    const s = (await svc.handle('getSettings', ctx('max'), {})).settings, back = { ...s, projects: s.projects.map((p, i) => (i ? p : { ...p, archived: false })) };
+    expect((await svc.handle('saveSettings', ctx('max'), { settings: back })).error).toMatch(/Only Jira administrators/);
+  });
+
+  it('measures no work logs when too many issues have time logged, and tries again the next day', async () => {
+    const store = await jiraStore(), st = await store.get('settings');
+    st.projects[0].load = 'auto';
+    await store.set('settings', st);
+    let n = 0, runs = 0, fetched = 0;
+    const search = async b => {
+      if (!b.jql.includes('worklogDate')) return { issues: [], isLast: true };
+      if (!b.nextPageToken) runs++;
+      return { issues: Array.from({ length: 100 }, () => ({ id: String(++n), key: 'PA-' + n, fields: { project: { key: 'PA' } } })), isLast: false, nextPageToken: 'next' };
+    };
+    const run = (day, time) => createService({ store, jira: { search, worklogs: async () => (fetched++, []) }, today: () => day }).autoRefresh(Date.parse(day + 'T' + time + 'Z'));
+    await run('2026-11-26', '10:00:00');
+    await run('2026-11-26', '10:05:00');
+    expect([runs, fetched]).toEqual([1, 0]);
+    await run('2026-11-27', '10:00:00');
+    expect(runs).toBe(2);
+  });
+
+  it('gives two teams added at the same moment different ids', async () => {
+    const store = liveStore(), svc = createService({ store, jira: null, today: () => TODAY });
+    await store.claim('team-id:t1'); // another admin is adding a team right now
+    expect((await svc.handle('addTeam', ctx('max', true), { name: 'Ops' })).teams.map(t => t.id)).toEqual(['t0', 't2']);
   });
 });
 

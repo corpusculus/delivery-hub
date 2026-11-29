@@ -19,7 +19,7 @@ export function planSync(items, cloud) {
   for (const it of items) {
     const c = byId.get(it.id);
     if (!c) { if (it.open) out.create.push(it); continue; } // closed before it was ever copied: nothing to do
-    if (c.summary !== it.title) out.update.push({ key: c.key, item: it });
+    if (c.summary !== it.title.slice(0, 250)) out.update.push({ key: c.key, item: it });
     if (!it.open && !c.done) out.closeCloud.push({ key: c.key, item: it });
     // Done in Cloud: close the original, unless someone changed it after (e.g. reopened it). Then a person decides.
     if (it.open && c.done) (Date.parse(it.changed) <= Date.parse(c.resolved) ? out.closeSource : out.conflicts).push({ key: c.key, item: it });

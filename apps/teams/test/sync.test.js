@@ -22,6 +22,8 @@ it('copies new open tasks once, keeps titles current, and closes on whichever si
   expect(plan.closeCloud.map(x => x.key)).toEqual(['C-4']);
   expect(plan.closeSource.map(x => x.item.id)).toEqual(['5']);
   expect(plan.conflicts.map(x => x.key)).toEqual(['C-6']);
+  const long = 'x'.repeat(300); // Jira keeps the first 250 characters
+  expect(planSync([item('8', { title: long })], [cloud('C-8', '8', { summary: long.slice(0, 250) })]).update).toEqual([]);
 });
 
 it('turns JFrog releases into released Jira versions once, and sets Fix version on the tasks of the tickets they fix', () => {
