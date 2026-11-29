@@ -218,7 +218,7 @@ export function createService({ store, jira, appJira = jira }) {
       const results = await pool(items, 5, async item => {
         if (!/^\d+$/.test(String(item.id))) throw new UserError('Not a Jira issue.');
         for (const d of [item.start, item.due]) if (d != null && !isIso(d)) throw new UserError('Dates must be YYYY-MM-DD.');
-        if (JSON.stringify(item.property ?? null).length > 30000) throw new UserError('Too much planning data on one issue.');
+        if (bytes(item.property ?? null) > 30000) throw new UserError('Too much planning data on one issue.');
         const fields = { duedate: item.due ?? null };
         if (item.name != null) { if (!String(item.name).trim()) throw new UserError('A task needs a name.'); fields.summary = String(item.name).slice(0, 255); }
         if (settings.startField) fields[settings.startField] = item.start ?? null;
