@@ -114,10 +114,13 @@ async function load(quiet = false) {
   } catch (e) { if (!quiet) fatal(e.message); }
 }
 // The backend refreshes from Jira every 5 minutes; pick that up without a manual reload, but never under an open dialog.
-setInterval(() => { if (booted && document.visibilityState === 'visible' && location.hash !== '#settings' && !$('modal').open && !busy) load(true); }, 5 * 60 * 1000);
+const inPlanner = () => location.hash !== '#settings' && location.hash !== '#sap';
+setInterval(() => { if (booted && document.visibilityState === 'visible' && inPlanner() && !$('modal').open && !busy) load(true); }, 5 * 60 * 1000);
 function gate(isAdmin) {
   document.querySelector('nav.tabs').hidden = document.querySelector('.hero').hidden = true;
-  $('view').innerHTML = '<div class="gate"><h1>You are not on a team yet</h1><p class="sub">' + (isAdmin ? 'Open Delivery Hub Teams settings (Jira settings → Apps) to add yourself and your team.' : 'Ask a Jira administrator to add you in Delivery Hub Teams settings.') + '</p></div>';
+  // The SAP person is often on no team; the export page itself checks access.
+  $('view').innerHTML = '<div class="gate"><h1>You are not on a team yet</h1><p class="sub">' + (isAdmin ? 'Open Delivery Hub Teams settings (Jira settings → Apps) to add yourself and your team.' : 'Ask a Jira administrator to add you in Delivery Hub Teams settings.') + '</p><p><button type="button" id="gateSap">Open the SAP export</button></p></div>';
+  $('gateSap').onclick = () => { location.hash = 'sap'; };
 }
 function fatal(msg) { $('view').innerHTML = '<div class="error-panel"><b>The plan could not be loaded.</b><br>' + esc(msg) + '</div>'; }
 
@@ -169,6 +172,7 @@ function render() {
   $('identity').hidden = me.demo; $('identity').textContent = me.demo ? '' : me.name + ' · ' + { member: 'Team member', team: 'Team manager', pm: 'Project manager' }[role];
   $('refresh').hidden = me.demo || role !== 'team';
   $('settingsLink').hidden = !isLocal && (me.demo || role !== 'team');
+  $('sapLink').hidden = !isLocal && (me.demo || role === 'member'); // team and project managers; the SAP person also opens it from the no-team page
   $('reset').hidden = !(me.demo && role === 'team');
   $('footnote').textContent = me.demo ? 'Demo portfolio · Fictional data · Switch to live mode in Delivery Hub Teams settings' : 'Live plan · ' + (state.refreshedAt ? 'Jira refreshed ' + new Date(state.refreshedAt).toLocaleString('en-GB') : 'Not refreshed from Jira yet') + (state.unmapped.length && role === 'team' ? ' · ' + state.unmapped.length + ' Jira issues need mapping (see settings)' : '');
   $('simulate').hidden = !(role === 'team' && ['home', 'queue', 'schedule', 'coverage', 'capacity'].includes(tab) || personal && ['home', 'sheet', 'schedule'].includes(tab));
@@ -537,8 +541,9 @@ $('whatIf').onclick = () => { scenario = replay([]); render(); announce('What-if
 $('otherChanges').onclick = () => changeForm({ kind: 'leave', ...(role === 'member' ? { who: member } : {}) });
 $('reset').onclick = () => modal('Reset sample plan?', '<p>This restores the original assignments and time off and removes the changes you applied to the demo. For Jira administrators it also restores the demo settings, with every feature set up.</p><div class="actions"><button data-dismiss>Cancel</button><button id="confirmReset" class="primary">Reset demo</button></div>');
 $('settingsLink').onclick = () => { location.hash = 'settings'; };
+$('sapLink').onclick = () => { location.hash = 'sap'; };
 // Back from settings (same page, no reload): people, projects or the team may have changed, so drop what indexes into them and read the plan again.
-addEventListener('hashchange', () => { if (location.hash !== '#settings') { scenario = null; personFilter = 'all'; filter = 'all'; load(); } });
+addEventListener('hashchange', () => { if (inPlanner()) { scenario = null; personFilter = 'all'; filter = 'all'; load(); } });
 $('refresh').onclick = async () => {
   $('refresh').disabled = true; announce('Reading Jira…');
   try { useWorkspace(await call('refresh', { range: periodRange() })); render(); announce('Refreshed from Jira.' + (state.unmapped.length ? ' ' + state.unmapped.length + ' issues need mapping in Delivery Hub Teams settings.' : '')); }

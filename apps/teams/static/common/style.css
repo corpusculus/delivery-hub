@@ -439,6 +439,10 @@ details.explain{margin:-12px 4px 22px;color:var(--muted);font-size:12px}
 details.explain summary{cursor:pointer;font-weight:600}
 /* Settings open inside the planner page (#settings): the header stays and only what is below it is swapped */
 .in-settings :is(nav.tabs,main:not(#settingsMain),#roleBox,#memberPreview,#identity,#refresh,#settingsLink),body:not(.in-settings) :is(#settingsMain,.only-settings),body:not(.in-settings):not(.settings) #plannerLink{display:none}
+/* The SAP export opens the same way (#sap) */
+.in-sap :is(nav.tabs,main:not(#sapMain),#roleBox,#memberPreview,#identity,#refresh,#settingsLink,#sapLink,#teamPick),body:not(.in-sap) #sapMain{display:none}
+#sapMain .data input{width:100%;min-width:90px}
+#sapMain details{margin:0 0 12px}#sapMain summary{cursor:pointer;padding:6px 0}
 /* Report column chart: one column per day or week; heights come from flex ratios against the tallest column */
 .cols{display:flex;gap:8px;height:210px}
 .col{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px;font-size:12px;font-variant-numeric:tabular-nums}

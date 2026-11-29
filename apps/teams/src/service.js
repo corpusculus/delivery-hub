@@ -9,6 +9,7 @@ import { sampleSettings, sampleState, liveSettings, sampleReleases, sampleSync }
 import { validateSettings } from './shared/validate.js';
 import { mapIssues, historyFromIssues, mergeTasks, issueFields, projectOf, splitFields, matchValues, ignored } from './shared/jira-map.js';
 import { pastMonths, LOAD_MONTHS } from './shared/capacity.js';
+import { period, defaultPeriod, validateSap, buildTimesheets, snapshotOf, changesSince } from './shared/timesheet.js';
 
 const MEMBER_OPS = new Set(['start', 'log', 'deleteLog', 'releasePrivate', 'releaseLeave', 'requestLeave', 'cancelRequest', 'draft']);
 const MEMBER_DRAFTS = new Set(['private', 'leave', 'pause', 'resume', 'estimate', 'finish', 'revise']);
@@ -748,7 +749,7 @@ function createTeamService({ store, jira, today }) {
     if (!Object.hasOwn(api, name)) return { error: 'Unknown request.' };
     return guard(name, () => api[name]({ ...ctx, today: pickDay(payload?.today, today()) }, payload ?? {}));
   }
-  return { ...api, handle, autoRefresh, memberOf, manages };
+  return { ...api, handle, autoRefresh, memberOf, manages, settingsOf };
 }
 
 async function guard(name, fn) {
@@ -812,8 +813,132 @@ export function createService({ store, jira, today = utcToday }) {
       const open = seen.filter(t => t.as), id = open.some(t => t.id === payload.team) ? payload.team : (open.find(t => t.as === 'member') ?? open[0] ?? list[0]).id;
       const ws = await team(id).handle('getWorkspace', ctx, payload);
       return ws.error ? ws : { ...ws, team: id, teams: open.map(({ id, name }) => ({ id, name })) };
+    },
+
+    // ---- SAP timesheet export: company-wide, across every live team (docs/plans/2026-11-29-sap-timesheet-export-design.md) ----
+    /** Settings, and the timesheets of a period ('YYYY-MM-A' or 'YYYY-MM-B'; default: the latest one to export). */
+    async getSap(ctx, payload) {
+      const day = pickDay(payload.today, today()), sap = await sapSettings(), live = await liveTeams(), access = await sapAccess(ctx, sap, live);
+      const p = payload.period ? period(payload.period) : defaultPeriod(day);
+      const base = { access: access.exporter ? 'export' : 'view', admin: access.admin, rules: sap.rules, exportGroup: sap.exportGroup, period: p, today: day };
+      if (!live.length || !jira) return { ...base, sheets: [], problems: [], exported: null, notLive: true };
+      const built = await sapBuild(sap, live, p, access), sent = await store.get('sap-export:' + p.key);
+      // Changes are for the SAP person; a project manager's merged "Time off" rows would all look changed.
+      return { ...base, ...built, exported: sent ? { at: sent.at, changes: access.exporter ? changesSince(sent.cells, built.sheets) : [] } : null };
+    },
+    /** Cost center rules (exporters) and the export group (Jira admins). Each rule's JQL is checked by Jira first. */
+    async saveSap(ctx, payload) {
+      const sap = await sapSettings(), access = await sapAccess(ctx, sap, await liveTeams());
+      if (!access.exporter) throw new UserError('Only the SAP export group and Jira administrators can change the cost center rules.');
+      const next = validateSap({ rules: payload.rules, exportGroup: access.admin ? payload.exportGroup : sap.exportGroup });
+      if (jira && next.rules.length) {
+        const { queries = [] } = await jira.parseJql(next.rules.map(r => r.jql));
+        queries.forEach((q, i) => { if (q.errors?.length) throw new UserError(next.rules[i].name + ': ' + q.errors[0]); });
+      }
+      await store.set('sap', { ...sap, ...next });
+      return { rules: next.rules, exportGroup: next.exportGroup };
+    },
+    /** The timesheets to send to SAP. What is returned is stored, so later changes to the period can be listed. */
+    async exportSap(ctx, payload) {
+      const sap = await sapSettings(), live = await liveTeams(), access = await sapAccess(ctx, sap, live);
+      if (!access.exporter) throw new UserError('Only the SAP export group and Jira administrators can export to SAP.');
+      if (!live.length || !jira) throw new UserError('The SAP export reads Jira work logs, so it needs at least one live team.');
+      const p = period(payload.period), built = await sapBuild(sap, live, p, access);
+      // shortcut: one storage key per period holds every person's cells; past ~300 people it nears the 240 KB limit, then split it by person.
+      await store.set('sap-export:' + p.key, { at: new Date().toISOString(), by: ctx.accountId, cells: snapshotOf(built.sheets) });
+      return { period: p, ...built };
     }
   };
+
+  // ---- SAP export helpers ----
+  const SAP_ISSUES = 2000; // issues with time logged in one half-month period that one request reads
+  const sapSettings = async () => (await store.get('sap')) ?? { rules: [], exportGroup: '' };
+  const liveTeams = async () => (await Promise.all((await teams()).map(t => team(t.id).settingsOf()))).filter(s => !s.demo);
+  const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
+
+  /**
+   * What the caller may do with the SAP export. Exporters (Jira admins and the export group) see everyone: visible is null.
+   * Team managers and project managers see their teams' people: visible maps accountId → hide the reason for time off (project managers only).
+   */
+  async function sapAccess(ctx, sap, live) {
+    const admin = await ctx.isAdmin();
+    const exporter = admin || (!!sap.exportGroup && !!jira && (await jira.myGroups()).includes(sap.exportGroup));
+    if (exporter) return { admin, exporter, visible: null };
+    const visible = new Map();
+    for (const s of live) {
+      const me = s.people.find(p => p.accountId === ctx.accountId && !p.archived);
+      if (me?.access !== 'team' && me?.access !== 'pm') continue;
+      for (const p of s.people) if (p.accountId && !p.archived) visible.set(p.accountId, (visible.get(p.accountId) ?? true) && me.access === 'pm');
+    }
+    if (!visible.size) throw new UserError('The SAP export is for the SAP export group, Jira administrators, team managers and project managers.');
+    return { admin, exporter, visible };
+  }
+
+  /** Every page of a search; refuses past `cap` issues rather than export a partial period. */
+  async function searchCapped(jql, fields, cap, tooMany) {
+    const out = [];
+    let nextPageToken;
+    do {
+      const page = await jira.search({ jql, fields, maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
+      out.push(...page.issues);
+      if (out.length > cap) throw new UserError(tooMany);
+      nextPageToken = page.isLast ? undefined : page.nextPageToken;
+    } while (nextPageToken);
+    return out;
+  }
+
+  /** Jira work logs in the period, by `authors` (null: by anyone). Logs on a team's time-off issues carry the leave reason. */
+  async function sapLogs(live, p, authors) {
+    const absence = new Map();
+    for (const s of live) for (const r of ['', ...LEAVE_REASONS]) { const k = absenceIssue(s.general, r); if (k && !absence.has(k)) absence.set(k, r); }
+    const range = 'worklogDate >= "' + p.from + '" AND worklogDate <= "' + p.to + '"';
+    const queries = authors ? chunks(authors, 50).map(ids => 'worklogAuthor in (' + ids.map(id => '"' + id + '"').join(',') + ') AND ' + range) : [range];
+    const tooMany = 'More than ' + SAP_ISSUES + ' issues have time logged from ' + p.from + ' to ' + p.to + '. The SAP export cannot read that many in one go yet.';
+    const issues = new Map();
+    for (const jql of queries) for (const issue of await searchCapped(jql, ['worklog'], SAP_ISSUES, tooMany)) issues.set(issue.id, issue);
+    if (issues.size > SAP_ISSUES) throw new UserError(tooMany);
+    const who = authors && new Set(authors), names = new Map(), logs = [], after = Date.parse(p.from) - DAY_MS, before = Date.parse(p.to) + 2 * DAY_MS;
+    const list = [...issues.values()];
+    // shortcut: one request per issue with more than 20 work logs, 8 at a time, as jiraWorklogs does; use /worklog/updated if a period outgrows the 25 s limit.
+    for (let i = 0; i < list.length; i += 8) await Promise.all(list.slice(i, i + 8).map(async issue => {
+      const inline = issue.fields?.worklog, all = inline?.worklogs && inline.total <= inline.worklogs.length ? inline.worklogs : await jira.worklogs(issue.id, after, before);
+      for (const w of all) {
+        const accountId = w.author?.accountId, date = String(w.started).slice(0, 10);
+        if (!accountId || date < p.from || date > p.to || (who && !who.has(accountId))) continue;
+        names.set(accountId, w.author.displayName ?? accountId);
+        logs.push({ accountId, issueKey: issue.key, date, minutes: Math.round(w.timeSpentSeconds / 60), reason: absence.has(issue.key) ? absence.get(issue.key) : null });
+      }
+    }));
+    return { logs, names };
+  }
+
+  /** { issueKey: [indexes of the rules whose JQL finds it] }. */
+  async function sapMatches(rules, keys) {
+    const matches = {};
+    for (const [i, r] of rules.entries()) for (const part of chunks(keys, 100)) {
+      let found;
+      try { found = await searchCapped('(' + r.jql + ') AND key in (' + part.join(',') + ')', ['summary'], 100, ''); }
+      catch (e) { throw new UserError('Cost center rule "' + r.name + '": Jira could not run its search. ' + (e instanceof UserError ? e.message : '')); }
+      for (const issue of found) (matches[issue.key] ??= []).push(i);
+    }
+    return matches;
+  }
+
+  /** People with their working hours: team members first (the first team that lists them), then anyone else who logged time. */
+  function sapPeople(live, names) {
+    const people = new Map();
+    for (const s of live) for (const p of s.people) if (p.accountId && !p.archived && !people.has(p.accountId))
+      people.set(p.accountId, { accountId: p.accountId, name: p.name, hoursPerDay: p.hoursPerDay ?? s.general.workdayHours, days: p.days ?? [0, 1, 2, 3, 4], holidays: s.holidays ?? [], inTeam: true });
+    for (const [accountId, name] of names) if (!people.has(accountId)) people.set(accountId, { accountId, name, hoursPerDay: 8, days: [0, 1, 2, 3, 4], holidays: [], inTeam: false });
+    return [...people.values()];
+  }
+
+  async function sapBuild(sap, live, p, access) {
+    const { logs, names } = await sapLogs(live, p, access.visible ? [...access.visible.keys()] : null);
+    const matches = await sapMatches(sap.rules, [...new Set(logs.filter(l => l.reason == null).map(l => l.issueKey))]);
+    const people = sapPeople(live, names).filter(x => !access.visible || access.visible.has(x.accountId)).map(x => ({ ...x, hideReason: access.visible?.get(x.accountId) ?? false }));
+    return buildTimesheets({ logs, rules: sap.rules, matches, people, period: p });
+  }
 
   async function handle(name, ctx, payload = {}) {
     if (Object.hasOwn(routes, name)) return guard(name, () => routes[name](ctx, payload ?? {}));
