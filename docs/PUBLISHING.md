@@ -67,6 +67,8 @@ Anyone can then find and install it. Atlassian reviews it first (they aim for ab
 5. **Fill in the policy links and the Privacy & Security tab:** privacy policy, end-user terms (Atlassian has a
    standard customizable agreement), support contact, documentation. The apps run only on Atlassian (*Runs on Atlassian*):
    data stays in Forge storage and Jira, with no outside servers, analytics or tracking.
+   Exception: Projects has a web trigger (`pm-planner-import`, for imports from outside Jira), so Forge marks it *not*
+   eligible for Runs on Atlassian; `forge eligibility` shows this. Explain it in the listing, or remove the trigger to qualify.
    https://developer.atlassian.com/platform/marketplace/security-privacy-tab/
 6. **Explain every permission (scope).** Reviewers ask why each one is needed (see the table below).
 7. **Submit for review** in the partner portal, answer reviewer questions, fix and resubmit until approved. Then install
