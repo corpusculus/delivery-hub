@@ -15,7 +15,7 @@ import { parseCsv, toCsv, tableOf, parseTable, parseRecords } from '../../src/io
 import { toXlsx, readXlsx } from '../../src/io/xlsx.js';
 import { importCommand, backupOf, restoreCommand } from '../../src/io/outline.js';
 import { demoOutline } from '../../src/demo.js';
-import { payloadFromTable, MAX_RECORDS } from '../../src/ingest.js';
+import { payloadFromTable, checkHours, mergeHours, MAX_RECORDS } from '../../src/ingest.js';
 import { createChart, COLUMNS, GROUPS, parsePredecessors, formatDays, linkText } from './gantt.js';
 import { parseDuration } from '../../src/scheduler/calendar.js';
 import { saveAll } from '../../src/save.js';
@@ -659,7 +659,9 @@ async function importExternal() {
   if (S.scenario || changeCount(S.pending)) return toast('Save or undo your changes first.', 'error');
   const text = await pickFile('.json,.csv,.txt');
   if (text == null) return;
-  const data = /^\s*\{/.test(text) ? JSON.parse(text) : payloadFromTable(parseRecords(text)), items = data.workItems ?? [], hours = data.hours ?? [];
+  const data = /^\s*\{/.test(text) ? JSON.parse(text) : payloadFromTable(parseRecords(text)), items = data.workItems ?? [];
+  // Added up over the whole file: the server adds up rows of one person, day and issue only within one request.
+  const hours = mergeHours((data.hours ?? []).map(checkHours));
   const c = await dialog('Import work items and charged hours', '<p>' + (items.length ? '<b>' + items.length + '</b> work items set the progress of the Jira issues they name. ' : '') +
     (hours.length ? '<b>' + hours.length + '</b> rows of charged hours become worklogs on those issues, logged by the app. ' : '') +
     'Only issues of this project are touched, and Jira is updated right away. Importing the same file again changes nothing.</p>', [['cancel', 'Cancel'], ['ok', 'Import', true]]);

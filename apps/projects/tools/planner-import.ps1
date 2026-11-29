@@ -52,10 +52,17 @@ if ($TfsUrl) {
 }
 
 if ($HoursCsv) {
+  # Rows without a Ref are one worklog per issue, person and day. The app adds them up only within one batch, so add them up here.
+  $byDay = [ordered]@{}; $read = 0
   foreach ($row in Import-Csv -Path $HoursCsv -Delimiter $HoursDelimiter) {
-    $hours += [ordered]@{ issue = $row.Issue; person = $row.Person; date = $row.Date; hours = $row.Hours; ref = $row.Ref; note = $row.Note }
+    $read++; $r = [ordered]@{ issue = $row.Issue; person = $row.Person; date = $row.Date; hours = $row.Hours; ref = $row.Ref; note = $row.Note }; $h = 0.0
+    $number = [double]::TryParse(("$($row.Hours)".Trim() -replace ',', '.'), [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$h)
+    if ("$($row.Ref)".Trim() -or -not $number) { $hours += $r; continue } # with a Ref, or hours the app will explain are wrong
+    $k = "$($row.Issue)".Trim().ToUpper() + '|' + "$($row.Person)".Trim().ToLower() + '|' + "$($row.Date)".Trim()
+    if ($byDay.Contains($k)) { $byDay[$k]['hours'] += $h } else { $r['hours'] = $h; $byDay[$k] = $r }
   }
-  Write-Host "$($hours.Count) rows of charged hours read."
+  $hours += @($byDay.Values)
+  Write-Host "$read rows of charged hours read, $($hours.Count) worklogs to send."
 }
 
 if ($OutFile) {

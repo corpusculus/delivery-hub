@@ -12,29 +12,43 @@ const text = (v, n) => String(v ?? '').trim().slice(0, n);
 const num = v => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
 const group = (list, by) => { const m = new Map(); for (const x of list) m.set(by(x), [...(m.get(by(x)) ?? []), x]); return m; };
 
+const fail = m => { throw new UserError(m); };
+const issueKey = (r, what) => { const k = text(r?.issue, 40).toUpperCase(); if (!KEY.test(k)) fail(what + ': "' + k + '" is not a Jira key like KAN-12.'); return k; };
+
+/** Checked copy of one row of charged hours (`i` from 0): { issue, person, date, hours, ref, note }. */
+export function checkHours(r, i) {
+  const h = num(r?.hours), date = text(r?.date, 10), what = 'Hours row ' + (i + 1);
+  if (!(h > 0 && h <= 24)) fail(what + ': hours are more than 0 and at most 24.');
+  if (!ISO.test(date) || Number.isNaN(Date.parse(date))) fail(what + ': the date must be YYYY-MM-DD.');
+  if (!text(r.person, 128)) fail(what + ': say who charged the hours.');
+  return { issue: issueKey(r, what), person: text(r.person, 128), date, hours: h, ref: text(r.ref, 80), note: text(r.note, 300) };
+}
+
+/** Checked rows without their own ref are one worklog per person, day and issue: their hours are added up. Run it over all rows before splitting them into requests. */
+export function mergeHours(hours) {
+  const merged = new Map();
+  for (const r of hours) {
+    const ref = r.ref || r.person.toLowerCase() + '|' + r.date, k = r.issue + '|' + ref, m = merged.get(k);
+    merged.set(k, m && !r.ref ? { ...m, hours: m.hours + r.hours } : { ...r, ref });
+  }
+  return [...merged.values()];
+}
+
 /** Checked copy of an import: { source, workItems: [{ issue, id, state, progress, completed, remaining }], hours: [{ issue, person, date, hours, ref, note }] }. */
 export function checkPayload(p) {
-  const fail = m => { throw new UserError(m); };
   if (!p || typeof p !== 'object') fail('Send a JSON object with "workItems" and/or "hours".');
   const items = Array.isArray(p.workItems) ? p.workItems : [], hours = Array.isArray(p.hours) ? p.hours : [];
   if (!items.length && !hours.length) fail('Nothing to import: "workItems" and "hours" are both empty.');
   if (items.length + hours.length > MAX_RECORDS) fail('Send at most ' + MAX_RECORDS + ' records at a time.');
-  const issue = (r, what) => { const k = text(r?.issue, 40).toUpperCase(); if (!KEY.test(k)) fail(what + ': "' + k + '" is not a Jira key like KAN-12.'); return k; };
   return {
     source: text(p.source, 40) || 'import',
     workItems: items.map((r, i) => {
       const progress = num(r.progress), completed = num(r.completed), remaining = num(r.remaining), what = 'Work item ' + (i + 1);
       if (progress != null && !(progress >= 0 && progress <= 100)) fail(what + ': progress is 0 to 100.');
       if ([completed, remaining].some(v => v != null && !(v >= 0))) fail(what + ': completed and remaining work are zero or more.');
-      return { issue: issue(r, what), id: text(r.id, 40), state: text(r.state, 40), progress, completed, remaining };
+      return { issue: issueKey(r, what), id: text(r.id, 40), state: text(r.state, 40), progress, completed, remaining };
     }),
-    hours: hours.map((r, i) => {
-      const h = num(r.hours), date = text(r.date, 10), what = 'Hours row ' + (i + 1);
-      if (!(h > 0 && h <= 24)) fail(what + ': hours are more than 0 and at most 24.');
-      if (!ISO.test(date) || Number.isNaN(Date.parse(date))) fail(what + ': the date must be YYYY-MM-DD.');
-      if (!text(r.person, 128)) fail(what + ': say who charged the hours.');
-      return { issue: issue(r, what), person: text(r.person, 128), date, hours: h, ref: text(r.ref, 80), note: text(r.note, 300) };
-    })
+    hours: hours.map(checkHours)
   };
 }
 
@@ -106,15 +120,8 @@ export async function importExternal({ jira, store, resources, payload, projectI
     out.progress.updated++;
   }
 
-  // Rows without their own ref are one worklog per person, day and issue.
-  const merged = new Map();
-  for (const r of p.hours) {
-    if (!byKey.has(r.issue)) continue;
-    const ref = r.ref || r.person.toLowerCase() + '|' + r.date, k = r.issue + '|' + ref, m = merged.get(k);
-    merged.set(k, m && !r.ref ? { ...m, hours: m.hours + r.hours } : { ...r, ref });
-  }
   const who = people(jira, resources);
-  for (const [k, recs] of group([...merged.values()], r => r.issue)) {
+  for (const [k, recs] of group(mergeHours(p.hours.filter(r => byKey.has(r.issue))), r => r.issue)) {
     const issue = byKey.get(k), existing = new Map();
     for (const w of await jira.worklogs(String(issue.id))) { const v = w.properties?.find(x => x.key === PROPERTY)?.value; if (v?.ref) existing.set(v.source + '|' + v.ref, w); }
     for (const r of recs) {

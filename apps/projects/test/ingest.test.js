@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { createFakeJira } from '../src/fake-jira.js';
 import { createService } from '../src/service.js';
 import { demoJira, demoOrg, DEMO_PROJECT } from '../src/demo.js';
-import { payloadFromTable, progressOf, checkPayload } from '../src/ingest.js';
+import { payloadFromTable, progressOf, checkPayload, checkHours, mergeHours, MAX_RECORDS } from '../src/ingest.js';
 import { parseRecords } from '../src/io/csv.js';
 
 function setup({ fail } = {}) {
@@ -50,6 +50,17 @@ describe('imports from TFS and a time-charging tool', () => {
     expect(perIssue).not.toHaveBeenCalled();
     const mine = actuals.filter(a => a.issueId === data.issues.find(i => i.key === design).id && a.date >= '2026-11-20');
     expect(mine.map(a => [a.accountId, a.minutes])).toEqual(expect.arrayContaining([['u3', 420], ['app', 300]]));
+  });
+
+  it('adds up rows of one person, day and issue across the whole file, not per request', async () => {
+    const { data, call, key } = setup(), design = key('Network model design'), isoDay = i => '2026-10-' + String(i + 1).padStart(2, '0');
+    const rows = [...Array.from({ length: 49 }, (_, i) => ({ issue: design, person: 'Ivana Kovač', date: i < 25 ? isoDay(i) : '2026-09-' + String(i - 24).padStart(2, '0'), hours: 1 })),
+      { issue: design, person: 'Luka Novak', date: '2026-11-02', hours: '3' }, { issue: design.toLowerCase(), person: ' luka novak ', date: '2026-11-02', hours: '2,0' }];
+    const hours = mergeHours(rows.map(checkHours));
+    expect(hours).toHaveLength(50);
+    for (let i = 0; i < hours.length; i += MAX_RECORDS) await call('importExternal', { payload: { source: 'file', hours: hours.slice(i, i + MAX_RECORDS) } });
+    const logs = data.issues.find(i => i.key === design).worklogs.filter(w => w.started.startsWith('2026-11-02'));
+    expect(logs.map(w => w.timeSpentSeconds)).toEqual([5 * 3600]);
   });
 
   it('moves the plan revision before the first edit, so a call cut short still makes open planners reload', async () => {
