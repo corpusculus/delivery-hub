@@ -387,7 +387,8 @@ function taskCard(t, x, actions, blocker) {
   const status = statusOf(t), owner = who(x.who), expected = effectiveWork(t), done = t.actual ?? spent(t);
   const workLeft = t.actual != null ? 0 : Math.max(0, expected - spent(t)), bufferLeft = t.actual != null ? 0 : Math.max(0, duration(t) - expected);
   const total = Math.max(1, done + workLeft + bufferLeft), pct = n => (100 * n / total).toFixed(1) + '%';
-  const days = Number.isFinite(x.start) ? new Set(Array.from({ length: x.end - x.start }, (_, k) => Math.floor((x.start + k) / spd))).size : 0;
+  // Days actually worked (x.at), so pauses over Fridays or time off are not counted.
+  const days = Number.isFinite(x.start) ? new Set((x.at ?? Array.from({ length: x.end - x.start }, (_, k) => x.start + k)).map(s => Math.floor(s / spd))).size : 0;
   const segments = [[done, 'spent', t.actual != null ? 'Actual' : 'Spent'], [workLeft, 'work', 'Work left'], [bufferLeft, 'buffer', 'Buffer left']];
   const avatar = w => '<span class="avatar">' + esc(who(w).initials) + '</span>';
   const deps = (t.deps ?? []).map(d => state.tasks.find(z => z.id === d)).filter(Boolean);
