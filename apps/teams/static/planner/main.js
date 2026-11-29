@@ -172,7 +172,7 @@ function render() {
   $('identity').hidden = me.demo; $('identity').textContent = me.demo ? '' : me.name + ' · ' + { member: 'Team member', team: 'Team manager', pm: 'Project manager' }[role];
   $('refresh').hidden = me.demo || role !== 'team';
   $('settingsLink').hidden = !isLocal && (me.demo || role !== 'team');
-  $('sapLink').hidden = !isLocal && (me.demo || role === 'member'); // team and project managers; the SAP person also opens it from the no-team page
+  $('sapLink').hidden = role === 'member'; // team and project managers (the demo too: the page says it needs a live team); the SAP person also opens it from the no-team page
   $('reset').hidden = !(me.demo && role === 'team');
   $('footnote').textContent = me.demo ? 'Demo portfolio · Fictional data · Switch to live mode in Delivery Hub Teams settings' : 'Live plan · ' + (state.refreshedAt ? 'Jira refreshed ' + new Date(state.refreshedAt).toLocaleString('en-GB') : 'Not refreshed from Jira yet') + (state.unmapped.length && role === 'team' ? ' · ' + state.unmapped.length + ' Jira issues need mapping (see settings)' : '');
   $('simulate').hidden = !(role === 'team' && ['home', 'queue', 'schedule', 'coverage', 'capacity'].includes(tab) || personal && ['home', 'sheet', 'schedule'].includes(tab));
