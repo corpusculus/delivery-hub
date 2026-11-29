@@ -114,6 +114,7 @@ function render() {
   const capacityPanel = panel('Monthly capacity', 'The Capacity page compares each person’s working hours per month with planned work, other Jira work and monthly support loads.',
     '<div class="grid-form">' +
     field('Target utilization (%)', num('general.targetUtilization', g.targetUtilization ?? 85, 'min="50" max="100" step="1"'), 'Healthy is 50% up to this; above it is stretched. Monthly loads are given out up to it.') +
+    field('Overhead (hours per week)', num('general.overheadHours', g.overheadHours ?? 0, 'min="0" max="' + 5 * g.workdayHours + '" step="1"'), 'Meetings and other time nobody plans. Kept free every week as Reserved time, Fridays first, with each person’s other Jira work and monthly loads.') +
     field('Default monthly load (hours)', num('general.loadDefault', g.loadDefault ?? 40, 'min="0" max="2000" step="1"'), 'For a project measured from logged hours that has none yet.') +
     field('Other Jira projects', text('general.loadProjects', g.loadProjects ?? '', 'placeholder="e.g. OPS, SEC"' + lock), 'Keys, comma-separated. Their open issues assigned to the team count as load, up to the due date. Delivery Hub Teams does not plan them.' + locked, 'full') +
     '</div>');
@@ -131,10 +132,10 @@ function render() {
     '</div><h3>System size levels</h3>' +
     table(['Code', 'Name', 'Multiplier', 'Default'], s.sizes.map((z, i) => [text('sizes.' + i + '.id', z.id, 'maxlength="8"'), text('sizes.' + i + '.name', z.name), num('sizes.' + i + '.multiplier', z.multiplier, 'step="0.05" min="0.1" max="10"'), '<input type="radio" name="defaultSize" aria-label="Default size" data-default-size="' + esc(z.id) + '" ' + (s.defaultSize === z.id ? 'checked' : '') + '>'])) +
     '<button data-add="size">＋ Add size level</button><h3>Complexity factors</h3>' +
-    table(['Factor', 'Multiplier', 'Jira label', 'Jira field', 'Field values'], s.factors.map((f, i) => [text('factors.' + i + '.name', f.name), num('factors.' + i + '.multiplier', f.multiplier, 'step="0.05" min="0.1" max="10"'), text('factors.' + i + '.label', f.label, 'placeholder="optional, e.g. vpn"'),
+    table(['Factor', 'Multiplier', 'Jira label', 'Jira field', 'Field values', 'No Fridays'], s.factors.map((f, i) => [text('factors.' + i + '.name', f.name), num('factors.' + i + '.multiplier', f.multiplier, 'step="0.05" min="0.1" max="10"'), text('factors.' + i + '.label', f.label, 'placeholder="optional, e.g. vpn"'),
       sel('factors.' + i + '.field', [['', 'None'], ...jiraFields.map(x => [x.id, x.name]), ...(f.field && !jiraFields.some(x => x.id === f.field) ? [[f.field, f.field]] : [])], f.field ?? '', 'aria-label="Jira field for ' + esc(f.name) + '" data-rerender'),
-      f.field ? text('factors.' + i + '.fieldValues', f.fieldValues ?? '', 'placeholder="e.g. Alpha, Gamma" aria-label="' + esc(fieldName(f.field)) + ' values"') : ''])) +
-    '<button data-add="factor">＋ Add complexity factor</button><p class="hint">Turn factors on per project below, or per issue: with the Jira label, or when the issue has one of the values in the Jira field (for example the production systems of a System field).</p>');
+      f.field ? text('factors.' + i + '.fieldValues', f.fieldValues ?? '', 'placeholder="e.g. Alpha, Gamma" aria-label="' + esc(fieldName(f.field)) + ' values"') : '', bool('factors.' + i + '.noFriday', f.noFriday, 'Production')])) +
+    '<button data-add="factor">＋ Add complexity factor</button><p class="hint">Turn factors on per project below, or per issue: with the Jira label, or when the issue has one of the values in the Jira field (for example the production systems of a System field). Tick <b>No Fridays</b> for production work: it is never planned on a Friday.</p>');
 
   const systems = panel('Systems', 'The skills a task needs. A Jira component with the same name sets the system of an issue.',
     '<div class="grid-form">' + s.systems.map((n, i) => field('System ' + (i + 1), text('systems.' + i, n))).join('') + '</div><button data-add="system">＋ Add system</button>');
@@ -363,7 +364,7 @@ function finder(target) {
 
 const blank = {
   size: () => ({ id: 'S' + (s.sizes.length + 1), name: 'New size', multiplier: 1 }),
-  factor: () => ({ id: 'f' + crypto.randomUUID().slice(0, 8), name: 'New factor', multiplier: 1.1, label: '', field: '', fieldValues: '' }),
+  factor: () => ({ id: 'f' + crypto.randomUUID().slice(0, 8), name: 'New factor', multiplier: 1.1, label: '', field: '', fieldValues: '', noFriday: false }),
   system: () => 'New system',
   type: () => ({ name: 'New task type', system: 0, baseHours: 8, bufferHours: 4, source: 'relay', hoursPerPoint: 4, issueTypes: '', components: '', labels: '', field: '', fieldValues: '', archived: false }),
   person: () => ({ name: 'New person', role: '', access: 'member', skills: [], accountId: null, pmProjects: [], archived: false, days: [0, 1, 2, 3, 4], hoursPerDay: s.general.workdayHours }),
