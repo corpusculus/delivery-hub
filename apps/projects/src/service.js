@@ -108,6 +108,13 @@ export function createService({ store, jira, appJira = jira }) {
     for (const x of drop) await store.delete(key(ctx, 'scenario:' + x.id));
     return next;
   }
+  /**
+   * "Require approval": people who are not project admins hand in a change request, which a project admin publishes; the background sync may save.
+   * Checked by beginSave and by each write chunk, which can be called without it.
+   */
+  async function needSaveRight(ctx) {
+    if (ctx.accountId !== 'app' && (await settingsOf(ctx)).requireApproval && !(await ctx.canAdmin())) throw new UserError('This project requires approval: submit your changes for approval, and a project admin publishes them.');
+  }
   async function needAdmin(ctx) {
     if (!(await ctx.canAdmin())) throw new UserError('Only administrators of this Jira project can change its planner settings.');
   }
@@ -170,6 +177,7 @@ export function createService({ store, jira, appJira = jira }) {
 
     /** Start a save: only one of two saves from the same revision wins. Returns the new revision the chunks must carry. */
     async beginSave(ctx, { rev }) {
+      await needSaveRight(ctx);
       await checkRev(ctx, rev);
       if (!(await store.claim(key(ctx, 'rev-claim:' + (rev + 1))))) throw new UserError('Someone else is saving this plan right now. Reload and try again.', 'stale');
       await store.set(key(ctx, 'rev'), rev + 1);
@@ -177,7 +185,7 @@ export function createService({ store, jira, appJira = jira }) {
     },
 
     async createIssues(ctx, { rev, items }) {
-      await checkRev(ctx, rev);
+      await Promise.all([checkRev(ctx, rev), needSaveRight(ctx)]);
       if (!Array.isArray(items) || items.length > CHUNK.create) throw new UserError('Create at most ' + CHUNK.create + ' issues at a time.');
       const settings = await settingsOf(ctx), types = await jira.issueTypes(ctx.projectId);
       const typeOf = want => types.find(t => t.id === want) ?? types.find(t => !t.subtask && t.name === 'Task') ?? types.find(t => !t.subtask);
@@ -197,7 +205,7 @@ export function createService({ store, jira, appJira = jira }) {
     },
 
     async updateIssues(ctx, { rev, items }) {
-      await checkRev(ctx, rev);
+      await Promise.all([checkRev(ctx, rev), needSaveRight(ctx)]);
       if (!Array.isArray(items) || items.length > CHUNK.update) throw new UserError('Update at most ' + CHUNK.update + ' issues at a time.');
       // Silent edits are for project admins (and the app); others go straight to a normal edit.
       const [settings, quiet] = await Promise.all([settingsOf(ctx), ctx.accountId === 'app' || ctx.canAdmin()]);
@@ -218,7 +226,7 @@ export function createService({ store, jira, appJira = jira }) {
     },
 
     async linkIssues(ctx, { rev, add = [], remove = [] }) {
-      await checkRev(ctx, rev);
+      await Promise.all([checkRev(ctx, rev), needSaveRight(ctx)]);
       if (add.length + remove.length > CHUNK.link) throw new UserError('Change at most ' + CHUNK.link + ' links at a time.');
       const settings = await settingsOf(ctx), failed = [];
       const removed = await pool(remove, 5, l => jira.deleteLink(String(l.jiraId)));

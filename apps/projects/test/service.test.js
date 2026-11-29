@@ -107,6 +107,14 @@ describe('saving', () => {
     expect(await call('updateIssues', { rev: 0, items: [] })).toMatchObject({ code: 'stale' });
   });
 
+  it('saves of a project that requires approval are for project admins and the background sync', async () => {
+    const { service, ctx, store } = setup(), user = { ...ctx, accountId: 'pm', canAdmin: async () => false };
+    await store.set('p:' + DEMO_PROJECT + ':settings', { ...demoSettings(), requireApproval: true });
+    for (const [name, p] of [['beginSave', { rev: 0 }], ['updateIssues', { rev: 0, items: [] }], ['createIssues', { rev: 0, items: [] }], ['linkIssues', { rev: 0 }]])
+      expect(await service.handle(name, user, p)).toMatchObject({ error: expect.stringMatching(/requires approval/) });
+    expect(await service.handle('beginSave', { ...user, accountId: 'app' }, { rev: 0 })).toEqual({ rev: 1 });
+    expect(await service.handle('beginSave', ctx, { rev: 1 })).toEqual({ rev: 2 });
+  });
   it('reports issues Jira refused and saves the rest', async () => {
     const { call } = setup({ fail: new Set(['10101']) });
     const res = await call('getPlan'), first = res.plan.tasks.find(t => t.id === '10101');
