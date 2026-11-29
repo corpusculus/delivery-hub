@@ -15,14 +15,14 @@ export const LEAVE_REASONS = ['Vacation', 'Sick leave', 'Personal', 'Training', 
 /** Changes a what-if scenario may hold: planning choices, not facts such as a finish or a blocker. */
 export const SCENARIO_KINDS = ['urgent', 'queued', 'rank', 'timing', 'estimate', 'revise', 'extend', 'leave', 'private'];
 /**
- * Utilization counts from a person's slot labels ('work:<p>', 'buffer:<p>', 'protected', 'free', 'away', 'off').
+ * Utilization counts from a person's slot labels ('work:<p>', 'buffer:<p>', 'reserved', 'protected', 'free', 'away', 'off').
  * Planned, private and open time count from slot `from` on: the plan does not keep finished work, so the past would look free.
  * `soFar` is the working slots before slot `until`, to compare with the hours logged.
  */
 export function slotCounts(slots, from, until) {
   const kinds = list => list.map(k => k.split(':')[0]), n = (list, ...want) => list.filter(k => want.includes(k)).length;
   const ahead = kinds(slots.slice(Math.max(0, from))), past = kinds(slots.slice(0, Math.max(0, until)));
-  return { work: n(ahead, 'work', 'buffer'), own: n(ahead, 'protected'), open: n(ahead, 'free'), soFar: n(past, 'work', 'buffer', 'protected', 'free') };
+  return { work: n(ahead, 'work', 'buffer'), own: n(ahead, 'protected'), open: n(ahead, 'free'), soFar: n(past, 'work', 'buffer', 'reserved', 'protected', 'free') };
 }
 /**
  * Agreed dates, per Jira issue. `asked` is the Jira due date (what the project manager asks for), `promised` the Jira Team date

@@ -1212,4 +1212,22 @@ describe('reserved time', () => {
     const { M, state } = setup({}, { reserve: [{ who: 1, week: 0, hours: 8 }] });
     expect(held(M.schedule(state), 1, 0, 10)).toEqual([8, 9]);
   });
+
+  it('shows reserved slots as their own kind, and the PM sees the backup\'s real free time', () => {
+    // Lead away all of week 1; the backup has 16 h of other Jira work to Fri 11 Dec.
+    // 16 h over 10 weekdays = 8 h a week: two 4 h slots on Friday 11 Dec (slots 18, 19).
+    const { M, state } = setup({}, { leave: [{ who: 0, start: 10, len: 10 }], external: [{ key: 'OPS-1', who: 1, hours: 16, to: '2026-12-11' }] });
+    const plan = M.schedule(state), kinds = slotKinds(M, state, plan, 1, 10, 10);
+    expect(kinds.slice(8)).toEqual(['reserved', 'reserved']);
+    expect(kinds.filter(k => k === 'free')).toHaveLength(8);
+    expect(slotCounts(kinds, 0, 10)).toMatchObject({ open: 8, soFar: 10 }); // reserved is working time, not open
+  });
+
+  it('counts overhead on the Capacity page and warns about overfull weeks', () => {
+    const { M, state } = setup({ overheadHours: 40 }, { external: [{ key: 'OPS-1', who: 0, hours: 8, to: '2026-12-04' }] });
+    const c = capacity(M, state, M.schedule(state), '2026-11-30', 2);
+    expect(c.rows[0].months[0].overhead).toBeCloseTo(8); // Mon 30 Nov: two slots of 40 h / 10 slots
+    expect(c.rows[0].months[0].total).toBeCloseTo(8 + 8 / 5); // with a day of the other Jira work
+    expect(c.insights.some(i => /8h more other work than time in the week of 30 Nov/.test(i.text))).toBe(true);
+  });
 });

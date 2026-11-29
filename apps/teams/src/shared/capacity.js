@@ -4,7 +4,7 @@
 /** Hours of standing monthly load are measured over this many complete months of logged time. */
 export const LOAD_MONTHS = 3;
 
-/** One entry per slot from `start`: 'work:<project>', 'buffer:<project>', 'protected', 'away', 'off' or 'free'. */
+/** One entry per slot from `start`: 'work:<project>', 'buffer:<project>', 'reserved', 'protected', 'away', 'off' or 'free'. */
 export function slotKinds(M, state, plan, person, start, count) {
   const end = start + count, slots = Array(count).fill('free');
   const put = (a, b, k) => { for (let i = Math.max(start, a); i < Math.min(b, end); i++) slots[i - start] = k; };
@@ -21,6 +21,7 @@ export function slotKinds(M, state, plan, person, start, count) {
       if (f && t.firstStart == null) put(f.start, f.start + M.duration(t), 'work:' + t.p);
     }
   }
+  for (const s of plan.reserved?.[person] ?? []) if (s >= start && s < end) slots[s - start] = 'reserved';
   // After the tasks: a started task can run across time off or private time, which still wins those slots.
   for (const l of state.leave.filter(l => l.who === person)) put(l.start, l.start + l.len, 'away');
   for (const b of state.privateTime.filter(b => b.who === person)) put(b.start, b.start + b.len, 'protected');
@@ -65,7 +66,8 @@ export function capacity(M, state, plan, today, n) {
   const g = M.settings.general, target = g.targetUtilization ?? 85, h = M.slotH, cal = M.cal, months = monthsFrom(today, n);
   const weekdays = (a, b) => Math.max(0, cal.dayIndex(b) - cal.dayIndex(a, true) + 1);
   const ranges = months.map(m => [Math.max(M.now, cal.dayIndex(m.from, true) * M.spd), (cal.dayIndex(m.to) + 1) * M.spd]);
-  const zero = () => ({ gross: 0, absence: 0, planned: 0, private: 0, other: 0, support: 0 });
+  const zero = () => ({ gross: 0, absence: 0, planned: 0, private: 0, other: 0, support: 0, overhead: 0 });
+  const perSlot = (g.overheadHours ?? 0) / M.weekSlots;
 
   const rows = M.people.map((p, w) => ({ p, w })).filter(x => !x.p.archived).map(({ p, w }) => ({
     w, name: p.name,
@@ -78,12 +80,13 @@ export function capacity(M, state, plan, today, n) {
         if (kind === 'off' || kind === 'away') c.absence += h; // 'off' on a working slot is a public holiday
         else if (kind === 'work' || kind === 'buffer') c.planned += h;
         else if (kind === 'protected') c.private += h;
+        if (kind !== 'off' && kind !== 'away') c.overhead += perSlot;
       });
       return c;
     })
   }));
   const byWho = new Map(rows.map(r => [r.w, r]));
-  const used = c => c.planned + c.private + c.other + c.support;
+  const used = c => c.planned + c.private + c.other + c.support + c.overhead;
 
   // Other Jira work: remaining hours spread over the weekdays from today (or the plan start) to its due date.
   // Without a due date it is provisional and spread over the horizon; overdue work counts on the first day.
@@ -120,12 +123,13 @@ export function capacity(M, state, plan, today, n) {
   }
   const totals = months.map((_, k) => ({
     net: rows.reduce((s, r) => s + r.months[k].net, 0),
-    demand: rows.reduce((s, r) => s + r.months[k].planned + r.months[k].private + r.months[k].other, 0) + loads.reduce((s, l) => s + l.months[k].demand, 0),
+    demand: rows.reduce((s, r) => s + r.months[k].planned + r.months[k].private + r.months[k].other + r.months[k].overhead, 0) + loads.reduce((s, l) => s + l.months[k].demand, 0),
     gap: loads.reduce((s, l) => s + l.months[k].gap, 0)
   }));
   const n0 = state.externalNoEstimate ?? 0;
   const notes = n0 ? [{ tone: 'info', text: n0 + ' other Jira issue' + (n0 === 1 ? ' has' : 's have') + ' no estimate and count as 0h.' }] : [];
-  return { months, target, rows, loads, external, totals, insights: [...insights(M, months, rows, loads, external, totals, target), ...notes] };
+  const overflow = (plan.overflow ?? []).slice(0, 5).map(o => ({ tone: 'warn', text: M.who(o.who).name + ' has ' + o.hours + 'h more other work than time in the week of ' + M.fmt(o.week * M.weekSlots) + '.' }));
+  return { months, target, rows, loads, external, totals, insights: [...insights(M, months, rows, loads, external, totals, target), ...overflow, ...notes] };
 }
 
 const round = x => Math.round(x * 10) / 10;
