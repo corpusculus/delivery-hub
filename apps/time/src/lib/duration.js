@@ -1,5 +1,6 @@
 // Jira-style durations: "2w 1d 3h 30m", decimals allowed ("1.5h"), a plain number means minutes.
-export const DEFAULT_CFG = { hoursPerDay: 8, daysPerWeek: 5 };
+// copyToJira: which time each worklog copies into Jira's own work log (read by the SAP export in Delivery Hub Teams).
+export const DEFAULT_CFG = { hoursPerDay: 8, daysPerWeek: 5, copyToJira: 'worked' };
 
 const unitSeconds = ({ hoursPerDay, daysPerWeek }) => ({
   w: daysPerWeek * hoursPerDay * 3600,

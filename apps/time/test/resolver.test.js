@@ -63,6 +63,9 @@ beforeEach(() => {
     'GET /rest/api/3/app/field/': () => [200, { values: [] }],
     'GET /rest/api/3/issue/': () => [200, { fields: { customfield_1: { originalEstimateSeconds: 7200, remainingEstimateSeconds: 3600 } } }],
     'PUT /rest/api/3/app/field/': () => [204, null],
+    'POST /rest/api/3/issue/1/worklog': () => [201, { id: 900 }],
+    'PUT /rest/api/3/issue/1/worklog/': () => [200, {}],
+    'DELETE /rest/api/3/issue/1/worklog/': () => [204, null],
   };
 });
 
@@ -93,6 +96,7 @@ test('logWork: a failed field update removes the stored worklog so a retry does 
   const res = await run('logWork', { issueId: '1', fieldId: 'customfield_1', timeSpentSeconds: 3600, chargedSeconds: 3600, started: '2026-11-27' });
   assert.ok(res.error);
   assert.equal(store.size, 0);
+  assert.ok(calls.includes('user DELETE /rest/api/3/issue/1/worklog/900?adjustEstimate=leave&notifyUsers=false')); // and its copy in Jira
 });
 
 test('logWork: needs "Work on issues" and stores nothing without it', async () => {
@@ -114,4 +118,57 @@ test('setEstimate: null clears an estimate, undefined keeps it', async () => {
   await run('setEstimate', { issueId: '1', fieldId: 'customfield_1' });
   assert.equal(sent.originalEstimateSeconds, 7200);
   assert.equal(sent.remainingEstimateSeconds, 3600);
+});
+
+test('logWork: copies worked time into Jira\'s own work log as the user, leaving Jira\'s estimate alone', async () => {
+  let sent;
+  jiraRoutes['POST /rest/api/3/issue/1/worklog'] = (body, who) => { sent = { body, who }; return [201, { id: 900 }]; };
+  const res = await run('logWork', { issueId: '1', fieldId: 'customfield_1', timeSpentSeconds: 7200, chargedSeconds: 3600, started: '2026-11-27', comment: 'fix' });
+  assert.equal(res.error, undefined);
+  assert.equal(sent.who, 'user'); // the author is the person, not the app
+  assert.equal(sent.body.timeSpentSeconds, 7200);
+  assert.equal(sent.body.started, '2026-11-27T12:00:00.000+0000');
+  assert.ok(calls.includes('user POST /rest/api/3/issue/1/worklog?adjustEstimate=leave&notifyUsers=false'));
+  assert.equal([...store.values()][0].jiraWorklogId, '900');
+});
+
+test('logWork: copies charged time when the field says so, and nothing under a minute', async () => {
+  let sent;
+  jiraRoutes['GET /rest/api/3/app/field/'] = () => [200, { values: [{ configuration: { copyToJira: 'charged' } }] }];
+  jiraRoutes['POST /rest/api/3/issue/1/worklog'] = (body) => { sent = body; return [201, { id: 901 }]; };
+  await run('logWork', { issueId: '1', fieldId: 'customfield_1', timeSpentSeconds: 7200, chargedSeconds: 3600, started: '2026-11-27' });
+  assert.equal(sent.timeSpentSeconds, 3600);
+  sent = undefined;
+  store.clear();
+  await run('logWork', { issueId: '1', fieldId: 'customfield_1', timeSpentSeconds: 7200, chargedSeconds: 0, started: '2026-11-27' });
+  assert.equal(sent, undefined);
+  assert.equal([...store.values()][0].jiraWorklogId, '');
+});
+
+test('logWork: saves nothing when Jira refuses the copy', async () => {
+  jiraRoutes['POST /rest/api/3/issue/1/worklog'] = () => [400, { errorMessages: ['Time tracking is disabled'] }];
+  const res = await run('logWork', { issueId: '1', fieldId: 'customfield_1', timeSpentSeconds: 3600, chargedSeconds: 3600, started: '2026-11-27' });
+  assert.match(res.error, /nothing was saved/);
+  assert.equal(store.size, 0);
+});
+
+test('updateWorklog and deleteWorklog keep the copy in step; older worklogs get no copy', async () => {
+  jiraRoutes['GET /rest/api/3/mypermissions'] = () => [200, { permissions: { EDIT_OWN_WORKLOGS: { havePermission: true }, DELETE_OWN_WORKLOGS: { havePermission: true } } }];
+  store.set('new', log('1', { jiraWorklogId: '900' }));
+  store.set('old', log('1'));
+  const edit = (id) => run('updateWorklog', { id, started: '2026-11-11', timeSpentSeconds: 1800, chargedSeconds: 0 });
+  assert.equal((await edit('new')).error, undefined);
+  assert.ok(calls.includes('user PUT /rest/api/3/issue/1/worklog/900?adjustEstimate=leave&notifyUsers=false'));
+  calls.length = 0;
+  await edit('old');
+  assert.ok(!calls.some((c) => c.includes('/worklog')));
+  assert.equal(store.get('old').jiraWorklogId, undefined);
+  // Deleted in Jira by hand: the edit adds it again.
+  jiraRoutes['PUT /rest/api/3/issue/1/worklog/'] = () => [404, {}];
+  jiraRoutes['POST /rest/api/3/issue/1/worklog'] = () => [201, { id: 902 }];
+  await edit('new');
+  assert.equal(store.get('new').jiraWorklogId, '902');
+  await run('deleteWorklog', { id: 'new' });
+  assert.ok(calls.includes('user DELETE /rest/api/3/issue/1/worklog/902?adjustEstimate=leave&notifyUsers=false'));
+  assert.equal(store.has('new'), false);
 });

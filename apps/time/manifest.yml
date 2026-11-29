@@ -103,6 +103,8 @@ app:
             type: string
           createdAt:
             type: string
+          jiraWorklogId: # the copy in Jira's own work log; missing on worklogs saved before copies existed
+            type: string
         indexes:
           - name: by-issue
             partition:
