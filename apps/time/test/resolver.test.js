@@ -95,6 +95,24 @@ test('logWork: a failed field update removes the stored worklog so a retry does 
   assert.equal(store.size, 0);
 });
 
+test('updateWorklog: a failed field update restores the old worklog so a retry changes remaining again', async () => {
+  jiraRoutes['GET /rest/api/3/mypermissions'] = () => [200, { permissions: { EDIT_OWN_WORKLOGS: { havePermission: true } } }];
+  jiraRoutes['PUT /rest/api/3/app/field/'] = () => [500, { error: 'boom' }];
+  store.set('a', log('1'));
+  const res = await run('updateWorklog', { id: 'a', timeSpentSeconds: 7200, chargedSeconds: 7200, started: '2026-11-27' });
+  assert.ok(res.error);
+  assert.deepEqual(store.get('a'), log('1'));
+});
+
+test('deleteWorklog: a failed field update puts the worklog back', async () => {
+  jiraRoutes['GET /rest/api/3/mypermissions'] = () => [200, { permissions: { DELETE_OWN_WORKLOGS: { havePermission: true } } }];
+  jiraRoutes['PUT /rest/api/3/app/field/'] = () => [500, { error: 'boom' }];
+  store.set('a', log('1'));
+  const res = await run('deleteWorklog', { id: 'a' });
+  assert.ok(res.error);
+  assert.deepEqual(store.get('a'), log('1'));
+});
+
 test('logWork: needs "Work on issues" and stores nothing without it', async () => {
   jiraRoutes['GET /rest/api/3/mypermissions'] = () => [200, { permissions: { WORK_ON_ISSUES: { havePermission: false } } }];
   const res = await run('logWork', { issueId: '1', fieldId: 'customfield_1', timeSpentSeconds: 3600, chargedSeconds: 0, started: '2026-11-27' });

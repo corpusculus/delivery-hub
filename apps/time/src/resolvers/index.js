@@ -204,13 +204,25 @@ define('updateWorklog', async (p, context) => {
     chargedSeconds: seconds(p.chargedSeconds, 'Charged'),
     comment: comment(p.comment),
   });
-  return { value: await recalcField(log.issueId, log.fieldId, { deltaSpent: timeSpentSeconds - log.timeSpentSeconds }) };
+  try {
+    return { value: await recalcField(log.issueId, log.fieldId, { deltaSpent: timeSpentSeconds - log.timeSpentSeconds }) };
+  } catch (e) {
+    // Undo the save: otherwise a retry sees no change in time spent and never corrects remaining.
+    await worklogStore().set(key, log);
+    throw e;
+  }
 });
 
 define('deleteWorklog', async (p, context) => {
   const { key, log } = await loadOwnWorklog(p.id, context, 'delete');
   await worklogStore().delete(key);
-  return { value: await recalcField(log.issueId, log.fieldId, { deltaSpent: -log.timeSpentSeconds }) };
+  try {
+    return { value: await recalcField(log.issueId, log.fieldId, { deltaSpent: -log.timeSpentSeconds }) };
+  } catch (e) {
+    // Undo the delete: the user sees an error and the worklog must still be there to delete again.
+    await worklogStore().set(key, log);
+    throw e;
+  }
 });
 
 define('setEstimate', async (p) => {
