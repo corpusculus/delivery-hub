@@ -49,6 +49,10 @@ and monthly loads (per project: fixed, or the average of the hours logged in the
 Loads go to the lead, then the backup, each up to the target utilization (85%); the rest is the uncovered gap. Health: under 50% underused,
 up to the target healthy, up to 100% stretched, above over. Loads do not move ticket dates. It follows the open what-if.
 
+Reserved time: each person's overhead (setting, hours per week), other Jira work and monthly loads are kept free on the
+calendar as whole slots, Fridays first, from today for 26 weeks. Queued work pauses over it. PMs and members get only the
+hours. Factors marked *No Fridays* (production) are never planned on a Friday.
+
 The Releases page (everyone) shows the Jira versions of the connected projects, coming up and released; the sync script can create them from JFrog artifacts.
 Tasks from other tools (Bugzilla, a Jira Server) come in through Jira: a sync script copies them into a connected project with the tool's label, and records each run on a sync issue that Delivery Hub Teams reads. Template and setup: [docs/SYNC.md](docs/SYNC.md).
 
@@ -71,3 +75,4 @@ MIT, free of charge. See [LICENSE](LICENSE).
 - People, projects, systems and task types are archived, not deleted (the plan refers to them by position).
 - The plan lives in one storage key per team (~240 KB, so at most 1,000 open issues; estimation history has its own key, the newest 1,500 records); a save that would not fit is refused with a message. Saves from the same revision are guarded so only one wins. Undo goes back one change.
 - Teams are added and renamed, not deleted. The first team keeps the original storage keys.
+- Support loads go to the lead, or the backup on the lead's days off; the Capacity page gives them to the lead up to the target, then the backup, so the two can differ in a busy month. PM and member previews use the reserved hours from their last load.
