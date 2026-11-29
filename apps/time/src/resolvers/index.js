@@ -260,9 +260,7 @@ define('getReport', async (p) => {
     });
     for (const issue of found) {
       if (projectKeys.length && !projectKeys.includes(issue.fields.project.key)) continue;
-      issues[issue.id] = {
-        issueKey: issue.key, summary: issue.fields.summary, projectKey: issue.fields.project.key, projectName: issue.fields.project.name,
-      };
+      issues[issue.id] = { issueKey: issue.key, summary: issue.fields.summary };
     }
   }
 
