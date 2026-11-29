@@ -322,6 +322,13 @@ describe('service', () => {
     expect((await call('importReport', { csv: servers(2000), system: 'Bravo', create: ['Bravo'], base: {} })).error).toMatch(/Bravo is too large to store \(2000 servers\)/);
   });
 
+  it('caps the preview at 30 changes per system and keeps the full count', async () => {
+    const { call } = await setup({ groups: ['editors'] });
+    const csv = 'Server,Product,Version\n' + Array.from({ length: 40 }, (_, i) => 'SRV-' + i + ',Component B,1\n').join('');
+    const [s] = (await call('previewImport', { csv, system: 'Alpha' })).systems;
+    expect([s.changes.length, s.changeCount]).toEqual([30, 80]);
+  });
+
   it('refuses a report with no servers instead of wiping the system', async () => {
     const { call } = await setup({ groups: ['editors'] });
     expect((await call('previewImport', { csv: 'Server,Product,Version\n', system: 'Alpha' })).error).toMatch(/no servers/);

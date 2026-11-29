@@ -103,10 +103,10 @@ function changeLine(c) {
   if (c.kind === 'product-removed') return '<li class="product-removed">' + who + ' <s>' + esc(c.from) + '</s></li>';
   return '<li class="version-changed' + (compareVersions(c.to, c.from) < 0 ? ' down' : '') + '">' + who + ' <code>' + esc(c.from) + '</code> → <code>' + esc(c.to) + '</code></li>';
 }
-const changeList = (changes, more = 0, shown = 12) =>
+const changeList = (changes, more = 0, shown = 12, unlisted = 'were not kept') =>
   '<ul class="changes">' + changes.slice(0, shown).map(changeLine).join('') + '</ul>' +
   (changes.length > shown ? '<details><summary>' + (changes.length - shown) + ' more change' + (changes.length - shown === 1 ? '' : 's') + '</summary><ul class="changes">' + changes.slice(shown).map(changeLine).join('') + '</ul></details>' : '') +
-  (more ? '<p class="sub">' + more + ' further changes were not kept.</p>' : '');
+  (more ? '<p class="sub">' + more + ' further changes ' + unlisted + '.</p>' : '');
 const how = imp => (imp.source === 'webtrigger' ? 'sent by the reporting tool' : 'upload by ' + esc(imp.byName)) + (imp.file ? ' · ' + esc(imp.file) : '');
 
 async function showSystem(id) {
@@ -219,7 +219,7 @@ function renderPreview(p) {
     (fresh.length ? '<div class="callout">' + fresh.map(s => '<label class="check"><input type="checkbox" data-create="' + esc(s.name) + '"> Create the new system <b>' + esc(s.name) + '</b></label>').join('') + '<span class="sub">Not in the inventory yet. Check the name matches the Jira System field.</span></div>' : '') +
     (p.systems.some(s => s.archived) ? '<div class="callout">Archived systems in this file stay archived.</div>' : '') +
     (p.warnings.length ? '<div class="callout"><b>Warnings</b><ul>' + p.warnings.map(w => '<li>' + esc(w) + '</li>').join('') + '</ul></div>' : '') +
-    p.systems.map(s => '<h3>' + esc(s.name) + '</h3>' + (s.changes.length ? changeList(s.changes, Math.max(0, s.changeCount - s.changes.length), 8) : '<p class="sub">No changes.</p>')).join('') +
+    p.systems.map(s => '<h3>' + esc(s.name) + '</h3>' + (s.changes.length ? changeList(s.changes, Math.max(0, s.changeCount - s.changes.length), 8, 'will be saved but are not listed here') : '<p class="sub">No changes.</p>')).join('') +
     (p.droppedCount ? '<h3>Not tracked, dropped (' + p.droppedCount + ')</h3><p class="sub">Software that matches no tracked product. If one of these should count, add it as a match name in Settings.</p><div class="drops">' + p.dropped.map(esc).join(' · ') + '</div>' : '');
   document.querySelectorAll('[data-create]').forEach(c => { c.onchange = () => { $('go').disabled = document.querySelectorAll('[data-create]:not(:checked)').length > 0; }; });
 }

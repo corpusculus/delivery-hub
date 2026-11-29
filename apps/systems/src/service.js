@@ -195,7 +195,7 @@ export function createService({ store, jira }) {
       const { rows, dropped, droppedCount, warnings } = a.report;
       return {
         profile: a.profile, rows, dropped, droppedCount, warnings,
-        systems: a.systems.map(s => ({ name: s.name, id: s.id, archived: s.archived, rev: s.rev, servers: s.servers.length, changeCount: s.changes.length, changes: s.changes.slice(0, 300) }))
+        systems: a.systems.map(s => ({ name: s.name, id: s.id, archived: s.archived, rev: s.rev, servers: s.servers.length, changeCount: s.changes.length, changes: s.changes.slice(0, 30) })) // the dialog lists a few; changeCount has the total
       };
     },
     /** Saves an import the editor previewed. Refuses when a system changed since the preview (`base`: name → revision). */
