@@ -568,7 +568,16 @@ async function saveTemplate() {
 async function fromTemplate() {
   const { templates } = await call('listTemplates');
   if (!templates.length) return toast('No templates yet. A project admin can save one from Export.');
-  const c = await dialog('New tasks from a template', '<label>Template <select id="tplPick">' + options(templates.map(t => [t.id, t.name + ' (' + t.count + ' tasks)'])) + '</select></label><p class="muted">The tasks are added at the end of the plan and become Jira issues when you save.</p>', [['cancel', 'Cancel'], ['ok', 'Add tasks', true]]);
+  // Its author or a Jira administrator may delete a template (checked again by deleteTemplate).
+  const mayDelete = t => S.roles?.siteAdmin || t.by === S.me;
+  const c = await dialog('New tasks from a template', '<label>Template <select id="tplPick">' + options(templates.map(t => [t.id, t.name + ' (' + t.count + ' tasks)'])) + '</select></label><p class="muted">The tasks are added at the end of the plan and become Jira issues when you save.</p>',
+    [...(templates.some(mayDelete) ? [['delete', 'Delete template']] : []), ['cancel', 'Cancel'], ['ok', 'Add tasks', true]]);
+  if (c === 'delete') {
+    const t = templates.find(x => x.id === $('tplPick').value);
+    if ((await dialog('Delete template', '<p>Delete "' + esc(t.name) + '" for every project? This cannot be undone.</p>', [['cancel', 'Cancel'], ['ok', 'Delete', true]])) !== 'ok') return;
+    try { await call('deleteTemplate', { id: t.id }); toast('Template deleted.'); } catch (e) { toast(e.message, 'error'); }
+    return;
+  }
   if (c !== 'ok') return;
   const { template } = await call('getTemplate', { id: $('tplPick').value }), { cmd, count } = importCommand(template.outline, plan());
   run(cmd); toast('Added ' + count + ' tasks from the template.');

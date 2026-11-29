@@ -159,7 +159,7 @@ export function createOrg({ store, jira }) {
       name = text(name, 80);
       if (!name || !Array.isArray(outline?.tasks) || !outline.tasks.length) throw new UserError('A template needs a name and tasks.');
       const list = (await store.get('org:templates')) ?? [];
-      if (list.length >= 200) throw new UserError('There are already 200 templates. Delete one first.');
+      if (list.length >= 200) throw new UserError('There are already 200 templates. To free one, its author or a Jira administrator deletes it: Import → From a template, choose it, Delete template.');
       const t = { id: Date.now().toString(36), name, by: ctx.accountId, at: new Date().toISOString(), count: outline.tasks.length };
       const body = { ...t, outline: { tasks: outline.tasks.slice(0, 2000), links: (outline.links ?? []).slice(0, 5000) } };
       if (bytes(body) > MAX_DOC) throw new UserError('This plan is too large for a template (about 1,000 tasks fit).');
