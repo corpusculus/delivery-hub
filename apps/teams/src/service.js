@@ -1,0 +1,813 @@
+// Relay backend logic. Storage and Jira are injected so the same code runs in Forge and in the local preview.
+// Storage keys: 'settings', 'plan' (tasks and planning records), 'history' (finished work, for estimates), 'plan-rev:N' (short-lived save claims),
+// 'releases' (Jira versions of the connected projects, read every 5 minutes), 'sync' (the last runs of scripts that copy other tools into Jira, read every 5 minutes; kept apart so it never races a plan save),
+// 'logs:YYYY-MM' (demo timesheets only — in live mode time is logged as Jira work logs), 'plan-undo' (the plan before the last change).
+// Several teams: 'teams' lists them; the first team uses the keys above, team tN the same keys prefixed 'tN:'.
+import { createModel, normalize, emptyState, applyLogOp, leaveMode, absenceOf, absenceIssue, dateStatus, LEAVE_REASONS, UserError, DAY_MS } from './shared/model.js';
+import { sampleSettings, sampleState, liveSettings, sampleReleases, sampleSync } from './shared/defaults.js';
+import { validateSettings } from './shared/validate.js';
+import { mapIssues, historyFromIssues, mergeTasks, issueFields, projectOf, splitFields, matchValues, ignored } from './shared/jira-map.js';
+import { pastMonths, LOAD_MONTHS } from './shared/capacity.js';
+
+const MEMBER_OPS = new Set(['start', 'log', 'deleteLog', 'releasePrivate', 'releaseLeave', 'requestLeave', 'cancelRequest', 'draft']);
+const MEMBER_DRAFTS = new Set(['private', 'leave', 'pause', 'resume', 'estimate', 'finish', 'revise']);
+const ISO = /^\d{4}-\d{2}-\d{2}$/;
+const monthOf = iso => String(iso).slice(0, 7);
+/** Every 'YYYY-MM' from the month of `from` to the month of `to`. */
+const monthsBetween = (from, to) => { const out = []; for (let [y, m] = from.split('-').map(Number); `${y}-${String(m).padStart(2, '0')}` <= monthOf(to); m === 12 ? (y++, m = 1) : m++) out.push(`${y}-${String(m).padStart(2, '0')}`); return out; };
+const utcToday = () => new Date().toISOString().slice(0, 10);
+const isoPlus = (iso, days) => new Date(Date.parse(iso + 'T00:00:00Z') + days * DAY_MS).toISOString().slice(0, 10);
+
+/** The caller's local date when it is within a day of the server's UTC date (time zones), else the UTC date. */
+export function pickDay(client, server) {
+  return ISO.test(client ?? '') && Math.abs(Date.parse(client) - Date.parse(server)) <= DAY_MS ? client : server;
+}
+
+/** Monday–Sunday around a date. */
+export function weekOf(iso) {
+  const monday = isoPlus(iso, -((new Date(iso + 'T00:00:00Z').getUTCDay() + 6) % 7));
+  return { from: monday, to: isoPlus(monday, 6) };
+}
+
+/** Plain text of a Jira rich-text (ADF) comment, and back. */
+const adfText = node => (!node ? '' : typeof node === 'string' ? node : node.type === 'text' ? node.text ?? '' : (node.content ?? []).map(adfText).join(node.type === 'doc' ? '\n' : ''));
+const adf = text => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
+
+/** What a caller may not see of a task: its Jira title, key, assignee and blocker text. */
+const hideTask = (t, name) => ({ ...t, name, key: undefined, factors: [], source: '', assignee: null, wait: t.wait ? { who: t.wait.who, reason: '', shared: false } : undefined });
+
+// Forge storage holds at most 240 KB per key; the plan stays under it with room for the save's own fields.
+const PLAN_LIMIT = 230 * 1024;
+/** Estimation history records kept (the newest); 1500 of up to ~150 bytes stay under the same limit. */
+const HISTORY_MAX = 1500;
+const logChange = (plan, by, what) => { plan.changes = [{ at: new Date().toISOString(), by, what }, ...(plan.changes ?? [])].slice(0, 100); };
+
+function createTeamService({ store, jira, today }) {
+  // ---- demo timesheets (Relay storage) ----
+  const readLogs = async months => (await Promise.all(months.map(m => store.get('logs:' + m)))).flatMap(list => list ?? []);
+  /** Replace the given months (and any month the entries fall in) with these entries, and remember the months. */
+  async function writeLogs(plan, logs, months = []) {
+    const byMonth = Object.fromEntries(months.map(m => [m, []]));
+    for (const e of logs) (byMonth[monthOf(e.date)] ??= []).push(e);
+    await Promise.all(Object.entries(byMonth).map(([m, list]) => store.set('logs:' + m, list)));
+    plan.logMonths = [...new Set([...(plan.logMonths ?? []), ...Object.keys(byMonth)])].sort();
+  }
+
+  /**
+   * Persist the plan. Timesheet entries and estimation history have their own keys; history older than the window is dropped.
+   * With a base revision, only one of two saves made from the same revision succeeds; the other must reload.
+   */
+  async function savePlan(next, settings, day, baseRev) {
+    const { logs = [], completed = [], ...plan } = next;
+    if (logs.length) await writeLogs(plan, logs);
+    const cutoff = Date.parse(day) - settings.general.historyMonths * 30.44 * DAY_MS, recent = completed.filter(c => Date.parse(c.at) >= cutoff);
+    const history = recent.length > HISTORY_MAX ? [...recent].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, HISTORY_MAX) : recent;
+    const size = new TextEncoder().encode(JSON.stringify(plan)).length;
+    if (size > PLAN_LIMIT) throw new UserError('The plan is too large to save (' + Math.ceil(size / 1024) + ' KB of ' + PLAN_LIMIT / 1024 + ' KB). Narrow the projects\' JQL in Relay settings.');
+    if (baseRev !== undefined) {
+      plan.rev = baseRev + 1;
+      if (!(await store.claim('plan-rev:' + plan.rev))) throw new UserError('Someone else saved the plan at the same moment. Reload and try again.', 'stale');
+    }
+    await store.set('history', history);
+    await store.set('plan', plan);
+    return { ...plan, completed: history };
+  }
+
+  async function load(day = today()) {
+    const settings = (await store.get('settings')) ?? sampleSettings();
+    let raw = await store.get('plan');
+    // First use, or plans saved before timesheets and estimation history moved to their own keys.
+    if (!raw || raw.logs?.length || raw.completed) raw = await savePlan(raw ?? (settings.demo ? sampleState(settings) : emptyState(settings)), settings, day);
+    const { logs, completed, ...plan } = raw;
+    return { settings, state: normalize({ ...plan, completed: completed ?? (await store.get('history')) ?? [] }, settings) };
+  }
+
+  /** The plan under new settings. Queued tasks nobody can cover any more go back to "Needs mapping"; anything else unschedulable refuses the save. */
+  function settle(state, settings, day) {
+    const next = normalize(state, settings), model = createModel(settings, day);
+    const orphan = t => !t.started && !t.history?.length && !model.eligible(t).length;
+    next.unmapped = [...next.unmapped, ...next.tasks.filter(orphan).map(t => ({ key: t.key ?? '', summary: t.name, project: model.projects[t.p]?.name ?? '', reason: 'Nobody covers ' + settings.systems[t.s] + ' after the settings change.' }))];
+    next.tasks = next.tasks.filter(t => !orphan(t));
+    model.schedule(next);
+    return next;
+  }
+
+  const settingsOf = async () => (await store.get('settings')) ?? sampleSettings();
+  /** Jira admins configure every team; a live team's team manager configures their own, so they need not ask an admin. */
+  async function configure(ctx, settings) {
+    if (!settings.demo && identify(settings, ctx.accountId)?.access === 'team') return;
+    if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators and the team manager can change Relay settings.');
+  }
+
+  /** Who is calling. In demo mode the caller picks a preview role; in live mode it comes from settings. */
+  function identify(settings, accountId, demo) {
+    if (settings.demo) {
+      const access = ['member', 'team', 'pm'].includes(demo?.role) ? demo.role : 'team';
+      const person = Number.isInteger(demo?.member) && settings.people[demo.member] ? demo.member : 0;
+      return { access, person, pmProjects: settings.projects.map((_, i) => i), demo: true, name: 'Demo ' + { team: 'team manager', member: 'member', pm: 'project manager' }[access] };
+    }
+    const person = settings.people.findIndex(p => p.accountId === accountId && !p.archived);
+    if (person < 0) return null;
+    const p = settings.people[person];
+    return { access: p.access, person, pmProjects: p.access === 'pm' ? p.pmProjects : [], demo: false, name: p.name };
+  }
+
+  // ---- timesheets: Jira work logs in live mode ----
+  const liveTime = settings => !settings.demo && !!jira;
+
+  /** Work logged in Jira by team members in the range, on connected projects and the internal-work issue. `warning` is set when issues past `limit` were left out. */
+  async function jiraWorklogs(settings, state, range, limit = 500) {
+    const keys = settings.projects.filter(p => p.jiraKey && !p.archived).map(p => '"' + p.jiraKey + '"'), internal = settings.general.internalIssue;
+    // Time-off issues, by key: the first reason that uses each key names it.
+    const absence = new Map();
+    for (const r of ['', ...LEAVE_REASONS]) { const k = absenceIssue(settings.general, r); if (k && !absence.has(k)) absence.set(k, r); }
+    const single = [internal, ...absence.keys()].filter(Boolean).map(k => '"' + k + '"');
+    if (!keys.length && !single.length) return { logs: [], warning: '' };
+    const scope = [keys.length && 'project in (' + keys.join(',') + ')', single.length && 'key in (' + single.join(',') + ')'].filter(Boolean).join(' OR ');
+    // Search results carry up to 20 work logs per issue; only issues with more need their own request.
+    const issues = await searchAll('(' + scope + ') AND worklogDate >= "' + range.from + '" AND worklogDate <= "' + range.to + '"', ['project', 'issuetype', 'summary', 'components', 'worklog', ...splitFields(settings)], limit + 1);
+    const warning = issues.length > limit ? 'More than ' + limit + ' issues have time logged from ' + range.from + ' to ' + range.to + '; only the first ' + limit + ' are counted. Choose a shorter period.' : '';
+    issues.length = Math.min(issues.length, limit);
+    const person = new Map(settings.people.map((p, i) => [p.accountId, i]));
+    const tasks = new Map(state.tasks.map(t => [t.id, t])), after = Date.parse(range.from) - DAY_MS, before = Date.parse(range.to) + 2 * DAY_MS, out = [];
+    // shortcut: one request per issue with time in the range, 8 at a time; fine for one team, use /worklog/updated for large sites.
+    for (let i = 0; i < issues.length; i += 8) await Promise.all(issues.slice(i, i + 8).map(async issue => {
+      const isInternal = issue.key === internal, off = absence.has(issue.key) && !isInternal ? absence.get(issue.key) : null;
+      const inline = issue.fields?.worklog, all = inline?.worklogs && inline.total <= inline.worklogs.length ? inline.worklogs : await jira.worklogs(issue.id, after, before);
+      for (const w of all) {
+        const who = person.get(w.author?.accountId), date = String(w.started).slice(0, 10);
+        if (who === undefined || date < range.from || date > range.to) continue;
+        out.push({
+          id: String(w.id), issue: String(issue.id), who, date, minutes: Math.round(w.timeSpentSeconds / 60), note: adfText(w.comment).trim(),
+          task: !isInternal && off == null && tasks.has('jira-' + issue.id) ? 'jira-' + issue.id : null,
+          p: isInternal || off != null ? null : tasks.get('jira-' + issue.id)?.p ?? projectOf(settings, issue.fields) ?? null,
+          label: isInternal ? 'Internal work' : off != null ? 'Time off' + (off ? ' · ' + off : '') : issue.key + ' · ' + (issue.fields?.summary ?? ''),
+          ...(off != null ? { absence: off } : {})
+        });
+      }
+    }));
+    return { logs: out, warning };
+  }
+
+  /** Add, change or delete a Jira work log as the caller. Returns the date the entry is now on. */
+  async function writeWorklog(settings, state, op) {
+    if (op.kind === 'deleteLog') {
+      if (!/^\d+$/.test(String(op.issue)) || !/^\d+$/.test(String(op.id))) throw new UserError('This time entry is not valid. Reload and try again.');
+      await jira.deleteWorklog(String(op.issue), String(op.id));
+      return op.date;
+    }
+    const e = op.entry ?? {}, minutes = Number(e.minutes), date = String(e.date ?? ''), note = String(e.note ?? '').trim().slice(0, 400);
+    if (!ISO.test(date)) throw new UserError('Choose a date.');
+    if (!Number.isInteger(minutes) || minutes <= 0 || minutes > 1440) throw new UserError('Enter a duration of up to 24 hours.');
+    const absence = absenceOf(e.task), task = e.task && absence == null ? state.tasks.find(t => t.id === e.task && t.key) : null;
+    const issue = absence != null ? absenceIssue(settings.general, absence) : e.task ? task?.key : settings.general.internalIssue;
+    if (!issue) throw new UserError(absence != null ? 'Ask an admin to set the Jira issues for time off in Relay settings.' : e.task ? 'Time can only be logged on Jira issues.' : 'Ask an admin to set an internal-work issue in Relay settings.');
+    // Noon UTC keeps the work log on the chosen day in every time zone a team is likely to be in.
+    const body = { timeSpentSeconds: minutes * 60, started: date + 'T12:00:00.000+0000', ...(note ? { comment: adf(note) } : {}) };
+    const sameIssue = String(e.task ?? '') === String(e.prevTask ?? '');
+    // shortcut: Jira has no idempotency key, so a retried request can add a work log twice; the entry is visible and editable.
+    if (e.id && e.issue && sameIssue) await jira.updateWorklog(String(e.issue), String(e.id), body);
+    else {
+      await jira.addWorklog(issue, body);
+      if (e.id && e.issue) await jira.deleteWorklog(String(e.issue), String(e.id)); // moved to another issue
+    }
+    return date;
+  }
+
+  /** Timesheet entries in a date range: Jira work logs in live mode, Relay storage in the demo. Returns { logs, warning }. */
+  async function timesheets(settings, state, range, limit) {
+    if (liveTime(settings)) return jiraWorklogs(settings, state, range, limit);
+    const months = monthsBetween(range.from, range.to);
+    return { logs: (await readLogs(months.filter(m => state.logMonths.includes(m)))).filter(e => e.date >= range.from && e.date <= range.to), warning: '' };
+  }
+
+  /**
+   * Remove what the caller's role must not see. Demo data is fictional and returned whole so roles can be previewed.
+   * Issues were read from Jira with the team manager's access, so other roles only get titles they are entitled to.
+   */
+  async function redact(state, me, model) {
+    if (me.demo) return state;
+    const s = structuredClone(state);
+    s.ops = [];
+    s.privateTime = s.privateTime.map(b => (me.access === 'member' && b.who === me.person ? b : { ...b, name: 'Private time' }));
+    if (me.access === 'team') s.logs = s.logs.map(e => ({ ...e, note: '' }));
+    if (me.access !== 'team') { s.changes = []; s.external = []; s.loadHistory = null; } // other Jira work is the team manager's view
+    // Why someone is away (sick leave, say) is for the team manager and the person only.
+    s.leave = s.leave.map(l => (me.access === 'team' || l.who === me.person ? l : { ...l, reason: '' }));
+    if (me.access !== 'team') s.leaveRequests = me.access === 'member' ? s.leaveRequests.filter(r => r.who === me.person) : [];
+    if (me.access === 'member') {
+      const plan = model.schedule(state);
+      const mine = t => plan.get(t.id)?.who === me.person || t.wait?.who === me.person || t.history?.some(h => h.who === me.person);
+      s.tasks = s.tasks.map(t => (mine(t) ? t : hideTask(t, 'Team work')));
+      s.logs = s.logs.filter(e => e.who === me.person);
+      s.completed = [];
+      s.unmapped = [];
+    }
+    if (me.access === 'pm') {
+      const mine = new Set(me.pmProjects);
+      const ids = s.tasks.filter(t => mine.has(t.p) && t.key).map(t => t.id.slice('jira-'.length));
+      const allowed = jira && ids.length ? await jira.canBrowse(ids) : null;
+      s.tasks = s.tasks.map(t => {
+        if (!mine.has(t.p)) return hideTask(t, 'Other team work');
+        if (allowed && t.key && !allowed.has(t.id.slice('jira-'.length))) return hideTask(t, 'Restricted issue');
+        return t.wait && !t.wait.shared ? { ...t, wait: { ...t.wait, reason: 'Waiting' } } : t;
+      });
+      s.logs = s.logs.filter(e => mine.has(e.p)).map(e => ({ ...e, note: '', who: -1, label: '' }));
+      s.notes = Object.fromEntries(Object.entries(s.notes).filter(([p]) => mine.has(Number(p))));
+      s.completed = [];
+      s.unmapped = [];
+    }
+    return s;
+  }
+
+  /** A date range of at most 62 days (two months), defaulting to the week of `day`. */
+  function rangeFor(range, day) {
+    if (!range) return weekOf(day);
+    const { from, to } = range;
+    if (!ISO.test(from) || !ISO.test(to) || to < from || Date.parse(to) - Date.parse(from) > 61 * DAY_MS) throw new UserError('Choose a valid period.');
+    return { from, to };
+  }
+
+  /** Workspace with the timesheet entries of the requested period. */
+  async function workspace(ctx, demo, range) {
+    const { settings, state } = await load(ctx.today);
+    const me = identify(settings, ctx.accountId, demo);
+    if (!me) return { notMember: true, isAdmin: await ctx.isAdmin() };
+    const period = rangeFor(range, ctx.today);
+    const { logs, warning } = await timesheets(settings, state, period);
+    state.logs = logs;
+    const undo = me.access === 'team' ? await store.get('plan-undo') : null, sync = !settings.sources?.length ? [] : settings.demo ? sampleSync() : me.access === 'team' ? (await store.get('sync')) ?? [] : []; // the demo lets anyone preview the manager's view
+    const releases = settings.demo ? sampleReleases(settings, ctx.today) : (await store.get('releases')) ?? [];
+    return { settings, state: await redact(state, me, createModel(settings, ctx.today)), me, today: ctx.today, range: period, timeInJira: liveTime(settings), undo: undo?.rev === state.rev ? undo.what : null, logsWarning: warning, sync, releases };
+  }
+
+  function authorize(me, op, model, state, settings) {
+    if (me.demo || me.access === 'team') return;
+    if (me.access === 'pm') {
+      if (op.kind === 'note' && me.pmProjects.includes(Number(op.p))) return;
+      if (op.kind === 'draft' && op.v?.kind === 'queued' && me.pmProjects.includes(Number(op.v.p))) return;
+      throw new UserError('Project managers can add tasks and notes on their own projects only.');
+    }
+    if (!MEMBER_OPS.has(op.kind) || (op.kind === 'draft' && !MEMBER_DRAFTS.has(op.v?.kind))) throw new UserError('Ask the team manager to make this change.');
+    if (op.kind === 'draft' && op.v.kind === 'private') {
+      const block = op.v.blockId && state.privateTime.find(b => b.id === op.v.blockId);
+      if (Number(op.v.who) !== me.person || (block && block.who !== me.person)) throw new UserError('You can only protect your own time.');
+      return;
+    }
+    if (op.kind === 'requestLeave') {
+      if (leaveMode(settings.general) !== 'request') throw new UserError('Ask the team manager to make this change.');
+      if (Number(op.v?.who) !== me.person) throw new UserError('You can only change your own time off.');
+      return;
+    }
+    if (op.kind === 'cancelRequest') {
+      if (state.leaveRequests.find(r => r.id === op.id)?.who !== me.person) throw new UserError('You can only cancel your own requests.');
+      return;
+    }
+    if (op.kind === 'releaseLeave' || (op.kind === 'draft' && op.v.kind === 'leave')) {
+      if (leaveMode(settings.general) !== 'free') throw new UserError('Ask the team manager to make this change.');
+      if (Number(op.kind === 'draft' ? op.v.who : op.who) !== me.person) throw new UserError('You can only change your own time off.');
+      return;
+    }
+    if (op.kind === 'releasePrivate') {
+      if (state.privateTime.find(b => b.id === op.id)?.who !== me.person) throw new UserError('You can only release your own time.');
+      return;
+    }
+    if (op.kind === 'log' || op.kind === 'deleteLog') return; // entries are always the caller's own (Jira enforces it in live mode)
+    const taskId = op.kind === 'start' ? op.taskId : op.v.taskId;
+    if (model.schedule(state).get(taskId)?.who !== me.person) throw new UserError('You can only update your own assignments.');
+  }
+
+  /** What Relay reads from Jira: connected projects, their filters, other projects and the time issues. Only admins change it. */
+  const jiraScope = s => JSON.stringify([s.projects.map((p, i) => [i, p.jiraKey || '', p.jql || '']).filter(([, k, q]) => k || q), s.general.loadProjects || '', s.general.internalIssue || '', s.general.absenceIssues ?? {}, (s.sources ?? []).map(x => x.issue)]);
+  const activeProjects = settings => settings.projects.map((p, i) => ({ ...p, i })).filter(p => p.jiraKey && !p.archived);
+
+  /** Read open issues of all connected projects and merge them into the plan. Saves nothing unless every page succeeded. */
+  async function doRefresh(settings, state, day, active, by) {
+    const fields = issueFields(settings);
+    // One search for every project on the default filter; projects with their own JQL need their own search.
+    const plain = active.filter(p => !p.jql), custom = active.filter(p => p.jql), open = [];
+    if (plain.length) for (const issue of await searchAll('project in (' + plain.map(p => '"' + p.jiraKey + '"').join(',') + ') AND statusCategory != Done ORDER BY Rank ASC', fields)) open.push({ p: projectOf(settings, issue.fields), issue });
+    for (const p of custom) for (const issue of await searchAll(p.jql, fields)) open.push({ p: p.i, issue });
+    const seen = new Set(), unique = open.filter(({ p, issue }) => p !== undefined && !seen.has(issue.id) && seen.add(issue.id));
+    // An issue of a shared Jira project whose components or field values match no Relay project, and no Relay project takes the rest.
+    const orphan = ({ issue: { key, fields: f = {} } }) => {
+      const used = [...new Set(settings.projects.filter(p => p.jiraKey === f.project?.key).map(p => p.splitField || ''))], values = [...new Set(used.flatMap(id => matchValues(f, id)))];
+      return { key, summary: String(f.summary || '').slice(0, 120), project: f.project?.key ?? '', reason: 'No Relay project takes its ' + (f.issuetype?.name ?? 'issue') + ' with values ' + (values.join(', ') || 'none') + '.' };
+    };
+    const orphans = open.filter(x => x.p === undefined && !seen.has(x.issue.id) && !ignored(settings, x.issue.fields?.issuetype?.name)).map(orphan);
+    const mapped = mapIssues(unique, settings, state.completed, day), tasks = mapped.tasks, unmapped = [...orphans, ...mapped.unmapped];
+    const other = await readOther(settings);
+    const next = mergeTasks({ ...state, ...other, unmapped: unmapped.slice(0, 200), unmappedTotal: unmapped.length, refreshedAt: new Date().toISOString() }, tasks);
+    createModel(settings, day).schedule(next);
+    if (by !== 'Automatic refresh') logChange(next, by, 'Refreshed from Jira: ' + tasks.length + ' issues planned, ' + unmapped.length + ' need mapping');
+    await savePlan(next, settings, day, state.rev);
+  }
+
+  /**
+   * Last run of each sync script: the script writes the issue property `relay.sync` ({ at, created, updated, closed, conflicts, errors, note })
+   * on its sync issue at the end of every run (scripts/sync.mjs). Read every 5 minutes, so a script that stopped shows as late.
+   */
+  async function readSync(settings) {
+    const sources = (settings.sources ?? []).filter(x => x.issue);
+    if (!sources.length || !jira) return;
+    const found = new Map((await jira.search({ jql: 'key in (' + sources.map(x => '"' + x.issue + '"').join(',') + ')', fields: ['summary'], properties: ['relay.sync'], maxResults: sources.length })).issues?.map(i => [i.key, i.properties?.['relay.sync'] ?? null]) ?? []);
+    const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
+    await store.set('sync', sources.map(x => {
+      const r = found.get(x.issue);
+      if (!found.has(x.issue)) return { name: x.name, issue: x.issue, every: x.every, problem: 'Relay cannot see ' + x.issue + '.' };
+      if (!r || Number.isNaN(Date.parse(r.at))) return { name: x.name, issue: x.issue, every: x.every, problem: 'No run recorded yet.' };
+      return { name: x.name, issue: x.issue, every: x.every, at: new Date(r.at).toISOString(), created: num(r.created), updated: num(r.updated), closed: num(r.closed), conflicts: num(r.conflicts), errors: num(r.errors), note: String(r.note ?? '').slice(0, 200) };
+    }));
+  }
+
+  /** Jira versions (releases) of the connected projects, for the Releases page. A version's description may hold a link, e.g. to the build in JFrog. */
+  async function readReleases(settings) {
+    if (!jira) return;
+    const out = [];
+    for (const key of [...new Set(activeProjects(settings).map(p => p.jiraKey))].slice(0, 30))
+      for (const v of await jira.versions(key))
+        if (!v.archived) out.push({ id: String(v.id), key, p: settings.projects.findIndex(p => p.jiraKey === key && !p.archived), name: String(v.name ?? '').slice(0, 100), date: String(v.releaseDate ?? '').slice(0, 10), released: !!v.released, url: String(v.description ?? '').match(/https:\/\/\S+/)?.[0]?.slice(0, 500) ?? '' });
+    await store.set('releases', out);
+  }
+
+  /** Keys of the other Jira projects whose work counts as load; a connected project is planned, so it is left out here. */
+  const otherKeys = settings => {
+    const connected = new Set(activeProjects(settings).map(p => p.jiraKey));
+    return String(settings.general.loadProjects ?? '').split(',').map(k => k.trim()).filter(k => k && !connected.has(k));
+  };
+  /** Open issues of the other Jira projects assigned to team members: load Relay counts but does not plan. */
+  async function readOther(settings) {
+    const keys = otherKeys(settings), person = new Map(settings.people.filter(p => p.accountId && !p.archived).map(p => [p.accountId, settings.people.indexOf(p)]));
+    if (!keys.length || !person.size) return { external: [], externalNoEstimate: 0 };
+    // shortcut: the 1000 issues due first; a team with more open work elsewhere sees a partial picture.
+    const issues = await searchAll('project in (' + keys.map(k => '"' + k + '"').join(',') + ') AND statusCategory != Done AND assignee in (' + [...person.keys()].map(id => '"' + id + '"').join(',') + ') ORDER BY duedate ASC', ['summary', 'project', 'assignee', 'timeestimate', 'timeoriginalestimate', 'duedate'], 1000);
+    const external = [];
+    let externalNoEstimate = 0;
+    for (const { key, fields: f = {} } of issues) {
+      const who = person.get(f.assignee?.accountId), sec = f.timeestimate ?? f.timeoriginalestimate;
+      if (who === undefined || f.timeestimate === 0) continue; // nothing left to do
+      if (!(sec > 0)) { externalNoEstimate++; continue; }
+      external.push({ key, summary: String(f.summary ?? '').slice(0, 80), project: f.project?.key ?? '', who, hours: Math.round(sec / 360) / 10, to: /^\d{4}-\d{2}-\d{2}$/.test(f.duedate ?? '') ? f.duedate : '' });
+    }
+    return { external: external.slice(0, 500), externalNoEstimate };
+  }
+
+  /** Hours logged on each Relay project over the last complete months, for projects whose monthly load is measured. */
+  async function measureLoads(settings, state, day) {
+    const range = pastMonths(day), hours = {}, { logs, warning } = await timesheets(settings, state, range, 2000);
+    // A partial count would save averages that are too low.
+    if (warning) throw new UserError('Monthly loads were not measured: more than 2000 issues have time logged from ' + range.from + ' to ' + range.to + '.');
+    for (const e of logs) if (e.p != null && e.absence == null) hours[e.p] = (hours[e.p] ?? 0) + e.minutes / 60;
+    return { ...range, months: LOAD_MONTHS, hours: Object.fromEntries(Object.entries(hours).map(([p, h]) => [p, Math.round(h * 10) / 10])), at: new Date().toISOString() };
+  }
+  async function saveLoads(settings, state, day, by) {
+    const next = { ...state, loadHistory: await measureLoads(settings, state, day) };
+    logChange(next, by, 'Measured monthly loads from hours logged ' + next.loadHistory.from + ' to ' + next.loadHistory.to);
+    await savePlan(next, settings, day, state.rev);
+  }
+  /** Whether a project's monthly load is measured and the last complete month is not in it yet. */
+  const loadsStale = (settings, state, day) => settings.projects.some(p => p.load === 'auto' && !p.archived) && state.loadHistory?.to !== pastMonths(day).to;
+
+  const api = {
+    getWorkspace: (ctx, { demo, range }) => workspace(ctx, demo, range),
+
+    async apply(ctx, { op, demo, opId, range }) {
+      const { settings, state } = await load(ctx.today);
+      const me = identify(settings, ctx.accountId, demo);
+      if (!me) throw new UserError('You are not on the planning team.');
+      if (!op || typeof op.kind !== 'string') throw new UserError('Unknown change.');
+      // Kept in the size-limited plan for the next 50 changes, so only short ids are accepted.
+      if (opId != null && !/^[\w-]{1,64}$/.test(opId)) throw new UserError('Unknown change.');
+      const model = createModel(settings, ctx.today);
+      authorize(me, op, model, state, settings);
+
+      if (op.kind === 'log' || op.kind === 'deleteLog') {
+        if (liveTime(settings)) return workspace(ctx, demo, weekOf(await writeWorklog(settings, state, op)));
+        // Demo: entries live in month keys and never rewrite the plan. New entries carry a client-made id, so a retry overwrites.
+        const e = op.entry ?? {};
+        const months = [...new Set([op.kind === 'log' ? e.date : op.date, e.prevDate].filter(Boolean).map(monthOf))];
+        if (!months.length || !months.every(m => /^\d{4}-\d{2}$/.test(m))) throw new UserError('Choose a date.');
+        const known = state.logMonths.length;
+        await writeLogs(state, applyLogOp(await readLogs(months), op, me, state.tasks), months);
+        if (state.logMonths.length !== known) await savePlan(state, settings, ctx.today, state.rev);
+        return workspace(ctx, demo, weekOf(op.kind === 'log' ? e.date : op.date));
+      }
+
+      if (opId && state.ops.includes(opId)) return workspace(ctx, demo, range); // retried request: already applied
+      let next, summary, fresh;
+      if (op.kind === 'reset') {
+        if (!settings.demo) throw new UserError('Only the demo plan can be reset.');
+        await writeLogs(state, [], state.logMonths);
+        // Jira admins (who may change the demo's settings) get the current demo settings back too, so new features show.
+        fresh = (await ctx.isAdmin()) ? sampleSettings() : null;
+        next = { ...sampleState(fresh ?? settings), logMonths: state.logMonths };
+        logChange(next, me.name, fresh ? 'Reset the demo plan and settings' : 'Reset the demo plan');
+      } else {
+        // Previews are calculated against a revision; refuse to apply one that is out of date.
+        if ((op.kind === 'draft' || op.kind === 'scenario') && op.baseRev !== state.rev) throw new UserError('Someone else changed the plan. Review the change again.', 'stale');
+        ({ next, summary } = model.applyOp(state, op, me));
+        logChange(next, me.name, summary);
+      }
+      next.ops = [...state.ops, opId].filter(Boolean).slice(-50);
+      await savePlan(next, settings, ctx.today, state.rev);
+      if (fresh) await store.set('settings', fresh); // after the plan, as in saveSettings: a lost save race keeps both as they were
+      if (op.kind === 'reset') return workspace(ctx, demo, range);
+      // Written after the save, so it always belongs to the revision that was saved.
+      const { changes, ops, logs, completed, ...before } = state;
+      await store.set('plan-undo', { rev: state.rev + 1, what: summary, plan: before }).catch(e => console.error('plan-undo', e));
+      const warning = await jiraFollowUp(settings, state, next, op, model);
+      return { ...(await workspace(ctx, demo, range)), ...(warning ? { warning } : {}) };
+    },
+
+    /** Team manager: put the plan back as it was before the last change. Anything already written to Jira stays. */
+    async undo(ctx, { demo, range }) {
+      const { settings, state } = await load(ctx.today);
+      const me = identify(settings, ctx.accountId, demo);
+      if (me?.access !== 'team') throw new UserError('Only the team manager can undo changes.');
+      const u = await store.get('plan-undo');
+      if (u?.rev !== state.rev) throw new UserError('Only the most recent change can be undone, and the plan has changed since. Reload to see it.', 'stale');
+      // History stays; only the record of a finish this undo takes back goes.
+      const reopened = new Set(u.plan.tasks.filter(t => t.actual == null).map(t => t.id));
+      const next = { ...u.plan, completed: state.completed.filter(c => c.source !== 'relay' || !reopened.has(c.id)), changes: state.changes, ops: state.ops, logMonths: state.logMonths, refreshedAt: state.refreshedAt };
+      createModel(settings, ctx.today).schedule(normalize(next, settings));
+      logChange(next, me.name, 'Undid: ' + u.what);
+      await savePlan(next, settings, ctx.today, state.rev);
+      return workspace(ctx, demo, range);
+    },
+
+    /** Issue panel in Jira: how this issue is planned. Anyone who can open the issue sees it; private details stay out. */
+    async issuePlan(ctx) {
+      const { settings, state } = await load(ctx.today);
+      const t = !settings.demo && state.tasks.find(t => t.id === 'jira-' + ctx.issueId);
+      if (!t) return { planned: false };
+      const M = createModel(settings, ctx.today), plan = M.schedule(state), x = plan.get(t.id), p = M.projects[t.p], likely = { end: Math.min(M.likelySchedule(state).get(t.id).end, x.end) }; // the no-buffer run can place a task later
+      const ds = dateStatus(t), iso = d => (d ? M.fmtIso(d) : '');
+      return {
+        src: t.src ?? '', likely: M.fmt(likely.end - 1), latest: M.fmt(x.end - 1), asked: iso(t.asked), promised: iso(t.promised), dateStatus: ds, missesFinal: M.missesFinal(t, x),
+        planned: true, status: M.statusOf(t), owner: M.who(x.who).name, window: M.span(x.start, x.end - 1),
+        work: M.hrs(M.effectiveWork(t)), buffer: M.hrs(M.duration(t) - M.effectiveWork(t)), waiting: t.wait ? (t.wait.shared ? t.wait.reason : 'Waiting') : '',
+        project: p?.name ?? '', projectForecast: M.fmt(M.finish(state, plan, t.p)), due: p ? M.dueText(p) : ''
+      };
+    },
+
+    /** Team manager: set the Jira assignee to the planned owner. (The Jira due date is the project manager's: see answerDate.) */
+    async pushToJira(ctx, { taskId, field, range }) {
+      const { settings, state } = await load(ctx.today);
+      const me = identify(settings, ctx.accountId);
+      if (settings.demo || !jira) throw new UserError('Writing to Jira works in live mode inside Jira.');
+      if (me?.access !== 'team') throw new UserError('Only the team manager can update Jira.');
+      const model = createModel(settings, ctx.today), x = model.schedule(state).get(taskId);
+      const next = structuredClone(state), t = next.tasks.find(t => t.id === taskId && t.key);
+      if (!t || !x) throw new UserError('This task is not a Jira issue.');
+      if (field === 'assignee') {
+        const person = settings.people[x.who];
+        if (!person?.accountId) throw new UserError('Link ' + (person?.name ?? 'this person') + ' to a Jira user in Relay settings first.');
+        await jira.updateIssue(t.key, { assignee: { accountId: person.accountId } });
+        t.assignee = { id: person.accountId, name: person.name };
+        logChange(next, me.name, t.key + ': Jira assignee set to ' + person.name);
+      } else throw new UserError('Unknown Jira update.');
+      await savePlan(next, settings, ctx.today, state.rev);
+      return workspace(ctx, undefined, range);
+    },
+
+    /**
+     * The person planned for a task, or the team manager, answers the date the project manager asked for (the Jira due date):
+     * the same date confirms it, another date proposes it. Live: written to the Jira Team date field, with a comment that mentions
+     * the project's managers, so the conversation stays on the issue. Demo: kept in the plan only.
+     */
+    async answerDate(ctx, { taskId, date, note, demo, range }) {
+      const { settings, state } = await load(ctx.today), me = identify(settings, ctx.accountId, demo);
+      const model = createModel(settings, ctx.today), x = model.schedule(state).get(taskId), next = structuredClone(state), t = next.tasks.find(t => t.id === taskId);
+      if (!t || !x || t.actual != null) throw new UserError('This task is no longer open in the plan.');
+      if (me?.access !== 'team' && !(me?.access === 'member' && x.who === me.person)) throw new UserError('Only the person planned for this task, or the team manager, can answer its date.');
+      if (!ISO.test(String(date)) || Number.isNaN(Date.parse(date))) throw new UserError('Choose a date.');
+      const why = String(note ?? '').trim().slice(0, 300), confirm = date === t.asked;
+      const text = me.name + (confirm ? ' confirms ' + model.fmtIso(date) : ' proposes ' + model.fmtIso(date) + (t.asked ? ' instead of ' + model.fmtIso(t.asked) : '')) + (why ? ': ' + why : '') + '.';
+      let warning = '';
+      if (liveTime(settings)) {
+        const field = settings.general.teamDateField;
+        if (!t.key) throw new UserError('Dates are agreed on Jira issues only.');
+        if (!field) throw new UserError('Ask a Jira administrator to choose the Team date field in Relay settings first.');
+        await jira.updateIssue(t.key, { [field]: date });
+        const ids = settings.people.filter(p => p.access === 'pm' && !p.archived && p.accountId && p.pmProjects.includes(t.p)).map(p => p.accountId);
+        const body = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [...ids.flatMap(id => [{ type: 'mention', attrs: { id } }, { type: 'text', text: ' ' }]), { type: 'text', text: 'Team date: ' + text }] }] };
+        try { await jira.addComment(t.key, body); } catch (e) { console.error('comment', t.key, e); warning = 'The Team date is saved in Jira, but the comment could not be added.'; }
+      }
+      t.promised = date;
+      logChange(next, me.name, (t.key ? t.key + ' · ' : '') + t.name + ' · ' + text);
+      await savePlan(next, settings, ctx.today, state.rev);
+      return { ...(await workspace(ctx, demo, range)), ...(warning ? { warning } : {}) };
+    },
+
+    async getSettings(ctx) {
+      const { settings, state } = await load(ctx.today);
+      await configure(ctx, settings);
+      return { settings, sync: settings.demo ? sampleSync() : (await store.get('sync')) ?? [], admin: await ctx.isAdmin(), completed: state.completed, unmapped: state.unmapped, unmappedTotal: state.unmappedTotal ?? state.unmapped.length, refreshedAt: state.refreshedAt ?? null, today: ctx.today, jira: !!jira };
+    },
+
+    async saveSettings(ctx, { settings: input, switchMode }) {
+      const { settings: prev, state } = await load(ctx.today);
+      await configure(ctx, prev);
+      if (switchMode) {
+        if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators can switch between demo and live data.');
+        const settings = prev.demo ? liveSettings(prev) : sampleSettings();
+        // Going live starts with the admin who switched as team manager, so they can open the planner straight away.
+        if (prev.demo && jira) settings.people = [{ name: (await jira.myself()).displayName, role: '', access: 'team', skills: settings.systems.map((_, i) => i), accountId: ctx.accountId, pmProjects: [], archived: false, days: [0, 1, 2, 3, 4], hoursPerDay: settings.general.workdayHours }];
+        await writeLogs(state, [], state.logMonths);
+        const next = { ...(settings.demo ? sampleState(settings) : emptyState(settings)), logMonths: state.logMonths };
+        logChange(next, 'Admin', settings.demo ? 'Switched to demo data' : 'Switched to live Jira data');
+        // The plan first: when another save wins, the settings stay as they were too.
+        await savePlan(next, settings, ctx.today, state.rev);
+        await store.set('settings', settings);
+        await store.set('plan-undo', {});
+        return api.getSettings(ctx);
+      }
+      const settings = validateSettings({ ...input, demo: prev.demo }, prev);
+      if (identify(settings, ctx.accountId)?.access !== 'team' && !(await ctx.isAdmin())) throw new UserError('Keep yourself as team manager, or ask a Jira administrator to make this change.');
+      // The background refresh searches as the app, which may see more than the team manager does.
+      if (jiraScope(settings) !== jiraScope(prev) && !(await ctx.isAdmin())) throw new UserError('Only Jira administrators can change which Jira projects, filters and issues Relay reads.');
+      const next = settle(state, settings, ctx.today);
+      logChange(next, 'Admin', 'Settings saved');
+      // The plan first: when another save wins, the settings stay as they were too.
+      await savePlan(next, settings, ctx.today, state.rev);
+      await store.set('settings', settings);
+      return api.getSettings(ctx);
+    },
+
+    /** Admin: someone left. Remove their name, Jira link, private time and absences; their work records stay anonymous. */
+    async forgetPerson(ctx, { index }) {
+      const { settings, state } = await load(ctx.today), i = Number(index);
+      await configure(ctx, settings);
+      if (!settings.people[i]) throw new UserError('Choose a person.');
+      const name = settings.people[i].name;
+      settings.people[i] = { name: 'Former member ' + (i + 1), role: '', access: 'member', skills: [], accountId: null, pmProjects: [], archived: true, days: [0, 1, 2, 3, 4], hoursPerDay: settings.general.workdayHours };
+      // Change entries name them (and the reason for their time off), so those go too.
+      const changes = state.changes.filter(c => c.by !== name && !String(c.what).includes(name));
+      const next = settle({ ...state, changes, privateTime: state.privateTime.filter(b => b.who !== i), leave: state.leave.filter(l => l.who !== i), leaveRequests: state.leaveRequests.filter(r => r.who !== i) }, settings, ctx.today);
+      logChange(next, 'Admin', 'Removed the personal data of former member ' + (i + 1));
+      await savePlan(next, settings, ctx.today, state.rev);
+      await store.set('settings', settings);
+      await store.set('plan-undo', {}); // the copy kept for undo still holds their absences
+      return api.getSettings(ctx);
+    },
+
+    async refresh(ctx, { range } = {}) {
+      const { settings, state } = await load(ctx.today);
+      const me = identify(settings, ctx.accountId);
+      await doRefresh(settings, state, ctx.today, await jiraProjectsFor(ctx, settings, me), me?.name ?? 'Admin');
+      await readSync(settings).catch(e => console.error('readSync', e));
+      await readReleases(settings).catch(e => console.error('readReleases', e));
+      return workspace(ctx, undefined, range);
+    },
+
+    /** Team manager: measure monthly loads from the hours logged in the last complete months. */
+    async measureLoads(ctx, { range } = {}) {
+      const { settings, state } = await load(ctx.today), me = identify(settings, ctx.accountId);
+      if (me?.access !== 'team' && !(await ctx.isAdmin())) throw new UserError('Only the team manager can measure monthly loads.');
+      if (settings.demo) throw new UserError('Measuring logged hours works in live mode.');
+      await saveLoads(settings, state, ctx.today, me?.name ?? 'Admin');
+      return workspace(ctx, undefined, range);
+    },
+
+    /** Learn from time logged on finished Jira issues. Separate from refresh so refresh stays fast. */
+    async importHistory(ctx) {
+      const { settings, state } = await load(ctx.today);
+      const active = await jiraProjectsFor(ctx, settings, identify(settings, ctx.accountId));
+      // shortcut: the 1000 most recently resolved issues only; page in batches (async events) if a site needs more.
+      const done = await searchAll('project in (' + active.map(p => '"' + p.jiraKey + '"').join(',') + ') AND statusCategory = Done AND timespent > 0 AND resolved >= -' + settings.general.historyMonths * 30 + 'd ORDER BY resolved DESC', issueFields(settings), 1000);
+      const relay = state.completed.filter(c => c.source !== 'jira'), recorded = new Set(relay.map(c => c.id).filter(Boolean));
+      // A task finished in Relay is already in history; its Jira time would count it twice.
+      const fromJira = historyFromIssues(done.map(issue => ({ p: projectOf(settings, issue.fields), issue })).filter(x => x.p !== undefined), settings).filter(h => !recorded.has(h.id));
+      const next = { ...state, completed: [...relay, ...fromJira] };
+      logChange(next, 'Admin', 'Imported ' + fromJira.length + ' finished issues as estimation history');
+      await savePlan(next, settings, ctx.today, state.rev);
+      return { imported: fromJira.length };
+    },
+
+    async jiraProjects(ctx, { query } = {}) {
+      await configure(ctx, await settingsOf());
+      if (!jira) return { projects: [] };
+      return { projects: (await jira.projects(String(query ?? '').trim().slice(0, 100))).values.map(p => ({ key: p.key, name: p.name })) };
+    },
+
+    /** Work types of these Jira projects, to plan each as a Relay task type. Projects Jira will not show are listed apart. */
+    async jiraWorkTypes(ctx, { keys } = {}) {
+      await configure(ctx, await settingsOf());
+      if (!jira) return { workTypes: [], failed: [] };
+      const wanted = [...new Set((Array.isArray(keys) ? keys : []).map(String))].filter(k => /^[A-Z][A-Z0-9_]{0,19}$/.test(k)).slice(0, 50);
+      const used = new Map(), failed = [];
+      for (const key of wanted) {
+        const project = await jira.project(key).catch(() => null);
+        if (!project) { failed.push(key); continue; }
+        for (const t of project.issueTypes ?? []) used.set(t.name, [...(used.get(t.name) ?? []), key]);
+      }
+      return { workTypes: [...used].map(([name, projects]) => ({ name, projects })).sort((a, b) => a.name.localeCompare(b.name)), failed };
+    },
+
+    /** Jira custom fields, to split a shared Jira project by one of them. */
+    /** Open issues of one Jira project (with the caller's access), to choose where time off and internal work are logged. */
+    async jiraIssues(ctx, { project } = {}) {
+      await configure(ctx, await settingsOf());
+      if (!jira) return { issues: [] };
+      if (!/^[A-Z][A-Z0-9_]{0,19}$/.test(String(project ?? ''))) throw new UserError('Choose a Jira project.');
+      const issues = await searchAll('project = "' + project + '" AND statusCategory != Done ORDER BY key ASC', ['summary'], 100);
+      return { issues: issues.map(i => ({ key: i.key, summary: String(i.fields?.summary ?? '').slice(0, 80) })) };
+    },
+
+    async jiraFields(ctx) {
+      await configure(ctx, await settingsOf());
+      if (!jira) return { fields: [] };
+      return { fields: (await jira.fields()).filter(f => f.custom).map(f => ({ id: f.id, name: f.name })).sort((a, b) => a.name.localeCompare(b.name)) };
+    },
+
+    async searchUsers(ctx, { query }) {
+      await configure(ctx, await settingsOf());
+      if (!jira) return { users: [] };
+      const q = String(query || '').trim().slice(0, 100);
+      if (q.length < 2) return { users: [] };
+      return { users: (await jira.users(q)).filter(u => u.accountType === 'atlassian').map(u => ({ accountId: u.accountId, name: u.displayName })) };
+    }
+  };
+
+  /** Checks shared by refresh and history import; returns the connected, active projects. */
+  async function jiraProjectsFor(ctx, settings, me) {
+    if (settings.demo) throw new UserError('Switch Relay to live mode in settings to read from Jira.');
+    if (me?.access !== 'team' && !(await ctx.isAdmin())) throw new UserError('Only the team manager can read from Jira.');
+    if (!jira) throw new UserError('Jira is only available when Relay runs inside Jira.');
+    const active = activeProjects(settings);
+    if (!active.length) throw new UserError('Connect at least one Jira project in Relay settings.');
+    return active;
+  }
+
+  /** All pages of a search. Stops quietly at `limit`, or refuses past 1000 when no limit is given (more never fits the plan's storage). */
+  async function searchAll(jql, fields, limit) {
+    const issues = [];
+    let nextPageToken;
+    do {
+      const page = await jira.search({ jql, fields, maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
+      issues.push(...page.issues);
+      nextPageToken = page.isLast ? undefined : page.nextPageToken;
+      if (limit && issues.length >= limit) return issues.slice(0, limit);
+      if (!limit && issues.length > 1000) throw new UserError('The project filters return more than 1000 open issues. Narrow the JQL in Relay settings.');
+    } while (nextPageToken);
+    return issues;
+  }
+
+  /**
+   * Scheduled job (every 5 minutes), with the app's own Jira access. Not reachable from the browser.
+   * A one-issue search checks whether anything changed since the last refresh; the full refresh runs only then,
+   * and at least hourly so deleted or moved issues (which an "updated" search can't see) also drop out.
+   */
+  async function autoRefresh(now = Date.now()) {
+    const day = today(), { settings, state } = await load(day), active = activeProjects(settings);
+    if (settings.demo || !jira || !active.length) return { skipped: true };
+    const minutes = Math.ceil((now - (Date.parse(state.refreshedAt ?? '') || 0)) / 60000);
+    let changed = minutes >= 60;
+    if (!changed) {
+      const scope = 'project in (' + [...active.map(p => p.jiraKey), ...otherKeys(settings)].map(k => '"' + k + '"').join(',') + ')';
+      changed = !!(await jira.search({ jql: scope + ' AND updated >= -' + (minutes + 1) + 'm', fields: ['id'], maxResults: 1 })).issues?.length;
+    }
+    if (changed) await doRefresh(settings, state, day, active, 'Automatic refresh');
+    await readSync(settings).catch(e => console.error('readSync', e));
+    await readReleases(settings).catch(e => console.error('readReleases', e));
+    // Monthly loads are measured once a month, after it closes. shortcut: a failing measurement retries every 5 minutes; fine while it is rare.
+    if (loadsStale(settings, state, day)) await saveLoads(settings, (await load(day)).state, day, 'Automatic refresh').catch(e => console.error('measureLoads', e));
+    return changed ? { refreshed: true } : { skipped: true };
+  }
+
+  /** After a change in live mode: move the Jira status on start and finish, and tell owners whose plan changed. Returns a warning or ''. */
+  async function jiraFollowUp(settings, before, after, op, model) {
+    if (!liveTime(settings)) return '';
+    const g = settings.general, notes = [];
+    const id = op.kind === 'start' ? op.taskId : op.kind === 'draft' && op.v?.kind === 'finish' ? op.v.taskId : null;
+    const t = id && after.tasks.find(t => t.id === id && t.key), target = op.kind === 'start' ? g.startStatus : g.doneStatus;
+    if (t && target) notes.push(await moveStatus(t.key, target));
+    if (g.notifyChanges) notes.push(await notifyOwners(settings, before, after, model));
+    return notes.filter(Boolean).join(' ');
+  }
+
+  async function moveStatus(key, name) {
+    const same = x => String(x ?? '').toLowerCase() === name.toLowerCase();
+    try {
+      if (same(await jira.status(key))) return '';
+      const to = (await jira.transitions(key)).find(x => same(x.to?.name) || same(x.name));
+      if (!to) return key + ' stays in its Jira status: its workflow has no step to “' + name + '” from there.';
+      await jira.transition(key, to.id);
+      return '';
+    } catch (e) {
+      return key + ' was not moved to “' + name + '” in Jira. ' + (e instanceof UserError ? e.message : '');
+    }
+  }
+
+  /** A Jira comment, mentioning the people concerned, on each issue that changed owner or now finishes on a later day. */
+  async function notifyOwners(settings, before, after, model) {
+    const a = model.schedule(before), b = model.schedule(after), day = x => Math.floor((x - 1) / model.spd);
+    const changed = after.tasks.map(t => [t, a.get(t.id), b.get(t.id)])
+      .filter(([t, x, y]) => t.key && t.actual == null && x && Number.isFinite(y.end) && (x.who !== y.who || (Number.isFinite(x.end) && day(y.end) > day(x.end))));
+    let failed = 0;
+    // shortcut: at most 20 comments per change, one at a time; a change that moves more tasks only comments on the first 20.
+    for (const [t, x, y] of changed.slice(0, 20)) {
+      const moved = x.who !== y.who;
+      const text = 'Team plan update: ' + (moved ? 'now planned for ' + model.who(y.who).name + ' (was ' + model.who(x.who).name + '), ' + model.span(y.start, y.end - 1) : 'forecast finish moved from ' + model.fmt(x.end - 1) + ' to ' + model.fmt(y.end - 1)) + '.';
+      const ids = [...new Set([settings.people[y.who]?.accountId, moved ? settings.people[x.who]?.accountId : null].filter(Boolean))];
+      const body = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [...ids.flatMap(id => [{ type: 'mention', attrs: { id } }, { type: 'text', text: ' ' }]), { type: 'text', text }] }] };
+      try { await jira.addComment(t.key, body); } catch (e) { failed++; console.error('comment', t.key, e); }
+    }
+    return failed ? failed + ' Jira comment' + (failed === 1 ? '' : 's') + ' about the plan change could not be added.' : '';
+  }
+
+  /** Whether this account can open this team's planner: 'demo', 'member' or null. */
+  async function memberOf(accountId) {
+    const settings = await settingsOf();
+    return settings.demo ? 'demo' : settings.people.some(p => p.accountId === accountId && !p.archived) ? 'member' : null;
+  }
+  /** Whether this account is the team manager of this live team, so may change its settings. */
+  const manages = async accountId => { const s = await settingsOf(); return !s.demo && identify(s, accountId)?.access === 'team'; };
+
+  /** Single entry point: expected problems become { error }, anything else is logged and hidden. */
+  async function handle(name, ctx, payload) {
+    if (!Object.hasOwn(api, name)) return { error: 'Unknown request.' };
+    return guard(name, () => api[name]({ ...ctx, today: pickDay(payload?.today, today()) }, payload ?? {}));
+  }
+  return { ...api, handle, autoRefresh, memberOf, manages };
+}
+
+async function guard(name, fn) {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof UserError) return { error: e.message, code: e.code };
+    console.error(name, e);
+    return { error: 'Something went wrong. Try again, or ask an admin to check the app logs.' };
+  }
+}
+
+/**
+ * Relay for one or more teams. Each team has its own settings, plan and timesheets; requests name the team (`payload.team`).
+ * The first team keeps the original storage keys, so a site that never adds a team sees no change.
+ */
+export function createService({ store, jira, today = utcToday }) {
+  const scoped = id => (id === 't0' ? store : { get: k => store.get(id + ':' + k), set: (k, v) => store.set(id + ':' + k, v), claim: k => store.claim(id + ':' + k) });
+  const services = new Map(), team = id => services.get(id) ?? services.set(id, createTeamService({ store: scoped(id), jira, today })).get(id);
+  const teams = async () => (await store.get('teams')) ?? [{ id: 't0', name: 'Team' }];
+  const admin = async ctx => { if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators can change Relay settings.'); };
+  const teamName = v => { const n = String(v ?? '').trim().slice(0, 60); if (!n) throw new UserError('Enter a team name.'); return n; };
+
+  const routes = {
+    // Admins see every team; a team manager only the teams they manage.
+    async listTeams(ctx) {
+      const list = await teams();
+      if (await ctx.isAdmin()) return { teams: list };
+      const mine = (await Promise.all(list.map(async t => (await team(t.id).manages(ctx.accountId)) && t))).filter(Boolean);
+      if (!mine.length) throw new UserError('Only Jira administrators and team managers can change Relay settings.');
+      return { teams: mine };
+    },
+    async addTeam(ctx, { name }) {
+      await admin(ctx);
+      const list = await teams();
+      if (list.length >= 50) throw new UserError('At most 50 teams are supported.');
+      const next = [...list, { id: 't' + list.length, name: teamName(name) }]; // ids are never reused: teams are not deleted
+      await store.set('teams', next);
+      return { teams: next };
+    },
+    async renameTeam(ctx, { team: id, name }) {
+      await admin(ctx);
+      const list = await teams();
+      if (!list.some(t => t.id === id)) throw new UserError('Choose a team.');
+      const next = list.map(t => (t.id === id ? { ...t, name: teamName(name) } : t));
+      await store.set('teams', next);
+      return { teams: next };
+    },
+    /** The issue panel looks for the issue in every team's plan. */
+    async issuePlan(ctx, payload) {
+      for (const t of await teams()) { const r = await team(t.id).handle('issuePlan', ctx, payload); if (r.planned) return { ...r, team: t.name }; }
+      return { planned: false };
+    },
+    /** Opens the requested team if the caller is on it, else their first team (live membership before demo teams). */
+    async getWorkspace(ctx, payload) {
+      const list = await teams(), seen = await Promise.all(list.map(async t => ({ ...t, as: await team(t.id).memberOf(ctx.accountId) })));
+      const open = seen.filter(t => t.as), id = open.some(t => t.id === payload.team) ? payload.team : (open.find(t => t.as === 'member') ?? open[0] ?? list[0]).id;
+      const ws = await team(id).handle('getWorkspace', ctx, payload);
+      return ws.error ? ws : { ...ws, team: id, teams: open.map(({ id, name }) => ({ id, name })) };
+    }
+  };
+
+  async function handle(name, ctx, payload = {}) {
+    if (Object.hasOwn(routes, name)) return guard(name, () => routes[name](ctx, payload ?? {}));
+    const list = await teams().catch(() => null);
+    if (!list) return { error: 'Something went wrong. Try again, or ask an admin to check the app logs.' };
+    const id = payload?.team ?? 't0';
+    if (!list.some(t => t.id === id)) return { error: 'This team no longer exists. Reload the page.' };
+    return team(id).handle(name, ctx, payload);
+  }
+
+  /** Scheduled refresh of every team; one team failing does not stop the others. */
+  async function autoRefresh(now = Date.now()) {
+    let refreshed = false;
+    for (const t of await teams()) {
+      try { refreshed = (await team(t.id).autoRefresh(now)).refreshed || refreshed; } catch (e) { console.error('autoRefresh', t.id, e); }
+    }
+    return refreshed ? { refreshed: true } : { skipped: true };
+  }
+  return { handle, autoRefresh };
+}

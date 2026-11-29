@@ -1,0 +1,20 @@
+# dependencies and build output
+node_modules/
+dist/
+build/
+coverage/
+*.zip
+
+# secrets and local environment
+.env*
+!.env.example
+
+# logs and OS files
+*.log
+.DS_Store
+
+# local planning notes, never published
+docs/plans/
+
+# the installing admin's own Forge app id (written by npm run setup)
+relay-app-id.txt
