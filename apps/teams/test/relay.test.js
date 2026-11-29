@@ -5,7 +5,7 @@ import { sampleSettings, sampleState, liveSettings, GENERAL } from '../src/share
 import { mapIssues, mergeTasks, matchType, historyFromIssues, projectOf, issueFields, workTypeOf, assignWorkType, issueFactors } from '../src/shared/jira-map.js';
 import { validateSettings } from '../src/shared/validate.js';
 import { createService, pickDay } from '../src/service.js';
-import { capacity, monthsFrom, pastMonths, health } from '../src/shared/capacity.js';
+import { capacity, monthsFrom, pastMonths, health, slotKinds } from '../src/shared/capacity.js';
 import { emptyState } from '../src/shared/model.js';
 
 const TODAY = '2026-11-26';
@@ -590,6 +590,17 @@ describe('service', () => {
     expect(slotCounts(week, 2, 4)).toEqual({ work: 2, own: 1, open: 1, soFar: 2 });
     expect(slotCounts(week, 99, 10)).toEqual({ work: 0, own: 0, open: 0, soFar: 6 }); // a past period: nothing ahead
     expect(slotCounts(week, -4, 0)).toMatchObject({ open: 3, soFar: 0 }); // a future period
+  });
+
+  it('keeps a started task through time off: same start and person, it pauses and ends later', () => {
+    const settings = sampleSettings(), M = createModel(settings, TODAY), state = sampleState(settings), a2 = state.tasks.find(t => t.id === 'a2');
+    expect(M.schedule(state).get('a2')).toEqual({ who: 2, start: 0, end: 8 });
+    const leave = { kind: 'leave', who: 2, start: 2, len: 4, reason: 'Sick' };
+    const urgent = { kind: 'urgent', p: a2.p, s: a2.s, type: 0, name: 'Hotfix', hours: 40, buffer: 0, start: 0 };
+    const { next } = M.applyOp(state, { kind: 'scenario', list: [leave, urgent] }, {});
+    // Slots 2-5 are time off and 8-9 the sample's private time, so the 8 slots run 0-1, 6-7, 10-13.
+    expect(M.schedule(next).get('a2')).toEqual({ who: 2, start: 0, end: 14 });
+    expect(slotKinds(M, next, M.schedule(next), 2, 0, 10).slice(2, 10)).toEqual(['away', 'away', 'away', 'away', 'buffer:' + a2.p, 'buffer:' + a2.p, 'protected', 'protected']);
   });
 
   it('forecasts a likely finish without buffers, never after the latest', () => {

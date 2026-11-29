@@ -119,12 +119,12 @@ export function createModel(settings, todayIso) {
     const d = Math.floor(slot / spd), p = people[w];
     return (withHolidays && holidays.has(d)) || !(p?.days ?? [0, 1, 2, 3, 4]).includes(((d % 5) + 5) % 5) || slot - d * spd >= Math.ceil((p?.hoursPerDay ?? g.workdayHours) / slotH);
   }
-  /** The first n slots person w works, from `start` on. */
-  function take(w, start, n) {
+  /** The first n slots person w works, from `start` on, also skipping the slots in `skip` (a Set) when given. */
+  function take(w, start, n, skip) {
     const out = [];
     for (let s = start; out.length < n; s++) {
       if (s - start > 50 * weekSlots) throw new UserError(who(w).short + ' has no working time. Check their working days and hours in Delivery Hub Teams settings.');
-      if (!off(w, s)) out.push(s);
+      if (!off(w, s) && !skip?.has(s)) out.push(s);
     }
     return out;
   }
@@ -168,6 +168,7 @@ export function createModel(settings, todayIso) {
         occupied[block.who].add(d);
       }
     }
+    const away = occupied.map(set => new Set(set)); // time off and private time only
     const reservations = new Map(), availableFrom = people.map(() => 0);
     for (const t of state.tasks) for (const h of t.history || []) {
       for (let day = h.start; day < h.end; day++) {
@@ -177,7 +178,8 @@ export function createModel(settings, todayIso) {
       availableFrom[h.who] = Math.max(availableFrom[h.who], h.end);
     }
     for (const t of state.tasks.filter(t => t.started)) {
-      const { who: w, start } = t.started, work = take(w, start, remaining(t)), end = work.at(-1) + 1;
+      // A started task is not dropped for time off or private time: it pauses over them and ends later.
+      const { who: w, start } = t.started, work = take(w, start, remaining(t), away[w]), end = work.at(-1) + 1;
       for (const d of work) {
         if (occupied[w].has(d)) throw new UserError(who(w).short + ' has a conflict on ' + fmt(d) + ' with ' + t.name + '. Check the recorded work or availability.');
         occupied[w].add(d);

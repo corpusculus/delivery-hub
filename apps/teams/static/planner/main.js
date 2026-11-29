@@ -219,8 +219,11 @@ function board() {
       blocks.push(html.replace('STYLE', 'grid-row:1;grid-column:' + col + '/span ' + len + ';'));
     }
     /** Add a block over the slots this person works in [a, b): split around days off. */
+    // A started task runs across this person's time off and private time; those slots are drawn as their own blocks.
+    const awaySlots = new Set([...state.leave, ...state.privateTime].filter(x => x.who === w).flatMap(x => Array.from({ length: x.len }, (_, k) => x.start + k)));
+    const gap = s => off(w, s) || awaySlots.has(s);
     function addWorking(a, b, html) {
-      for (let s = a; s < b; s++) { if (off(w, s)) continue; let e = s + 1; while (e < b && !off(w, e)) e++; add(s, e, html); s = e; }
+      for (let s = a; s < b; s++) { if (gap(s)) continue; let e = s + 1; while (e < b && !gap(e)) e++; add(s, e, html); s = e; }
     }
     for (const t of state.tasks) {
       if (pmMode && !mine.includes(t.p)) {
@@ -237,7 +240,7 @@ function board() {
         continue;
       }
       if (x.who !== w) continue;
-      const fixed = state.fixed.some(f => f.taskId === t.id), workEnd = Math.min(x.end, take(w, x.start, Math.max(1, effectiveWork(t) - spent(t))).at(-1) + 1);
+      const fixed = state.fixed.some(f => f.taskId === t.id), workEnd = Math.min(x.end, take(w, x.start, Math.max(1, effectiveWork(t) - spent(t)), awaySlots).at(-1) + 1);
       const label = t.actual != null ? 'Done · ' : t.started ? 'In progress · ' : fixed ? 'Fixed start · ' + (x.late ? 'At risk · ' : '') : '';
       const card = (css, title, subtitle) => '<button class="block ' + css + '" data-task="' + t.id + '" style="STYLE' + color(t.p) + '" title="' + esc(projects[t.p].name + ' · ' + t.name + ' · ' + subtitle) + '"><b>' + esc(title) + '</b><small>' + esc(subtitle) + '</small></button>';
       // The team manager drags a task that has not started to another day or person; that sets a fixed start there.

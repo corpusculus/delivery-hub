@@ -8,8 +8,6 @@ export const LOAD_MONTHS = 3;
 export function slotKinds(M, state, plan, person, start, count) {
   const end = start + count, slots = Array(count).fill('free');
   const put = (a, b, k) => { for (let i = Math.max(start, a); i < Math.min(b, end); i++) slots[i - start] = k; };
-  for (const l of state.leave.filter(l => l.who === person)) put(l.start, l.start + l.len, 'away');
-  for (const b of state.privateTime.filter(b => b.who === person)) put(b.start, b.start + b.len, 'protected');
   for (const t of state.tasks) {
     for (const h of t.history || []) if (h.who === person) put(h.start, h.end, 'work:' + t.p);
     const x = plan.get(t.id);
@@ -22,6 +20,9 @@ export function slotKinds(M, state, plan, person, start, count) {
       if (f && t.firstStart == null) put(f.start, f.start + M.duration(t), 'work:' + t.p);
     }
   }
+  // After the tasks: a started task can run across time off or private time, which still wins those slots.
+  for (const l of state.leave.filter(l => l.who === person)) put(l.start, l.start + l.len, 'away');
+  for (const b of state.privateTime.filter(b => b.who === person)) put(b.start, b.start + b.len, 'protected');
   return slots.map((k, i) => (M.off(person, start + i) ? 'off' : k));
 }
 
