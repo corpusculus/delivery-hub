@@ -12,9 +12,10 @@ export function slotKinds(M, state, plan, person, start, count) {
     for (const h of t.history || []) if (h.who === person) put(h.start, h.end, 'work:' + t.p);
     const x = plan.get(t.id);
     if (x?.who !== person) continue;
-    if (Number.isFinite(x.start)) {
-      const until = x.start + Math.max(1, M.effectiveWork(t) - M.spent(t));
-      put(x.start, until, 'work:' + t.p); put(until, x.end, 'buffer:' + t.p);
+    if (x.at) {
+      // Work first, then buffer, on the slots actually planned: they skip reserved time and, for production, Fridays.
+      const n = Math.max(1, M.effectiveWork(t) - M.spent(t));
+      x.at.forEach((s, k) => put(s, s + 1, (k < n ? 'work:' : 'buffer:') + t.p));
     } else {
       const f = state.fixed.find(f => f.taskId === t.id);
       if (f && t.firstStart == null) put(f.start, f.start + M.duration(t), 'work:' + t.p);

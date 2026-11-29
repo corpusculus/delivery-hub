@@ -20,8 +20,9 @@ describe('scheduler', () => {
     for (const t of state.tasks) {
       const x = plan.get(t.id);
       if (!Number.isFinite(x.start)) continue; // waiting, or after a waiting task
-      // Planned working slots equal the remaining work; days off inside the span are skipped.
-      expect(Array.from({ length: x.end - x.start }, (_, k) => x.start + k).filter(s => !M.off(x.who, s)).length).toBe(M.remaining(t));
+      // The planned slots are the remaining work, all on working time, inside the task's span.
+      expect(x.at).toHaveLength(M.remaining(t));
+      expect(x.at.every(s => !M.off(x.who, s) && s >= x.start && s < x.end)).toBe(true);
     }
   });
 
@@ -594,13 +595,14 @@ describe('service', () => {
 
   it('keeps a started task through time off: same start and person, it pauses and ends later', () => {
     const settings = sampleSettings(), M = createModel(settings, TODAY), state = sampleState(settings), a2 = state.tasks.find(t => t.id === 'a2');
-    expect(M.schedule(state).get('a2')).toEqual({ who: 2, start: 0, end: 8 });
+    expect(M.schedule(state).get('a2')).toEqual({ who: 2, start: 0, end: 8, at: [0, 1, 2, 3, 4, 5, 6, 7] });
     const leave = { kind: 'leave', who: 2, start: 2, len: 4, reason: 'Sick' };
     const urgent = { kind: 'urgent', p: a2.p, s: a2.s, type: 0, name: 'Hotfix', hours: 40, buffer: 0, start: 0 };
     const { next } = M.applyOp(state, { kind: 'scenario', list: [leave, urgent] }, {});
     // Slots 2-5 are time off and 8-9 the sample's private time, so the 8 slots run 0-1, 6-7, 10-13.
-    expect(M.schedule(next).get('a2')).toEqual({ who: 2, start: 0, end: 14 });
-    expect(slotKinds(M, next, M.schedule(next), 2, 0, 10).slice(2, 10)).toEqual(['away', 'away', 'away', 'away', 'buffer:' + a2.p, 'buffer:' + a2.p, 'protected', 'protected']);
+    expect(M.schedule(next).get('a2')).toEqual({ who: 2, start: 0, end: 14, at: [0, 1, 6, 7, 10, 11, 12, 13] });
+    // 4 slots of work then 4 of buffer, on the slots actually planned: 6-7 are still work.
+    expect(slotKinds(M, next, M.schedule(next), 2, 0, 14)).toEqual(['work:', 'work:', 'away', 'away', 'away', 'away', 'work:', 'work:', 'protected', 'protected', 'buffer:', 'buffer:', 'buffer:', 'buffer:'].map(k => (k.endsWith(':') ? k + a2.p : k)));
   });
 
   it('forecasts a likely finish without buffers, never after the latest', () => {

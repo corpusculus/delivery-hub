@@ -119,12 +119,12 @@ export function createModel(settings, todayIso) {
     const d = Math.floor(slot / spd), p = people[w];
     return (withHolidays && holidays.has(d)) || !(p?.days ?? [0, 1, 2, 3, 4]).includes(((d % 5) + 5) % 5) || slot - d * spd >= Math.ceil((p?.hoursPerDay ?? g.workdayHours) / slotH);
   }
-  /** The first n slots person w works, from `start` on, also skipping the slots in `skip` (a Set) when given. */
+  /** The first n slots person w works, from `start` on, also skipping slots for which `skip(slot)` is true. */
   function take(w, start, n, skip) {
     const out = [];
     for (let s = start; out.length < n; s++) {
       if (s - start > 50 * weekSlots) throw new UserError(who(w).short + ' has no working time. Check their working days and hours in Delivery Hub Teams settings.');
-      if (!off(w, s) && !skip?.has(s)) out.push(s);
+      if (!off(w, s) && !skip?.(s)) out.push(s);
     }
     return out;
   }
@@ -179,12 +179,12 @@ export function createModel(settings, todayIso) {
     }
     for (const t of state.tasks.filter(t => t.started)) {
       // A started task is not dropped for time off or private time: it pauses over them and ends later.
-      const { who: w, start } = t.started, work = take(w, start, remaining(t), away[w]), end = work.at(-1) + 1;
+      const { who: w, start } = t.started, work = take(w, start, remaining(t), s => away[w].has(s)), end = work.at(-1) + 1;
       for (const d of work) {
         if (occupied[w].has(d)) throw new UserError(who(w).short + ' has a conflict on ' + fmt(d) + ' with ' + t.name + '. Check the recorded work or availability.');
         occupied[w].add(d);
       }
-      reservations.set(t.id, { who: w, start, end });
+      reservations.set(t.id, { who: w, start, end, at: work });
       availableFrom[w] = Math.max(availableFrom[w], end);
     }
     for (const fixed of state.fixed) {
@@ -204,7 +204,7 @@ export function createModel(settings, todayIso) {
       if (w === undefined) throw new UserError('No qualified contact is available for ' + projects[task.p].name + ' · ' + task.name + ' on its fixed start date, ' + fmt(fixed.start) + '.');
       const days = take(w, fixed.start, duration(task));
       for (const day of days) occupied[w].add(day);
-      reservations.set(task.id, { who: w, start: fixed.start, end: days.at(-1) + 1 });
+      reservations.set(task.id, { who: w, start: fixed.start, end: days.at(-1) + 1, at: days });
     }
     const ids = new Set(state.tasks.map(t => t.id)), deps = t => (t.deps ?? []).filter(id => ids.has(id));
     const queue = state.tasks.slice().sort((a, b) => a.rank - b.rank);
@@ -220,7 +220,7 @@ export function createModel(settings, todayIso) {
       const hold = reservations.get(t.id);
       if (hold) {
         // A prerequisite that ends after the agreed start (it slipped, or days passed) puts the task at risk; the plan still loads.
-        slots.set(t.id, { who: hold.who, start: hold.start, end: hold.end, ...(prereq > hold.start ? { late: true } : {}) });
+        slots.set(t.id, { who: hold.who, start: hold.start, end: hold.end, at: hold.at, ...(prereq > hold.start ? { late: true } : {}) });
         continue;
       }
       const ready = Math.max(prereq, now);
@@ -232,7 +232,7 @@ export function createModel(settings, todayIso) {
         if (!best || work.at(-1) < best.work.at(-1)) best = { who: w, work };
       }
       if (!best) throw new UserError('No qualified contact for ' + (projects[t.p]?.name ?? 'an archived project') + ' · ' + t.name + '. Check project contacts and skills in Delivery Hub Teams settings.');
-      slots.set(t.id, { who: best.who, start: best.work[0], end: best.work.at(-1) + 1 });
+      slots.set(t.id, { who: best.who, start: best.work[0], end: best.work.at(-1) + 1, at: best.work });
       for (const d of best.work) occupied[best.who].add(d);
     }
     return slots;

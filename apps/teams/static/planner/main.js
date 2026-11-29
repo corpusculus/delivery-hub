@@ -14,7 +14,7 @@ const colors = [['#248275', '#d8eee8', '#184e46'], ['#7460a8', '#e9e3f5', '#493c
 let settings, today, me, M, people, projects, systems, types, state, plan, likely;
 let teams = [], undo = null, scenario = null, sync = [], sourceFilter = 'all', releases = [], releaseFilter = 'all'; // scenario: unsaved what-if { list, summaries, next, slots }
 try { session.team ??= sessionStorage.getItem('relay.team') ?? undefined; } catch {} // ??=: the other side of this page (planner or settings) may have picked a team already
-let fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, effectiveWork, duration, spent, statusOf, eligible, finish, off, take;
+let fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, effectiveWork, duration, spent, statusOf, eligible, finish, off;
 let spd, slotH, weekSlots, timeInJira = false, logsWarning = '';
 // View state
 let role = 'member', pmProject = 0, member = 2;
@@ -26,7 +26,7 @@ function useWorkspace(ws) {
   M = createModel(settings, today);
   if (ws.teams) { teams = ws.teams; session.team = ws.team; }
   undo = ws.undo ?? null; sync = ws.sync ?? []; releases = ws.releases ?? [];
-  ({ people, projects, systems, types, fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, effectiveWork, duration, spent, statusOf, eligible, finish, off, take, spd, slotH, weekSlots } = M);
+  ({ people, projects, systems, types, fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, effectiveWork, duration, spent, statusOf, eligible, finish, off, spd, slotH, weekSlots } = M);
   if (!me.demo) { role = me.access; member = me.person; }
   if (role === 'pm' && !me.pmProjects.includes(pmProject)) pmProject = me.pmProjects[0] ?? 0;
   if (!people[member]) member = 0;
@@ -218,18 +218,13 @@ function board() {
       const col = Math.max(a, start) - start + 1, len = Math.min(b, start + cols) - Math.max(a, start);
       blocks.push(html.replace('STYLE', 'grid-row:1;grid-column:' + col + '/span ' + len + ';'));
     }
-    /** Add a block over the slots this person works in [a, b): split around days off. */
-    // A started task runs across this person's time off and private time; those slots are drawn as their own blocks.
-    const awaySlots = new Set([...state.leave, ...state.privateTime].filter(x => x.who === w).flatMap(x => Array.from({ length: x.len }, (_, k) => x.start + k)));
-    const gap = s => off(w, s) || awaySlots.has(s);
-    function addWorking(a, b, html) {
-      for (let s = a; s < b; s++) { if (gap(s)) continue; let e = s + 1; while (e < b && !gap(e)) e++; add(s, e, html); s = e; }
-    }
+    /** Add a block over each run of consecutive slots in `list` (ascending). */
+    function addRuns(list, html) { for (let i = 0; i < list.length; i++) { let j = i; while (j + 1 < list.length && list[j + 1] === list[j] + 1) j++; add(list[i], list[j] + 1, html); i = j; } }
     for (const t of state.tasks) {
       if (pmMode && !mine.includes(t.p)) {
         for (const h of t.history || []) if (h.who === w) add(h.start, h.end, busy);
         const x = plan.get(t.id);
-        if (x.who === w && Number.isFinite(x.start)) addWorking(x.start, x.end, busy);
+        if (x.who === w && x.at) addRuns(x.at, busy);
         continue;
       }
       for (const h of t.history || []) if (h.who === w) add(h.start, h.end, '<button class="block done" data-task="' + t.id + '" style="STYLE' + color(t.p) + '" title="' + esc(projects[t.p].name + ' · Worked · ' + t.name) + '"><b>' + esc(projects[t.p].name) + '</b><small>Worked · ' + esc(t.name) + '</small></button>');
@@ -240,13 +235,13 @@ function board() {
         continue;
       }
       if (x.who !== w) continue;
-      const fixed = state.fixed.some(f => f.taskId === t.id), workEnd = Math.min(x.end, take(w, x.start, Math.max(1, effectiveWork(t) - spent(t)), awaySlots).at(-1) + 1);
+      const fixed = state.fixed.some(f => f.taskId === t.id), n = Math.max(1, effectiveWork(t) - spent(t)), at = x.at ?? [];
       const label = t.actual != null ? 'Done · ' : t.started ? 'In progress · ' : fixed ? 'Fixed start · ' + (x.late ? 'At risk · ' : '') : '';
       const card = (css, title, subtitle) => '<button class="block ' + css + '" data-task="' + t.id + '" style="STYLE' + color(t.p) + '" title="' + esc(projects[t.p].name + ' · ' + t.name + ' · ' + subtitle) + '"><b>' + esc(title) + '</b><small>' + esc(subtitle) + '</small></button>';
       // The team manager drags a task that has not started to another day or person; that sets a fixed start there.
       const drag = role === 'team' && !t.started && !t.wait && t.actual == null && t.firstStart == null ? '" draggable="true" data-drag="' + t.id : '';
-      addWorking(x.start, workEnd, card((fixed ? 'meeting fixed ' : '') + (t.actual != null ? 'done' : '') + drag, projects[t.p].name, label + t.name));
-      if (workEnd < x.end) addWorking(workEnd, x.end, card('buffer', 'Buffer', projects[t.p].name + ' · ' + t.name));
+      addRuns(at.slice(0, n), card((fixed ? 'meeting fixed ' : '') + (t.actual != null ? 'done' : '') + drag, projects[t.p].name, label + t.name));
+      if (at.length > n) addRuns(at.slice(n), card('buffer', 'Buffer', projects[t.p].name + ' · ' + t.name));
     }
     for (const block of state.privateTime.filter(x => x.who === w)) add(block.start, block.start + block.len, pmMode ? plain('private', 'Unavailable', 'Private time') : plain('private', dense ? 'Private' : 'Private time', block.name, 'data-private="' + block.id + '"'));
     // One block per time-off entry, so it can be opened to reschedule or remove it.
