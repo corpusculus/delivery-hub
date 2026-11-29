@@ -24,6 +24,7 @@ npm run dev                  # Teams preview with demo data: http://localhost:51
 ```
 
 Deploy and install: see each app's README (`npm run deploy`, or `npm run setup` for a company's own copy).
+Publish to other sites (installation link or Atlassian Marketplace): [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 Formerly: Systems = *Census* (`Assets`), Projects = *PM Planner* (`PMplanner`), Teams = *Team Planner Relay* (`Relay`), Time = *Time tracking (charged)* (`TimeTracking`).
 Module keys, storage keys and issue properties kept their old names, so installed copies keep their data.
