@@ -205,6 +205,8 @@ function createTeamService({ store, jira, today }) {
     s.ops = [];
     s.privateTime = s.privateTime.map(b => (me.access === 'member' && b.who === me.person ? b : { ...b, name: 'Private time' }));
     if (me.access === 'team') s.logs = s.logs.map(e => ({ ...e, note: '' }));
+    // Everyone's plan needs the reserved hours; which Jira work is behind them stays with the team manager and the person.
+    if (me.access !== 'team') s.reserve = model.reserve(state).map(r => (me.access === 'member' && r.who === me.person ? r : { who: r.who, week: r.week, hours: r.hours }));
     if (me.access !== 'team') { s.changes = []; s.external = []; s.loadHistory = null; } // other Jira work is the team manager's view
     // Why someone is away (sick leave, say) is for the team manager and the person only.
     s.leave = s.leave.map(l => (me.access === 'team' || l.who === me.person ? l : { ...l, reason: '' }));

@@ -847,6 +847,12 @@ describe('service', () => {
     expect(plan.externalNoEstimate).toBe(1);
     expect((await svc.handle('getWorkspace', ctx('max'), {})).state.external).toHaveLength(1);
     expect((await svc.handle('getWorkspace', ctx('ana'), {})).state.external).toEqual([]);
+    const pm = (await svc.handle('getWorkspace', ctx('pia'), {})).state, member = (await svc.handle('getWorkspace', ctx('ana'), {})).state;
+    expect(pm.reserve.length).toBeGreaterThan(0);
+    expect(pm.reserve.every(r => r.parts === undefined)).toBe(true); // hours only
+    expect(member.reserve.filter(r => r.who === 0).every(r => r.parts)).toBe(true); // her own breakdown
+    expect(member.reserve.map(r => r.week)).toEqual([...member.reserve.map(r => r.week)].sort((a, b) => a - b)); // the plan carries week to week
+    expect((await svc.handle('getWorkspace', ctx('max'), {})).state.reserve).toBeUndefined(); // the manager's browser works it out
   });
 
   it('measures monthly loads from the hours logged per project in the last three complete months', async () => {
