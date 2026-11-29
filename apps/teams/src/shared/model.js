@@ -207,6 +207,7 @@ export function createModel(settings, todayIso) {
     return [...rows.values()].sort((a, b) => a.week - b.week || a.who - b.who);
   }
 
+  const unplaceable = (t, start) => new UserError('No qualified contact is available for ' + projects[t.p].name + ' · ' + t.name + ' on its fixed start date, ' + fmt(start) + '.');
   function schedule(state) {
     const occupied = people.map(() => new Set()), slots = new Map();
     for (const l of state.leave) for (let d = l.start; d < l.start + l.len; d++) occupied[l.who]?.add(d);
@@ -217,7 +218,7 @@ export function createModel(settings, todayIso) {
       }
     }
     const away = occupied.map(set => new Set(set)); // time off and private time only
-    const reservations = new Map(), availableFrom = people.map(() => 0);
+    const reservations = new Map(), availableFrom = people.map(() => 0), unplaced = new Map();
     for (const t of state.tasks) for (const h of t.history || []) {
       for (let day = h.start; day < h.end; day++) {
         if (occupied[h.who].has(day)) throw new UserError('This change overlaps recorded work on ' + fmt(day) + '.');
@@ -266,7 +267,9 @@ export function createModel(settings, todayIso) {
       const contacts = eligible(task);
       if (contacts.includes(fixed.preferred)) contacts.sort((a, b) => Number(b === fixed.preferred) - Number(a === fixed.preferred));
       const w = contacts.find(c => fixed.start >= availableFrom[c] && !off(c, fixed.start) && take(c, fixed.start, duration(task), skip(c, task)).every(d => !occupied[c].has(d)));
-      if (w === undefined) throw new UserError('No qualified contact is available for ' + projects[task.p].name + ' · ' + task.name + ' on its fixed start date, ' + fmt(fixed.start) + '.');
+      if (!contacts.length) throw unplaceable(task, fixed.start);
+      // Taken since (started work grew over reserved time, say): queued from the agreed date and at risk, so the plan still loads.
+      if (w === undefined) { unplaced.set(task.id, fixed.start); continue; }
       const days = take(w, fixed.start, duration(task), skip(w, task));
       for (const day of days) occupied[w].add(day);
       reservations.set(task.id, { who: w, start: days[0], end: days.at(-1) + 1, at: days }); // days[0]: a production start fixed on a Friday (before that was refused) begins Monday
@@ -288,7 +291,7 @@ export function createModel(settings, todayIso) {
         slots.set(t.id, { who: hold.who, start: hold.start, end: hold.end, at: hold.at, ...(prereq > hold.start ? { late: true } : {}) });
         continue;
       }
-      const ready = Math.max(prereq, now);
+      const ready = Math.max(prereq, now, unplaced.get(t.id) ?? 0);
       let best = null;
       for (const w of eligible(t)) {
         let work = take(w, Math.max(ready, availableFrom[w]), remaining(t), skip(w, t)), clash;
@@ -297,7 +300,7 @@ export function createModel(settings, todayIso) {
         if (!best || work.at(-1) < best.work.at(-1)) best = { who: w, work };
       }
       if (!best) throw new UserError('No qualified contact for ' + (projects[t.p]?.name ?? 'an archived project') + ' · ' + t.name + '. Check project contacts and skills in Delivery Hub Teams settings.');
-      slots.set(t.id, { who: best.who, start: best.work[0], end: best.work.at(-1) + 1, at: best.work });
+      slots.set(t.id, { who: best.who, start: best.work[0], end: best.work.at(-1) + 1, at: best.work, ...(unplaced.has(t.id) ? { late: true, unplaced: unplaced.get(t.id) } : {}) });
       for (const d of best.work) occupied[best.who].add(d);
     }
     slots.reserved = held; // per person: Set of reserved slots, for the calendar and capacity
@@ -448,7 +451,9 @@ export function createModel(settings, todayIso) {
     } else throw new UserError('Unknown change.');
     const slots = schedule(next);
     if (v.kind === 'rank') summary += rankNote(next, plan, slots, v.taskId);
-    // A change may not push a prerequisite past an agreed start; one that already slipped stays at risk.
+    // A change may not take the slots of an agreed start, or push a prerequisite past it; ones already at risk stay so.
+    const lost = next.fixed.find(f => slots.get(f.taskId)?.unplaced != null && plan.get(f.taskId)?.unplaced !== f.start);
+    if (lost) throw unplaceable(task(lost.taskId), lost.start);
     const slipped = next.fixed.find(f => slots.get(f.taskId)?.late && !plan.get(f.taskId)?.late);
     if (slipped) throw new UserError('The prerequisite for ' + (projects[task(slipped.taskId).p]?.name ?? 'this task') + ' would finish after its fixed start date on ' + fmt(slipped.start) + '. Adjust the proposed change.');
     const moved = state.tasks.filter(t => {

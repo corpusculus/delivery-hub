@@ -1255,6 +1255,19 @@ describe('reserved time', () => {
     expect(held(plan, 0, 0, 10)).toEqual([7, 8]);
   });
 
+  it('keeps loading when started work runs into a fixed start, and refuses changes that cause it', () => {
+    const { settings } = setup({ overheadHours: 8 });
+    settings.people[1].skills = []; // only Ana covers Grid
+    const M = createModel(settings, '2026-11-30'), M0 = createModel({ ...settings, general: { ...settings.general, overheadHours: 0 } }, '2026-11-30');
+    const state = { ...emptyState(settings), tasks: [task('big', 8, { started: { who: 0, start: 0 } }), task('f', 2, { rank: 2 })], fixed: [{ taskId: 'f', start: 8, preferred: 0 }] };
+    expect(M0.schedule(state).get('f')).toMatchObject({ start: 8, at: [8, 9] }); // fitted before the overhead
+    expect(M.schedule(state).get('f')).toMatchObject({ who: 0, start: 10, at: [10, 11], late: true }); // big pauses over Thu 6-7, ends Friday
+    expect(() => M.applyOp(state, { kind: 'draft', v: { kind: 'extend', taskId: 'big', hours: 4 } }, { person: 0 })).not.toThrow(); // already at risk
+    const timing = { kind: 'draft', v: { kind: 'timing', taskId: 'f', stamp: '2026-12-01' } }; // Tuesday: big is still running
+    expect(() => M0.applyOp(state, timing, { person: 0 })).toThrow('No qualified contact is available for Grid · f on its fixed start date, 1 Dec.');
+    expect(() => M.applyOp(state, timing, { person: 0 })).toThrow('No qualified contact is available for Grid · f on its fixed start date, 1 Dec.');
+  });
+
   it('reports a week with more reserved time than free time', () => {
     const { M, state } = setup({ overheadHours: 40 }, { external: [{ key: 'OPS-1', who: 0, hours: 8, to: '2026-12-04' }] });
     expect(M.schedule(state).overflow).toContainEqual({ who: 0, week: 0, hours: 8 });
