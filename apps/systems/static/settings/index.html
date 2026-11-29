@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Census · Settings</title>
+<link rel="stylesheet" href="../common/style.css">
+</head>
+<body>
+<header class="top"><div class="bar">
+  <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#c2e9bb"/><g fill="none" stroke="#1d4740" stroke-width="2"><rect x="7" y="7" width="18" height="5" rx="1.2"/><rect x="7" y="13.5" width="18" height="5" rx="1.2"/><rect x="7" y="20" width="18" height="5" rx="1.2"/></g><g fill="#1d4740"><circle cx="21.5" cy="9.5" r="1.3"/><circle cx="21.5" cy="16" r="1.3"/></g><circle cx="21.5" cy="22.5" r="1.3" fill="#964222"/></svg>
+  <span class="brand">Census</span><span class="kicker">Settings</span><span class="spacer"></span>
+  <label id="roleBox" hidden>Preview as <select id="role"><option value="admin">Jira admin</option><option value="editor">Editor</option><option value="viewer">Viewer</option></select></label>
+  <button id="resetDemo" type="button" hidden>Reset demo</button>
+  <button id="appLink" type="button">Open Census</button>
+</div></header>
+<main id="view"><p class="loading">Loading settings…</p></main>
+<div id="notice" class="message" role="status"></div>
+<dialog id="modal" aria-labelledby="dialogTitle"><div class="modalhead"><h2 id="dialogTitle"></h2><button class="quiet" id="close" aria-label="Close dialog">✕</button></div><div id="body" class="content"></div></dialog>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

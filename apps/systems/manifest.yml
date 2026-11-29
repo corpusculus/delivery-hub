@@ -1,0 +1,63 @@
+modules:
+  jira:globalPage:
+    - key: census-inventory
+      title: Census
+      icon: resource:icons;census.svg
+      layout: blank
+      resource: inventory
+      resolver:
+        function: resolver
+  jira:adminPage:
+    - key: census-settings
+      title: Census settings
+      resource: settings
+      resolver:
+        function: resolver
+  jira:issueContext:
+    - key: census-issue
+      title: System inventory
+      label: System inventory
+      resource: issue
+      resolver:
+        function: resolver
+  webtrigger:
+    - key: census-import
+      function: import-hook
+      # Fixed replies only: the function picks one, so no stored data can leave (keeps "Runs on Atlassian").
+      # The reason a report was refused is in Census settings → Recent imports.
+      response:
+        type: static
+        outputs:
+          - { key: ok, statusCode: 200, contentType: application/json, body: '{"ok":true}' }
+          - { key: refused, statusCode: 400, contentType: application/json, body: '{"ok":false,"error":"Refused. See Census settings, Recent imports."}' }
+          - { key: unauthorized, statusCode: 401, contentType: application/json, body: '{"ok":false,"error":"Missing or wrong token."}' }
+          - { key: method, statusCode: 405, contentType: application/json, body: '{"ok":false,"error":"Send the report with POST."}' }
+          - { key: busy, statusCode: 409, contentType: application/json, body: '{"ok":false,"error":"Busy with another import. Send again."}' }
+          - { key: failed, statusCode: 500, contentType: application/json, body: '{"ok":false,"error":"Import failed. Ask an admin to check the app logs."}' }
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: import-hook
+      handler: index.importHook
+resources:
+  - key: inventory
+    path: dist/inventory
+  - key: settings
+    path: dist/settings
+  - key: issue
+    path: dist/issue
+  - key: icons
+    path: static/icons
+permissions:
+  scopes:
+    - read:jira-work
+    - read:jira-user
+    - manage:jira-configuration
+    - storage:app
+  content:
+    styles:
+      - unsafe-inline
+app:
+  runtime:
+    name: nodejs22.x
+  id: ari:cloud:ecosystem::app/998fbd47-1a1e-4def-8bf6-02546d1e8cd3
