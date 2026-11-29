@@ -43,6 +43,10 @@ const hideTask = (t, name, prod) => ({ ...t, name, key: undefined, factors: (t.f
 
 // Forge storage holds at most 240 KB per key; the plan stays under it with room for the save's own fields.
 const PLAN_LIMIT = 230 * 1024;
+// Open issues a refresh takes. A planned task is ~370 bytes in the plan (~420 with a 120-character title), so 500 leave room for the
+// changes, need-mapping list and other Jira work kept beside them; past that the save would be refused for its size, less clearly.
+const OPEN_MAX = 500;
+const tooManyOpen = () => new UserError('The project filters return more than ' + OPEN_MAX + ' open issues. Narrow the JQL in Delivery Hub Teams settings.');
 /** Estimation history records kept (the newest); 1500 of up to ~150 bytes stay under the same limit. */
 const HISTORY_MAX = 1500;
 /** Start (ms) of the history window: estimation history, and past planning records, older than this are dropped. */
@@ -312,6 +316,7 @@ function createTeamService({ store, jira, today }) {
     if (plain.length) for (const issue of await searchAll('project in (' + plain.map(p => '"' + p.jiraKey + '"').join(',') + ') AND statusCategory != Done ORDER BY Rank ASC', fields)) open.push({ p: projectOf(settings, issue.fields), issue });
     for (const p of custom) for (const issue of await searchAll(p.jql, fields)) open.push({ p: p.i, issue });
     const seen = new Set(), unique = open.filter(({ p, issue }) => p !== undefined && !seen.has(issue.id) && seen.add(issue.id));
+    if (unique.length > OPEN_MAX) throw tooManyOpen(); // each search stops at the limit; projects with their own JQL add up
     // An issue of a shared Jira project whose components or field values match no planning project, and no planning project takes the rest.
     const orphan = ({ issue: { key, fields: f = {} } }) => {
       const used = [...new Set(settings.projects.filter(p => p.jiraKey === f.project?.key).map(p => p.splitField || ''))], values = [...new Set(used.flatMap(id => matchValues(f, id)))];
@@ -667,7 +672,7 @@ function createTeamService({ store, jira, today }) {
     return active;
   }
 
-  /** All pages of a search. Stops quietly at `limit`, or refuses past 1000 when no limit is given (more never fits the plan's storage). */
+  /** All pages of a search. Stops quietly at `limit`, or refuses past OPEN_MAX when no limit is given (more never fits the plan's storage). */
   async function searchAll(jql, fields, limit) {
     const issues = [];
     let nextPageToken;
@@ -676,7 +681,7 @@ function createTeamService({ store, jira, today }) {
       issues.push(...page.issues);
       nextPageToken = page.isLast ? undefined : page.nextPageToken;
       if (limit && issues.length >= limit) return issues.slice(0, limit);
-      if (!limit && issues.length > 1000) throw new UserError('The project filters return more than 1000 open issues. Narrow the JQL in Delivery Hub Teams settings.');
+      if (!limit && issues.length > OPEN_MAX) throw tooManyOpen();
     } while (nextPageToken);
     return issues;
   }

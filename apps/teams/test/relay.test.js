@@ -928,7 +928,7 @@ describe('service', () => {
     expect((await store.get('plan')).loadHistory).toMatchObject({ to: '2026-10-31' });
   });
 
-  it('pages searches up to each limit: 2000 issues for loads, 500 for timesheets, 1000 open issues for a refresh', async () => {
+  it('pages searches up to each limit: 2000 issues for loads, 500 for timesheets, 500 open issues for a refresh', async () => {
     const store = await jiraStore(), st = await store.get('settings');
     st.projects[0].load = 'auto';
     await store.set('settings', st);
@@ -942,7 +942,12 @@ describe('service', () => {
     expect((await svcWith(2500).handle('measureLoads', ctx('max'), {})).error).toMatch(/not measured: more than 2000 issues/);
     expect((await svcWith(400).handle('getWorkspace', ctx('max'), {})).logsWarning).toBe('');
     expect((await svcWith(600).handle('getWorkspace', ctx('max'), {})).logsWarning).toMatch(/More than 500 issues .* Choose a shorter period/);
-    expect((await svcWith(1500).handle('refresh', ctx('max'), {})).error).toMatch(/more than 1000 open issues/);
+    expect((await svcWith(600).handle('refresh', ctx('max'), {})).error).toMatch(/more than 500 open issues/);
+    // Projects with their own JQL search apart; the limit is on all of them together. 500 from the first, 100 from the second.
+    Object.assign(st.projects[0], { jql: 'project = PA' });
+    Object.assign(st.projects[1], { jiraKey: 'PA', jql: 'project = PA AND labels = b' });
+    await store.set('settings', st);
+    expect((await svcWith(450).handle('refresh', ctx('max'), {})).error).toMatch(/more than 500 open issues/);
   });
 
   it('refuses a change id that is not a short token, since ids are kept in the plan', async () => {

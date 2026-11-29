@@ -73,6 +73,6 @@ MIT, free of charge. See [LICENSE](LICENSE).
 - Automatic refresh every 5 minutes when Jira changed (and at least hourly) uses the app's own Jira access; manual refresh uses the team manager's.
 - Monday–Friday workweek, with public holidays and per-person working days and hours.
 - People, projects, systems and task types are archived, not deleted (the plan refers to them by position).
-- The plan lives in one storage key per team (~240 KB, so at most 1,000 open issues; estimation history has its own key, the newest 1,500 records); a save that would not fit is refused with a message. Saves from the same revision are guarded so only one wins. Undo goes back one change.
+- The plan lives in one storage key per team (~240 KB, so a refresh takes at most 500 open issues, at ~370 bytes each in the plan; estimation history has its own key, the newest 1,500 records); a save that would not fit is refused with a message. Saves from the same revision are guarded so only one wins. Undo goes back one change.
 - Teams are added and renamed, not deleted. The first team keeps the original storage keys.
 - Support loads go to the lead, or the backup on the lead's days off; the Capacity page gives them to the lead up to the target, then the backup, so the two can differ in a busy month. PM and member previews use the reserved hours from their last load.
