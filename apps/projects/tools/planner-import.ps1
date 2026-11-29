@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Sends TFS work item progress and charged hours to Project Planner in Jira (see ADMIN.md, "Imports from TFS and charged hours").
+Sends TFS work item progress and charged hours to Delivery Hub Projects in Jira (see ADMIN.md, "Imports from TFS and charged hours").
 
 .DESCRIPTION
 Runs on a Windows machine that can reach TFS. TFS work items whose title or tags contain a Jira key (e.g. "KAN-12 Login page")

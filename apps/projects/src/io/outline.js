@@ -47,7 +47,7 @@ export function backupOf(plan, settings) {
 
 /** Restore a backup onto the issues it was taken from (matched by issue id). Returns { cmd, matched, missing }. */
 export function restoreCommand(backup, plan) {
-  if (backup?.format !== BACKUP_FORMAT) throw new Error('This is not a PM Planner backup file.');
+  if (backup?.format !== BACKUP_FORMAT) throw new Error('This is not a Delivery Hub Projects backup file.');
   const byId = new Map(plan.tasks.map(t => [t.id, t])), cmds = [];
   const known = backup.tasks.filter(t => byId.has(String(t.id)));
   // Links go first so a task can become a summary again (summaries cannot keep links).

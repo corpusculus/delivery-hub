@@ -1,4 +1,4 @@
-// Installs or updates Relay on a Jira site under your own Atlassian account:
+// Installs or updates Delivery Hub Teams on a Jira site under your own Atlassian account:
 //   npm run setup -- yoursite.atlassian.net
 // Your app id is kept in relay-app-id.txt (not in manifest.yml), so the same command
 // works again after a failed step or after downloading a newer version.
@@ -32,7 +32,7 @@ try {
   if (existsSync(ID_FILE)) {
     useId(readFileSync(ID_FILE, 'utf8').trim().match(ID)[0]);
   } else {
-    run(`${forge} register "Team Planner Relay"`);
+    run(`${forge} register "Delivery Hub Teams"`);
     const id = readFileSync('manifest.yml', 'utf8').match(ID)[0];
     if (id === AUTHOR_ID) throw new Error('forge register (the app id did not change)');
     writeFileSync(ID_FILE, id + '\n');
@@ -42,8 +42,8 @@ try {
   const install = `${forge} install -e production --product jira --site ${site}`;
   if (!run(install, true)) run(`${install} --upgrade`);
   console.log(`
-Done. Relay is installed on ${site}.
-Set it up in Jira settings → Apps → Team Planner Relay settings (ADMIN.md, "First-time setup").
+Done. Delivery Hub Teams is installed on ${site}.
+Set it up in Jira settings → Apps → Delivery Hub Teams settings (ADMIN.md, "First-time setup").
 Keep ${ID_FILE}: it holds your app id. To update later, put it in the new version's folder and run the same command.`);
 } catch (e) {
   console.error(`\nStopped at: ${e.message}\nFix the problem shown above, then run  npm run setup -- ${site}  again.`);

@@ -1,4 +1,4 @@
-// Forge entry point: wires the Census service to Forge storage, the Jira REST API and the web trigger.
+// Forge entry point: wires the Delivery Hub Systems service to Forge storage, the Jira REST API and the web trigger.
 import Resolver from '@forge/resolver';
 import api, { route, assumeTrustedRoute, webTrigger } from '@forge/api';
 import { kvs, WhereConditions } from '@forge/kvs';

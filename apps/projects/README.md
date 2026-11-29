@@ -1,12 +1,12 @@
-# Project Planner for Jira
+# Delivery Hub Projects for Jira
 
 Microsoft Project–style planning inside Jira Cloud (Atlassian Forge app). The plan lives on the Jira issues.
 
-- **Project planner** (project page): WBS grid and Gantt, network diagram, resources, costs, risks and gates, reports, history and approvals.
-- **Portfolio planner** (global page): health of every project, timeline and milestones, consolidated resources, capacity vs demand,
+- **Project plan** (project tab): WBS grid and Gantt, network diagram, resources, costs, risks and gates, reports, history and approvals.
+- **Delivery Hub Projects** (Apps menu, the portfolio): health of every project, timeline and milestones, consolidated resources, capacity vs demand,
   prioritization, objectives (OKRs), portfolio scenarios, resource directory and access.
 - **Dashboard gadget**: one project's health, finish, progress, milestones and risks.
-- **Issue panel and issue action** ("Plan in Project Planner"): the issue's place in the plan, add an excluded issue back, open the Gantt.
+- **Issue panel and issue action** ("Plan in Delivery Hub Projects"): the issue's place in the plan, add an excluded issue back, open the Gantt.
 - **JQL fields** set on every saved issue: *Schedule status* (Critical, Late, On track, Done) and *Total slack (days)*, e.g. `"Schedule status" = Critical`.
 - **Background sync** (opt-in per project): Jira issue and link events mark a plan; an hourly job republishes its dates as the app.
 
@@ -41,7 +41,7 @@ web trigger for TFS work items and charged hours; its URL and token land in `.im
 To update: `git pull`, then the same `npm run setup` command again. It skips what is already done and upgrades the installation.
 Keep your own `app.id` line in `manifest.yml` if a pull touches it. `--env development` or `--env staging` installs a test copy.
 
-After installing: **Project Planner** in a project's tabs; settings in **Project settings → Apps → Project Planner** (project admins).
+After installing: **Project plan** in a project's tabs; settings in **Project settings → Apps → Delivery Hub Projects** (project admins).
 
 See [ADMIN.md](ADMIN.md) for what the app needs from Jira.
 

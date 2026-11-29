@@ -1,4 +1,4 @@
-/* Census look: the same tokens, header, panels, tables, buttons and dialogs. Census-only parts (version chips,
+/* Delivery Hub Systems look: the same tokens, header, panels, tables, buttons and dialogs. Delivery Hub Systems-only parts (version chips,
    mixed/stale/behind marks, history) use status colours: amber for a half-finished upgrade, rust for a stale report. */
 :root{--ink:#1e332c;--muted:#56676e;--line:#dce2df;--wash:#f3f5f1;--teal:#125c4b;--control-h:38px;--button-min:112px;
   --amber:#7a5a17;--amber-bg:#f6ecd6;--rust:#964222;--rust-bg:#f8e3d9;--moss:#1d6b4c;--moss-bg:#dcefe6;

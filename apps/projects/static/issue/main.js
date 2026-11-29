@@ -48,7 +48,7 @@ async function show() {
     '<h4>Waits for</h4>' + (p.links.filter(l => l.to === id).map(l => '<div>' + esc(name(l.from)) + ' ' + l.type + (l.lag ? ' ' + days(l.lag, per) : '') + '</div>').join('') || '<div class="muted">nothing</div>') +
     '<h4>Holds up</h4>' + (p.links.filter(l => l.from === id).map(l => '<div>' + esc(name(l.to)) + '</div>').join('') || '<div class="muted">nothing</div>') +
     (s?.warnings.length ? '<h4>Warnings</h4>' + s.warnings.map(w => '<div>⚠ ' + esc(w) + '</div>').join('') : '') +
-    (ctx.action ? '<p class="muted">In the plan.</p>' + actions('') : '<p class="muted">Plan it in Project Planner (project sidebar).</p>');
+    (ctx.action ? '<p class="muted">In the plan.</p>' + actions('') : '<p class="muted">Plan it in Delivery Hub Projects (project sidebar).</p>');
   wire();
 }
 show().catch(e => { $('root').innerHTML = '<p class="notice">' + esc(e.message) + '</p>'; });

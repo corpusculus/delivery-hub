@@ -1,4 +1,4 @@
-// Forge entry point: wires the Relay service to Forge storage and the Jira REST API.
+// Forge entry point: wires the Delivery Hub Teams service to Forge storage and the Jira REST API.
 import Resolver from '@forge/resolver';
 import api, { route } from '@forge/api';
 import { kvs } from '@forge/kvs';
@@ -18,7 +18,7 @@ function makeJira(as) {
         continue;
       }
       if (res.status === 401 || res.status === 403) throw new UserError('Jira refused access (HTTP ' + res.status + '). Check your Jira permissions for this project.');
-      if (!res.ok) throw new UserError('Jira request failed (HTTP ' + res.status + '). Nothing was changed in Relay.');
+      if (!res.ok) throw new UserError('Jira request failed (HTTP ' + res.status + '). Nothing was changed in Delivery Hub Teams.');
       return res.status === 204 ? null : res.json();
     }
   }

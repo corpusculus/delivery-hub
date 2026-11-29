@@ -1,7 +1,7 @@
 modules:
   jira:globalPage:
     - key: census-inventory
-      title: Census
+      title: Delivery Hub Systems
       icon: resource:icons;census.svg
       layout: blank
       resource: inventory
@@ -9,7 +9,7 @@ modules:
         function: resolver
   jira:adminPage:
     - key: census-settings
-      title: Census settings
+      title: Delivery Hub Systems settings
       resource: settings
       resolver:
         function: resolver
@@ -24,12 +24,12 @@ modules:
     - key: census-import
       function: import-hook
       # Fixed replies only: the function picks one, so no stored data can leave (keeps "Runs on Atlassian").
-      # The reason a report was refused is in Census settings → Recent imports.
+      # The reason a report was refused is in Delivery Hub Systems settings → Recent imports.
       response:
         type: static
         outputs:
           - { key: ok, statusCode: 200, contentType: application/json, body: '{"ok":true}' }
-          - { key: refused, statusCode: 400, contentType: application/json, body: '{"ok":false,"error":"Refused. See Census settings, Recent imports."}' }
+          - { key: refused, statusCode: 400, contentType: application/json, body: '{"ok":false,"error":"Refused. See Delivery Hub Systems settings, Recent imports."}' }
           - { key: unauthorized, statusCode: 401, contentType: application/json, body: '{"ok":false,"error":"Missing or wrong token."}' }
           - { key: method, statusCode: 405, contentType: application/json, body: '{"ok":false,"error":"Send the report with POST."}' }
           - { key: busy, statusCode: 409, contentType: application/json, body: '{"ok":false,"error":"Busy with another import. Send again."}' }

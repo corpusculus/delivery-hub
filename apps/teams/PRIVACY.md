@@ -1,8 +1,8 @@
-# Team Planner Relay — Privacy Policy
+# Delivery Hub Teams — Privacy Policy
 
 Last updated: 29 November 2026
 
-Team Planner Relay ("the app") is a free, open-source (MIT) planning app for Jira Cloud, built and run on Atlassian Forge.
+Delivery Hub Teams ("the app") is a free, open-source (MIT) planning app for Jira Cloud, built and run on Atlassian Forge.
 It is made by Vedran Vukosav as a private individual ("the developer").
 
 ## Summary
@@ -25,7 +25,7 @@ In Forge storage, inside your installation:
 - **Team settings:** people's display names, Jira account IDs, job titles, roles in the app and skills; projects, task types and estimation rules.
 - **Planning data:** tasks (including Jira issue keys and summaries), estimates, assignments, blockers, agreed dates, private-time labels, absences with an optional reason (such as sick leave), time-off requests and shared project notes.
 - **Capacity data:** if an administrator lists other Jira projects, the keys, summaries, estimates and dates of their open issues assigned to team members; and total hours logged per project over the last three months, for monthly loads. Only team managers see them.
-- **Estimation history:** hours spent on finished tasks and their estimates. For tasks finished in Relay it also records who finished them, for the team manager's estimate accuracy report.
+- **Estimation history:** hours spent on finished tasks and their estimates. For tasks finished in Delivery Hub Teams it also records who finished them, for the team manager's estimate accuracy report.
 
 Timesheets are not stored by the app: time is logged as Jira work logs, which Jira stores and controls. The app only writes to Jira
 when a person logs, edits or deletes their own time, a team manager sets an issue's assignee, or someone confirms or proposes an issue's date (the Team date field, with a comment naming the person, the date and their optional reason). If an administrator turns
@@ -38,7 +38,7 @@ issue it is on can show the kind of time off.
 
 Access is decided by your site's administrators in the app's settings and enforced by the app:
 - Team members see their own assignments and timesheets.
-- Team managers see the team plan and the team's logged time, but not work log comments in Relay.
+- Team managers see the team plan and the team's logged time, but not work log comments in Delivery Hub Teams.
 - Project managers see their projects' outlook, and only the issue titles Jira lets them browse.
 - Private-time labels are visible only to their owner. Absence reasons are visible only to the person and the team manager.
 - Anyone who can open a Jira issue sees its Team plan panel: planned owner, dates, effort and the project forecast. Work log comments are visible in Jira to anyone who can see the issue.

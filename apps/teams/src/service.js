@@ -1,4 +1,4 @@
-// Relay backend logic. Storage and Jira are injected so the same code runs in Forge and in the local preview.
+// Delivery Hub Teams backend logic. Storage and Jira are injected so the same code runs in Forge and in the local preview.
 // Storage keys: 'settings', 'plan' (tasks and planning records), 'history' (finished work, for estimates), 'plan-rev:N' (short-lived save claims),
 // 'releases' (Jira versions of the connected projects, read every 5 minutes), 'sync' (the last runs of scripts that copy other tools into Jira, read every 5 minutes; kept apart so it never races a plan save),
 // 'logs:YYYY-MM' (demo timesheets only — in live mode time is logged as Jira work logs), 'plan-undo' (the plan before the last change).
@@ -43,7 +43,7 @@ const HISTORY_MAX = 1500;
 const logChange = (plan, by, what) => { plan.changes = [{ at: new Date().toISOString(), by, what }, ...(plan.changes ?? [])].slice(0, 100); };
 
 function createTeamService({ store, jira, today }) {
-  // ---- demo timesheets (Relay storage) ----
+  // ---- demo timesheets (app storage) ----
   const readLogs = async months => (await Promise.all(months.map(m => store.get('logs:' + m)))).flatMap(list => list ?? []);
   /** Replace the given months (and any month the entries fall in) with these entries, and remember the months. */
   async function writeLogs(plan, logs, months = []) {
@@ -63,7 +63,7 @@ function createTeamService({ store, jira, today }) {
     const cutoff = Date.parse(day) - settings.general.historyMonths * 30.44 * DAY_MS, recent = completed.filter(c => Date.parse(c.at) >= cutoff);
     const history = recent.length > HISTORY_MAX ? [...recent].sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, HISTORY_MAX) : recent;
     const size = new TextEncoder().encode(JSON.stringify(plan)).length;
-    if (size > PLAN_LIMIT) throw new UserError('The plan is too large to save (' + Math.ceil(size / 1024) + ' KB of ' + PLAN_LIMIT / 1024 + ' KB). Narrow the projects\' JQL in Relay settings.');
+    if (size > PLAN_LIMIT) throw new UserError('The plan is too large to save (' + Math.ceil(size / 1024) + ' KB of ' + PLAN_LIMIT / 1024 + ' KB). Narrow the projects\' JQL in Delivery Hub Teams settings.');
     if (baseRev !== undefined) {
       plan.rev = baseRev + 1;
       if (!(await store.claim('plan-rev:' + plan.rev))) throw new UserError('Someone else saved the plan at the same moment. Reload and try again.', 'stale');
@@ -96,7 +96,7 @@ function createTeamService({ store, jira, today }) {
   /** Jira admins configure every team; a live team's team manager configures their own, so they need not ask an admin. */
   async function configure(ctx, settings) {
     if (!settings.demo && identify(settings, ctx.accountId)?.access === 'team') return;
-    if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators and the team manager can change Relay settings.');
+    if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators and the team manager can change Delivery Hub Teams settings.');
   }
 
   /** Who is calling. In demo mode the caller picks a preview role; in live mode it comes from settings. */
@@ -161,7 +161,7 @@ function createTeamService({ store, jira, today }) {
     if (!Number.isInteger(minutes) || minutes <= 0 || minutes > 1440) throw new UserError('Enter a duration of up to 24 hours.');
     const absence = absenceOf(e.task), task = e.task && absence == null ? state.tasks.find(t => t.id === e.task && t.key) : null;
     const issue = absence != null ? absenceIssue(settings.general, absence) : e.task ? task?.key : settings.general.internalIssue;
-    if (!issue) throw new UserError(absence != null ? 'Ask an admin to set the Jira issues for time off in Relay settings.' : e.task ? 'Time can only be logged on Jira issues.' : 'Ask an admin to set an internal-work issue in Relay settings.');
+    if (!issue) throw new UserError(absence != null ? 'Ask an admin to set the Jira issues for time off in Delivery Hub Teams settings.' : e.task ? 'Time can only be logged on Jira issues.' : 'Ask an admin to set an internal-work issue in Delivery Hub Teams settings.');
     // Noon UTC keeps the work log on the chosen day in every time zone a team is likely to be in.
     const body = { timeSpentSeconds: minutes * 60, started: date + 'T12:00:00.000+0000', ...(note ? { comment: adf(note) } : {}) };
     const sameIssue = String(e.task ?? '') === String(e.prevTask ?? '');
@@ -174,7 +174,7 @@ function createTeamService({ store, jira, today }) {
     return date;
   }
 
-  /** Timesheet entries in a date range: Jira work logs in live mode, Relay storage in the demo. Returns { logs, warning }. */
+  /** Timesheet entries in a date range: Jira work logs in live mode, app storage in the demo. Returns { logs, warning }. */
   async function timesheets(settings, state, range, limit) {
     if (liveTime(settings)) return jiraWorklogs(settings, state, range, limit);
     const months = monthsBetween(range.from, range.to);
@@ -277,7 +277,7 @@ function createTeamService({ store, jira, today }) {
     if (model.schedule(state).get(taskId)?.who !== me.person) throw new UserError('You can only update your own assignments.');
   }
 
-  /** What Relay reads from Jira: connected projects, their filters, other projects and the time issues. Only admins change it. */
+  /** What Delivery Hub Teams reads from Jira: connected projects, their filters, other projects and the time issues. Only admins change it. */
   const jiraScope = s => JSON.stringify([s.projects.map((p, i) => [i, p.jiraKey || '', p.jql || '']).filter(([, k, q]) => k || q), s.general.loadProjects || '', s.general.internalIssue || '', s.general.absenceIssues ?? {}, (s.sources ?? []).map(x => x.issue)]);
   const activeProjects = settings => settings.projects.map((p, i) => ({ ...p, i })).filter(p => p.jiraKey && !p.archived);
 
@@ -289,10 +289,10 @@ function createTeamService({ store, jira, today }) {
     if (plain.length) for (const issue of await searchAll('project in (' + plain.map(p => '"' + p.jiraKey + '"').join(',') + ') AND statusCategory != Done ORDER BY Rank ASC', fields)) open.push({ p: projectOf(settings, issue.fields), issue });
     for (const p of custom) for (const issue of await searchAll(p.jql, fields)) open.push({ p: p.i, issue });
     const seen = new Set(), unique = open.filter(({ p, issue }) => p !== undefined && !seen.has(issue.id) && seen.add(issue.id));
-    // An issue of a shared Jira project whose components or field values match no Relay project, and no Relay project takes the rest.
+    // An issue of a shared Jira project whose components or field values match no planning project, and no planning project takes the rest.
     const orphan = ({ issue: { key, fields: f = {} } }) => {
       const used = [...new Set(settings.projects.filter(p => p.jiraKey === f.project?.key).map(p => p.splitField || ''))], values = [...new Set(used.flatMap(id => matchValues(f, id)))];
-      return { key, summary: String(f.summary || '').slice(0, 120), project: f.project?.key ?? '', reason: 'No Relay project takes its ' + (f.issuetype?.name ?? 'issue') + ' with values ' + (values.join(', ') || 'none') + '.' };
+      return { key, summary: String(f.summary || '').slice(0, 120), project: f.project?.key ?? '', reason: 'No planning project takes its ' + (f.issuetype?.name ?? 'issue') + ' with values ' + (values.join(', ') || 'none') + '.' };
     };
     const orphans = open.filter(x => x.p === undefined && !seen.has(x.issue.id) && !ignored(settings, x.issue.fields?.issuetype?.name)).map(orphan);
     const mapped = mapIssues(unique, settings, state.completed, day), tasks = mapped.tasks, unmapped = [...orphans, ...mapped.unmapped];
@@ -314,7 +314,7 @@ function createTeamService({ store, jira, today }) {
     const num = v => (Number.isFinite(Number(v)) ? Number(v) : 0);
     await store.set('sync', sources.map(x => {
       const r = found.get(x.issue);
-      if (!found.has(x.issue)) return { name: x.name, issue: x.issue, every: x.every, problem: 'Relay cannot see ' + x.issue + '.' };
+      if (!found.has(x.issue)) return { name: x.name, issue: x.issue, every: x.every, problem: 'Delivery Hub Teams cannot see ' + x.issue + '.' };
       if (!r || Number.isNaN(Date.parse(r.at))) return { name: x.name, issue: x.issue, every: x.every, problem: 'No run recorded yet.' };
       return { name: x.name, issue: x.issue, every: x.every, at: new Date(r.at).toISOString(), created: num(r.created), updated: num(r.updated), closed: num(r.closed), conflicts: num(r.conflicts), errors: num(r.errors), note: String(r.note ?? '').slice(0, 200) };
     }));
@@ -335,7 +335,7 @@ function createTeamService({ store, jira, today }) {
     const connected = new Set(activeProjects(settings).map(p => p.jiraKey));
     return String(settings.general.loadProjects ?? '').split(',').map(k => k.trim()).filter(k => k && !connected.has(k));
   };
-  /** Open issues of the other Jira projects assigned to team members: load Relay counts but does not plan. */
+  /** Open issues of the other Jira projects assigned to team members: load Delivery Hub Teams counts but does not plan. */
   async function readOther(settings) {
     const keys = otherKeys(settings), person = new Map(settings.people.filter(p => p.accountId && !p.archived).map(p => [p.accountId, settings.people.indexOf(p)]));
     if (!keys.length || !person.size) return { external: [], externalNoEstimate: 0 };
@@ -352,7 +352,7 @@ function createTeamService({ store, jira, today }) {
     return { external: external.slice(0, 500), externalNoEstimate };
   }
 
-  /** Hours logged on each Relay project over the last complete months, for projects whose monthly load is measured. */
+  /** Hours logged on each planning project over the last complete months, for projects whose monthly load is measured. */
   async function measureLoads(settings, state, day) {
     const range = pastMonths(day), hours = {}, { logs, warning } = await timesheets(settings, state, range, 2000);
     // A partial count would save averages that are too low.
@@ -461,7 +461,7 @@ function createTeamService({ store, jira, today }) {
       if (!t || !x) throw new UserError('This task is not a Jira issue.');
       if (field === 'assignee') {
         const person = settings.people[x.who];
-        if (!person?.accountId) throw new UserError('Link ' + (person?.name ?? 'this person') + ' to a Jira user in Relay settings first.');
+        if (!person?.accountId) throw new UserError('Link ' + (person?.name ?? 'this person') + ' to a Jira user in Delivery Hub Teams settings first.');
         await jira.updateIssue(t.key, { assignee: { accountId: person.accountId } });
         t.assignee = { id: person.accountId, name: person.name };
         logChange(next, me.name, t.key + ': Jira assignee set to ' + person.name);
@@ -487,7 +487,7 @@ function createTeamService({ store, jira, today }) {
       if (liveTime(settings)) {
         const field = settings.general.teamDateField;
         if (!t.key) throw new UserError('Dates are agreed on Jira issues only.');
-        if (!field) throw new UserError('Ask a Jira administrator to choose the Team date field in Relay settings first.');
+        if (!field) throw new UserError('Ask a Jira administrator to choose the Team date field in Delivery Hub Teams settings first.');
         await jira.updateIssue(t.key, { [field]: date });
         const ids = settings.people.filter(p => p.access === 'pm' && !p.archived && p.accountId && p.pmProjects.includes(t.p)).map(p => p.accountId);
         const body = { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [...ids.flatMap(id => [{ type: 'mention', attrs: { id } }, { type: 'text', text: ' ' }]), { type: 'text', text: 'Team date: ' + text }] }] };
@@ -525,7 +525,7 @@ function createTeamService({ store, jira, today }) {
       const settings = validateSettings({ ...input, demo: prev.demo }, prev);
       if (identify(settings, ctx.accountId)?.access !== 'team' && !(await ctx.isAdmin())) throw new UserError('Keep yourself as team manager, or ask a Jira administrator to make this change.');
       // The background refresh searches as the app, which may see more than the team manager does.
-      if (jiraScope(settings) !== jiraScope(prev) && !(await ctx.isAdmin())) throw new UserError('Only Jira administrators can change which Jira projects, filters and issues Relay reads.');
+      if (jiraScope(settings) !== jiraScope(prev) && !(await ctx.isAdmin())) throw new UserError('Only Jira administrators can change which Jira projects, filters and issues Delivery Hub Teams reads.');
       const next = settle(state, settings, ctx.today);
       logChange(next, 'Admin', 'Settings saved');
       // The plan first: when another save wins, the settings stay as they were too.
@@ -576,7 +576,7 @@ function createTeamService({ store, jira, today }) {
       // shortcut: the 1000 most recently resolved issues only; page in batches (async events) if a site needs more.
       const done = await searchAll('project in (' + active.map(p => '"' + p.jiraKey + '"').join(',') + ') AND statusCategory = Done AND timespent > 0 AND resolved >= -' + settings.general.historyMonths * 30 + 'd ORDER BY resolved DESC', issueFields(settings), 1000);
       const relay = state.completed.filter(c => c.source !== 'jira'), recorded = new Set(relay.map(c => c.id).filter(Boolean));
-      // A task finished in Relay is already in history; its Jira time would count it twice.
+      // A task finished in Delivery Hub Teams is already in history; its Jira time would count it twice.
       const fromJira = historyFromIssues(done.map(issue => ({ p: projectOf(settings, issue.fields), issue })).filter(x => x.p !== undefined), settings).filter(h => !recorded.has(h.id));
       const next = { ...state, completed: [...relay, ...fromJira] };
       logChange(next, 'Admin', 'Imported ' + fromJira.length + ' finished issues as estimation history');
@@ -590,7 +590,7 @@ function createTeamService({ store, jira, today }) {
       return { projects: (await jira.projects(String(query ?? '').trim().slice(0, 100))).values.map(p => ({ key: p.key, name: p.name })) };
     },
 
-    /** Work types of these Jira projects, to plan each as a Relay task type. Projects Jira will not show are listed apart. */
+    /** Work types of these Jira projects, to plan each as a task type. Projects Jira will not show are listed apart. */
     async jiraWorkTypes(ctx, { keys } = {}) {
       await configure(ctx, await settingsOf());
       if (!jira) return { workTypes: [], failed: [] };
@@ -631,11 +631,11 @@ function createTeamService({ store, jira, today }) {
 
   /** Checks shared by refresh and history import; returns the connected, active projects. */
   async function jiraProjectsFor(ctx, settings, me) {
-    if (settings.demo) throw new UserError('Switch Relay to live mode in settings to read from Jira.');
+    if (settings.demo) throw new UserError('Switch Delivery Hub Teams to live mode in settings to read from Jira.');
     if (me?.access !== 'team' && !(await ctx.isAdmin())) throw new UserError('Only the team manager can read from Jira.');
-    if (!jira) throw new UserError('Jira is only available when Relay runs inside Jira.');
+    if (!jira) throw new UserError('Jira is only available when Delivery Hub Teams runs inside Jira.');
     const active = activeProjects(settings);
-    if (!active.length) throw new UserError('Connect at least one Jira project in Relay settings.');
+    if (!active.length) throw new UserError('Connect at least one Jira project in Delivery Hub Teams settings.');
     return active;
   }
 
@@ -648,7 +648,7 @@ function createTeamService({ store, jira, today }) {
       issues.push(...page.issues);
       nextPageToken = page.isLast ? undefined : page.nextPageToken;
       if (limit && issues.length >= limit) return issues.slice(0, limit);
-      if (!limit && issues.length > 1000) throw new UserError('The project filters return more than 1000 open issues. Narrow the JQL in Relay settings.');
+      if (!limit && issues.length > 1000) throw new UserError('The project filters return more than 1000 open issues. Narrow the JQL in Delivery Hub Teams settings.');
     } while (nextPageToken);
     return issues;
   }
@@ -743,14 +743,14 @@ async function guard(name, fn) {
 }
 
 /**
- * Relay for one or more teams. Each team has its own settings, plan and timesheets; requests name the team (`payload.team`).
+ * Delivery Hub Teams for one or more teams. Each team has its own settings, plan and timesheets; requests name the team (`payload.team`).
  * The first team keeps the original storage keys, so a site that never adds a team sees no change.
  */
 export function createService({ store, jira, today = utcToday }) {
   const scoped = id => (id === 't0' ? store : { get: k => store.get(id + ':' + k), set: (k, v) => store.set(id + ':' + k, v), claim: k => store.claim(id + ':' + k) });
   const services = new Map(), team = id => services.get(id) ?? services.set(id, createTeamService({ store: scoped(id), jira, today })).get(id);
   const teams = async () => (await store.get('teams')) ?? [{ id: 't0', name: 'Team' }];
-  const admin = async ctx => { if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators can change Relay settings.'); };
+  const admin = async ctx => { if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators can change Delivery Hub Teams settings.'); };
   const teamName = v => { const n = String(v ?? '').trim().slice(0, 60); if (!n) throw new UserError('Enter a team name.'); return n; };
 
   const routes = {
@@ -759,7 +759,7 @@ export function createService({ store, jira, today = utcToday }) {
       const list = await teams();
       if (await ctx.isAdmin()) return { teams: list };
       const mine = (await Promise.all(list.map(async t => (await team(t.id).manages(ctx.accountId)) && t))).filter(Boolean);
-      if (!mine.length) throw new UserError('Only Jira administrators and team managers can change Relay settings.');
+      if (!mine.length) throw new UserError('Only Jira administrators and team managers can change Delivery Hub Teams settings.');
       return { teams: mine };
     },
     async addTeam(ctx, { name }) {

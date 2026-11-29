@@ -2,7 +2,7 @@
   "name": "pm-planner",
   "version": "0.1.0",
   "private": true,
-  "description": "PM Planner: Microsoft Project style scheduling inside Jira Cloud (Atlassian Forge app)",
+  "description": "Delivery Hub Projects: Microsoft Project style scheduling inside Jira Cloud (Atlassian Forge app)",
   "type": "module",
   "scripts": {
     "dev": "vite",

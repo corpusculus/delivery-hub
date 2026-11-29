@@ -1,4 +1,4 @@
-# Team Planner Relay
+# Delivery Hub Teams
 
 Team capacity planner for Jira Cloud: work queue, calendar, coverage, monthly capacity, PM outlook, estimates and timesheets, as an Atlassian Forge app. Free, MIT licensed.
 Started from `team-planner.html`; the scheduler and screens are the same, now backed by Forge storage and Jira issues.
@@ -15,7 +15,7 @@ Local mode runs the real backend in the browser (localStorage, no Jira). It star
 
 ## Put it in Jira
 
-The app is registered as **Team Planner Relay** (Developer Space "Apps") and deployed to the Forge **production** environment.
+The app is registered as **Team Planner Relay** (Developer Space "Apps"; its name in Jira is **Delivery Hub Teams**) and deployed to the Forge **production** environment.
 It is eligible for Atlassian's *Runs on Atlassian* program: no data leaves Atlassian.
 
 - **Deploy a new version:** `forge login` once, then `npm run deploy`. Admins accept new permissions with `forge install --upgrade` or from the app page in Jira.
@@ -23,7 +23,7 @@ It is eligible for Atlassian's *Runs on Atlassian* program: no data leaves Atlas
 - **A company deploys it under its own account:** `npm run setup -- <site>.atlassian.net` (see [ADMIN.md](ADMIN.md), option B). Not for this copy: it registers a new app.
 - **Install on someone else's site:** developer console → [Distribution](https://developer.atlassian.com/console/myapps/d480a29e-d346-449b-b4d8-8019c22c5279/manage/distribution) → enable sharing → copy the installation link → send it to that site's admin with [ADMIN.md](ADMIN.md).
 
-In Jira: Apps → **Team Planner Relay**. Admins: Jira settings → Apps → **Team Planner Relay settings**. Team managers of a live team: **Settings** in the planner header (their own team; switching demo/live, adding teams, and choosing which Jira projects, filters and issues Relay reads stay with Jira admins).
+In Jira: Apps → **Delivery Hub Teams**. Admins: Jira settings → Apps → **Delivery Hub Teams settings**. Team managers of a live team: **Settings** in the planner header (their own team; switching demo/live, adding teams, and choosing which Jira projects, filters and issues Delivery Hub Teams reads stay with Jira admins).
 
 ## How it fits together
 
@@ -40,7 +40,7 @@ Estimation: Jira estimate or story points if the task type says so; otherwise P7
 Hours round up to slots (default 4h, so at most 2 tasks per person per day).
 
 Agreed dates, per Jira issue: the Jira due date is what the project manager asks for, the Jira *Team date* field (settings) what the person doing
-the work or the team manager answers in Relay. Final when both are the same; Relay then flags forecasts and changes that miss it. Relay never sets the due date.
+the work or the team manager answers in Delivery Hub Teams. Final when both are the same; Delivery Hub Teams then flags forecasts and changes that miss it. Delivery Hub Teams never sets the due date.
 
 Capacity (`src/shared/capacity.js`, team manager): per person and month from today, gross hours − time off and holidays = net,
 against planned work with buffers, private time, other Jira work (open issues of the settings' *Other Jira projects* assigned
@@ -50,7 +50,7 @@ Loads go to the lead, then the backup, each up to the target utilization (85%); 
 up to the target healthy, up to 100% stretched, above over. Loads do not move ticket dates. It follows the open what-if.
 
 The Releases page (everyone) shows the Jira versions of the connected projects, coming up and released; the sync script can create them from JFrog artifacts.
-Tasks from other tools (Bugzilla, a Jira Server) come in through Jira: a sync script copies them into a connected project with the tool's label, and records each run on a sync issue that Relay reads. Template and setup: [docs/SYNC.md](docs/SYNC.md).
+Tasks from other tools (Bugzilla, a Jira Server) come in through Jira: a sync script copies them into a connected project with the tool's label, and records each run on a sync issue that Delivery Hub Teams reads. Template and setup: [docs/SYNC.md](docs/SYNC.md).
 
 ## Support and privacy
 

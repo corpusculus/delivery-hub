@@ -1,4 +1,4 @@
-// Census global page: the systems register, one page per system, and report import.
+// Delivery Hub Systems global page: the systems register, one page per system, and report import.
 // Routes: '' = systems, '/system/<id>' = a system. In Jira the path lives in Jira's URL (Forge history), locally in the hash.
 import { call, isLocal, openApp } from '../common/backend.js';
 import { $, esc, options, modal, closeModal, toast, downloadCsv, day, ageDays, readFile, versionCell, behindMark } from '../common/ui.js';
@@ -12,7 +12,7 @@ let sort = { key: 'name', dir: 1 }, data = null, history = null;
 const path = () => (isLocal ? location.hash.slice(1) : history.location.pathname);
 const go = p => (isLocal ? (location.hash = p) : history.push(p || '/'));
 const canEdit = role => role === 'editor' || role === 'admin';
-const fail = e => { $('view').innerHTML = '<section class="hero"><div><h1>Census</h1><p class="error">' + esc(e.message) + '</p></div></section>'; };
+const fail = e => { $('view').innerHTML = '<section class="hero"><div><h1>Delivery Hub Systems</h1><p class="error">' + esc(e.message) + '</p></div></section>'; };
 
 function route() {
   scrollTo(0, 0);

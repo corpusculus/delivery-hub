@@ -1,4 +1,4 @@
-# Project Planner — for Jira admins
+# Delivery Hub Projects — for Jira admins
 
 ## Permissions the app asks for
 
@@ -14,10 +14,10 @@ All Jira calls run as the signed-in user: people only see issues they can browse
   for those issues ("cannot be set… not on the appropriate screen") and the planner lists them.
 - Users need *Edit issues* and *Link issues* in the project; *Create issues* to add tasks or import plans.
 - Project admins choose the calendar, the scope JQL, the dependency link type and the Start date field in
-  **Project settings → Apps → Project Planner**.
+  **Project settings → Apps → Delivery Hub Projects**.
 - RAID items and change requests are created as issues of type Risk / Change request when the project has them, otherwise as the
   project's task type, with a `raid-…` or `change-request` label. Users need *Create issues* for that.
-- Jira admins choose resource managers, finance viewers and portfolio managers on the Portfolio planner → Directory & access.
+- Jira admins choose resource managers, finance viewers and portfolio managers on the Delivery Hub Projects → Directory & access.
 - The dashboard gadget and portfolio read projects as the viewer; projects they cannot browse are left out.
 - The app adds two read-only custom fields, *Schedule status* and *Total slack (days)*. Add them to screens or filters as you like;
   only the app writes them (when someone saves a plan, or during background sync).
@@ -33,7 +33,7 @@ For tools Jira cannot reach. Both kinds of data name Jira issues by key (`KAN-12
   otherwise 100% when it is Done/Closed/Resolved, otherwise from completed and remaining work, otherwise 0% when it is New.
   Several work items on one issue are averaged. Only issues that are already in a saved plan are updated, and open planners on that
   project must reload before they can save again.
-- **Charged hours** become Jira worklogs on the issue. Jira Cloud only logs time as the caller, so the worklogs show *PM Planner* as
+- **Charged hours** become Jira worklogs on the issue. Jira Cloud only logs time as the caller, so the worklogs show the app as
   the author, with the person's name in the comment. The person (a resource directory name or id, a Jira account id, name or email)
   is kept with the worklog, so the planner's actual cost uses their rate. Sending the same rows again changes nothing: rows are
   matched by `ref`, or by person and day when there is no `ref` (then all rows of that person, day and issue add up to one worklog).

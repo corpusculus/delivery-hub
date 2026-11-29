@@ -116,7 +116,7 @@ describe('jira mapping', () => {
   };
   const issue = (id, fields) => ({ p: 0, issue: { id, key: 'PIL-' + id, fields: { summary: 'Issue ' + id, issuetype: { name: 'Task' }, labels: [], components: [], ...fields } } });
 
-  it('splits a shared Jira project into Relay projects by component', () => {
+  it('splits a shared Jira project into planning projects by component', () => {
     const s = live(), p = (name, components) => ({ ...s.projects[0], name, jiraKey: 'SUP', components });
     s.projects = [p('Acme', 'Acme, Acme portal'), p('Beacon', 'beacon'), p('Other support', ''), { ...p('Old', 'Old'), archived: true }, { ...s.projects[0] }];
     const at = (key, ...names) => projectOf(s, { project: { key }, components: names.map(name => ({ name })) });
@@ -184,7 +184,7 @@ describe('jira mapping', () => {
     expect(() => validateSettings({ ...s, types: [{ ...s.types[0], field: 'summary' }] })).toThrow(/choose a Jira field/);
   });
 
-  it('plans each Jira work type as one Relay task type', () => {
+  it('plans each Jira work type as one task type', () => {
     const types = [{ name: 'Fix', issueTypes: 'Bug, Incident' }, { name: 'Build', issueTypes: 'Story' }, { name: 'Old', issueTypes: 'Task', archived: true }];
     expect(['bug', 'Story', 'Task', 'Epic'].map(n => workTypeOf(types, n))).toEqual([0, 1, -1, -1]);
     const moved = assignWorkType(types, 'incident', 1);
@@ -240,7 +240,7 @@ describe('jira mapping', () => {
     expect(() => validateSettings({ ...s, sources: [{ name: 'X', label: 'has space', issue: '', every: 15 }] })).toThrow(/Label of tool 1/);
   });
 
-  it('keeps Relay progress across refreshes', () => {
+  it('keeps Delivery Hub Teams progress across refreshes', () => {
     const s = live(), M = createModel(s, TODAY);
     const first = mapIssues([issue('1', { components: [{ name: 'Integration' }] })], s, [], TODAY).tasks;
     let state = mergeTasks(normalize({ tasks: [] }, s), first);
@@ -348,7 +348,7 @@ describe('service', () => {
     expect((await store.get('logs:2026-12')).map(e => e.date)).toEqual(['2026-12-01']);
   });
 
-  it('does not count a task finished in Relay twice when importing Jira history', async () => {
+  it('does not count a task finished in Delivery Hub Teams twice when importing Jira history', async () => {
     const store = liveStore(), s = await store.get('settings'), plan = await store.get('plan');
     s.projects[0].jiraKey = 'PA';
     plan.completed = [{ id: 'jira-100', type: 1, p: 0, s: 1, hours: 8, mult: 1, at: '2026-10-01', source: 'relay' }];
@@ -428,7 +428,7 @@ describe('service', () => {
     expect(await svc.autoRefresh(later)).toEqual({ refreshed: true }); // hourly full refresh even without changes
   });
 
-  it('plans each issue of a shared Jira project under its component\'s Relay project', async () => {
+  it('plans each issue of a shared Jira project under its component\'s planning project', async () => {
     const store = liveStore(), s = await store.get('settings');
     Object.assign(s.projects[0], { jiraKey: 'SUP', components: 'Acme' });
     Object.assign(s.projects[1], { jiraKey: 'SUP', components: 'Beacon' });
@@ -475,7 +475,7 @@ describe('service', () => {
     expect((await svc.handle('getWorkspace', ctx('max'), {})).error).toBeUndefined();
   });
 
-  it('lets only Jira admins change what Relay reads from Jira', async () => {
+  it('lets only Jira admins change what Delivery Hub Teams reads from Jira', async () => {
     const store = liveStore(), svc = createService({ store, jira: null, today: () => TODAY });
     const s = (await svc.handle('getSettings', ctx('max'), {})).settings;
     const hr = { ...s, projects: s.projects.map((p, i) => (i ? p : { ...p, jql: 'project = HR' })) };
@@ -746,7 +746,7 @@ describe('service', () => {
     await svc.autoRefresh(Date.parse('2026-11-26T10:05:00Z'));
     expect(await store.get('sync')).toEqual([
       { name: 'Bugzilla', issue: 'INT-9', every: 15, at: '2026-11-26T10:00:00.000Z', created: 3, updated: 5, closed: 1, conflicts: 0, errors: 0, note: 'ok' },
-      { name: 'Jira Server', issue: 'INT-10', every: 15, problem: 'Relay cannot see INT-10.' }
+      { name: 'Jira Server', issue: 'INT-10', every: 15, problem: 'Delivery Hub Teams cannot see INT-10.' }
     ]);
     expect((await svc.handle('getWorkspace', ctx('max'), {})).sync).toHaveLength(2);
     expect((await svc.handle('getWorkspace', ctx('ana'), {})).sync).toEqual([]);

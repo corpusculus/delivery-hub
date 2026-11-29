@@ -1,4 +1,4 @@
-// PM Planner backend. Storage and Jira are injected so the same code runs in Forge and in the local preview.
+// Delivery Hub Projects backend. Storage and Jira are injected so the same code runs in Forge and in the local preview.
 // Jira is always called as the signed-in user, so Jira's permissions and issue security decide what a user sees and changes.
 // Storage keys per project p: 'p:<id>:settings', ':rev' (plan revision), ':rev-claim:N' (save claims),
 // ':baselines' (list), ':baseline:<baselineId>:<chunk>'. Per user: 'u:<accountId>:view'.

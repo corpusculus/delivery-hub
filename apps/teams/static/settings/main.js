@@ -1,4 +1,4 @@
-// Relay settings (Jira admin page): planning units, task types, estimation, people, projects and Jira mapping.
+// Delivery Hub Teams settings (Jira admin page): planning units, task types, estimation, people, projects and Jira mapping.
 import { estimate, multiplier, toSlots } from '../../src/shared/estimate.js';
 import { call, isLocal, session } from '../common/backend.js';
 import { $, esc, options, modal } from '../common/ui.js';
@@ -16,7 +16,7 @@ const page = '<div class="savebar"><span class="grow" id="status" role="status">
 if (embedded) document.querySelector('main').insertAdjacentHTML('afterend', '<main id="settingsMain" class="settings">' + page + '</main>');
 else {
   document.body.className = 'settings';
-  document.body.innerHTML = '<header class="top"><div class="bar"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><span class="brand">Team Planner Relay</span><span class="divider"></span><span class="workspace">Settings</span><select id="teamPick" aria-label="Team" hidden></select><button id="plannerLink" type="button" hidden>← Planner</button></div></header>' +
+  document.body.innerHTML = '<header class="top"><div class="bar"><span class="logo" aria-hidden="true"><i></i><i></i><i></i></span><span class="brand">Delivery Hub Teams</span><span class="divider"></span><span class="workspace">Settings</span><select id="teamPick" aria-label="Team" hidden></select><button id="plannerLink" type="button" hidden>← Planner</button></div></header>' +
     '<main>' + page + '</main>' +
     '<dialog id="modal" aria-labelledby="dialogTitle"><div class="modalhead"><h2 id="dialogTitle"></h2><button class="close" id="close" aria-label="Close dialog">×</button></div><div id="body" class="content"></div></dialog>';
 }
@@ -86,7 +86,7 @@ function getPath(path) { return path.split('.').reduce((o, k) => o[k], s); }
 
 function render() {
   const g = s.general;
-  // What Relay reads from Jira is the admins' to choose: the background refresh reads it with the app's own access.
+  // What Delivery Hub Teams reads from Jira is the admins' to choose: the background refresh reads it with the app's own access.
   const lock = meta.admin ? '' : ' readonly title="Only Jira administrators change this."', locked = meta.admin ? '' : ' Only Jira administrators change this.';
   syncSave();
   $('plannerLink').hidden = !isLocal && !embedded;
@@ -94,8 +94,8 @@ function render() {
   const team = s.people.filter(p => !p.archived), linked = team.filter(p => p.accountId).length, connected = s.projects.filter(p => p.jiraKey && !p.archived).length;
   const step = (done, title, detail, action) => '<div class="step' + (done ? ' complete' : '') + '"><span class="step-mark" aria-hidden="true">' + (done ? '✓' : '') + '</span><div class="step-text"><b>' + title + '</b><span class="hint">' + detail + '</span></div>' + action + '</div>';
   const go = (k, label) => '<button type="button" data-tab="' + k + '">' + label + ' →</button>';
-  const start = panel('Set up Relay', s.demo ? 'You are looking at the fictional demo team. Start with Switch to live: adding your Jira users and connecting Jira projects become available after it. Until then People and Projects only hold the demo.' : 'Everything Relay needs, in order. Estimation and Calendar have sensible defaults.',
-    step(!s.demo, 'Use live Jira data', s.demo ? 'Demo data is shown now.' : 'Relay plans issues from your Jira projects.', (meta.admin ? '<button id="switchMode"' + (s.demo ? ' class="primary"' : '') + '>' + (s.demo ? 'Switch to live…' : 'Back to demo…') + '</button>' : '')) +
+  const start = panel('Set up Delivery Hub Teams', s.demo ? 'You are looking at the fictional demo team. Start with Switch to live: adding your Jira users and connecting Jira projects become available after it. Until then People and Projects only hold the demo.' : 'Everything Delivery Hub Teams needs, in order. Estimation and Calendar have sensible defaults.',
+    step(!s.demo, 'Use live Jira data', s.demo ? 'Demo data is shown now.' : 'Delivery Hub Teams plans issues from your Jira projects.', (meta.admin ? '<button id="switchMode"' + (s.demo ? ' class="primary"' : '') + '>' + (s.demo ? 'Switch to live…' : 'Back to demo…') + '</button>' : '')) +
     // Demo data never ticks a step: it read as if setup were done and only Switch to live were left.
     step(!s.demo && team.length && linked === team.length, 'Add your team', s.demo ? 'After switching to live: add your Jira users, with roles, skills and working days.' : team.length + ' people, ' + linked + ' linked to Jira. Roles, skills and working days.', go('people', 'People')) +
     step(!s.demo && connected, 'Connect projects', s.demo ? 'After switching to live: connect your Jira projects, with lead, backup and project managers.' : connected + ' Jira projects connected. Lead, backup and project managers.', go('projects', 'Projects')) +
@@ -115,10 +115,10 @@ function render() {
     '<div class="grid-form">' +
     field('Target utilization (%)', num('general.targetUtilization', g.targetUtilization ?? 85, 'min="50" max="100" step="1"'), 'Healthy is 50% up to this; above it is stretched. Monthly loads are given out up to it.') +
     field('Default monthly load (hours)', num('general.loadDefault', g.loadDefault ?? 40, 'min="0" max="2000" step="1"'), 'For a project measured from logged hours that has none yet.') +
-    field('Other Jira projects', text('general.loadProjects', g.loadProjects ?? '', 'placeholder="e.g. OPS, SEC"' + lock), 'Keys, comma-separated. Their open issues assigned to the team count as load, up to the due date. Relay does not plan them.' + locked, 'full') +
+    field('Other Jira projects', text('general.loadProjects', g.loadProjects ?? '', 'placeholder="e.g. OPS, SEC"' + lock), 'Keys, comma-separated. Their open issues assigned to the team count as load, up to the due date. Delivery Hub Teams does not plan them.' + locked, 'full') +
     '</div>');
 
-  const estimation = panel('Estimation', 'How Relay sizes a task. History wins when there is enough of it; otherwise the type default is scaled by system size and complexity.',
+  const estimation = panel('Estimation', 'How Delivery Hub Teams sizes a task. History wins when there is enough of it; otherwise the type default is scaled by system size and complexity.',
     '<div class="grid-form">' +
     field('Estimate percentile', num('general.estimatePercentile', g.estimatePercentile, 'min="1" max="99"'), 'P70: 70% of similar tasks finished within the estimate.') +
     field('Buffer up to percentile', num('general.bufferPercentile', g.bufferPercentile, 'min="1" max="99"'), 'Buffer = P' + g.bufferPercentile + ' − P' + g.estimatePercentile + ' of history.') +
@@ -139,8 +139,8 @@ function render() {
   const systems = panel('Systems', 'The skills a task needs. A Jira component with the same name sets the system of an issue.',
     '<div class="grid-form">' + s.systems.map((n, i) => field('System ' + (i + 1), text('systems.' + i, n))).join('') + '</div><button data-add="system">＋ Add system</button>');
 
-  const sources = [['relay', 'Relay (history / size)'], ['jira-estimate', 'Jira estimate'], ['story-points', 'Story points']];
-  const types = panel('Task types', 'Each type has a default effort and buffer, where its duration comes from, and the rules that match Jira issues to it. The first matching type wins. A type without rules is only used for tasks added in Relay.',
+  const sources = [['relay', 'Delivery Hub Teams (history / size)'], ['jira-estimate', 'Jira estimate'], ['story-points', 'Story points']];
+  const types = panel('Task types', 'Each type has a default effort and buffer, where its duration comes from, and the rules that match Jira issues to it. The first matching type wins. A type without rules is only used for tasks added in Delivery Hub Teams.',
     s.types.map((t, i) => card('types:' + i, t.name, [s.systems[t.system], t.baseHours + 'h + ' + t.bufferHours + 'h buffer', Object.fromEntries(sources)[t.source], [t.issueTypes, t.components, t.labels, t.field && t.fieldValues && fieldName(t.field) + ': ' + t.fieldValues].filter(Boolean).join(' / ') || 'no Jira rules', t.archived && 'archived'].filter(Boolean).join(' · '),
       text('types.' + i + '.name', t.name, 'aria-label="Task type name"') + bool('types.' + i + '.archived', t.archived, 'Archived'), '<div class="grid-form">' +
       field('System', sel('types.' + i + '.system', systemsList(), t.system, 'data-num')) +
@@ -157,8 +157,8 @@ function render() {
     '<button data-add="type">＋ Add task type</button>' + tryIt());
 
   const typeChoices = [[-1, 'Not planned (Needs mapping)'], ...s.types.map((t, i) => [i, t.name]).filter(([i]) => !s.types[i].archived), ['new', '＋ New task type'], ['ignore', 'Ignore: records, not work']];
-  const workTypes = s.demo ? '' : panel('Jira work types', 'The work types your connected Jira projects use, and the Relay task type each is planned as. This fills in each task type’s Jira work types. Issues of a work type that is not planned show under Needs mapping; ignored ones (records kept in Jira, such as installer details) are left out entirely.',
-    (jiraWork.list.length ? table(['Jira work type', 'Used in', 'Planned as'], jiraWork.list.map(w => [esc(w.name), esc(w.projects.join(', ')), '<select data-worktype="' + esc(w.name) + '" aria-label="Plan ' + esc(w.name) + ' as">' + options(typeChoices, ignored(s, w.name) ? 'ignore' : workTypeOf(s.types, w.name)) + '</select>'])) : '<p class="hint">' + (meta.jira ? 'Connect a Jira project first, then read its work types.' : 'Available when Relay runs inside Jira.') + '</p>') +
+  const workTypes = s.demo ? '' : panel('Jira work types', 'The work types your connected Jira projects use, and the task type each is planned as. This fills in each task type’s Jira work types. Issues of a work type that is not planned show under Needs mapping; ignored ones (records kept in Jira, such as installer details) are left out entirely.',
+    (jiraWork.list.length ? table(['Jira work type', 'Used in', 'Planned as'], jiraWork.list.map(w => [esc(w.name), esc(w.projects.join(', ')), '<select data-worktype="' + esc(w.name) + '" aria-label="Plan ' + esc(w.name) + ' as">' + options(typeChoices, ignored(s, w.name) ? 'ignore' : workTypeOf(s.types, w.name)) + '</select>'])) : '<p class="hint">' + (meta.jira ? 'Connect a Jira project first, then read its work types.' : 'Available when Delivery Hub Teams runs inside Jira.') + '</p>') +
     (jiraWork.failed.length ? '<p class="hint">Jira did not show the work types of ' + esc(jiraWork.failed.join(', ')) + '. Check the project key and your access to it.</p>' : '') +
     (meta.jira ? '<button type="button" id="readWorkTypes">↻ Read work types from Jira</button>' : ''));
 
@@ -167,8 +167,8 @@ function render() {
     s.people.map((p, i) => card('people:' + i, p.name, [ROLE[p.access], p.skills.map(k => s.systems[k]).join(', ') || 'no skills', !s.demo && (p.accountId ? 'linked to Jira' : 'not linked to Jira'), (p.days ?? [0, 1, 2, 3, 4]).length < 5 && WEEK.filter((_, k) => (p.days ?? []).includes(k)).join(', '), (p.hoursPerDay ?? s.general.workdayHours) < s.general.workdayHours && p.hoursPerDay + 'h a day', p.access === 'pm' && (p.pmProjects ?? []).length + ' projects', p.archived && 'archived'].filter(Boolean).join(' · '),
       text('people.' + i + '.name', p.name, 'aria-label="Name"') + bool('people.' + i + '.archived', p.archived, 'Archived') + (i < saved.people.length ? '<button type="button" data-forget="' + i + '">Remove personal data…</button>' : ''), '<div class="grid-form">' +
       field('Job title', text('people.' + i + '.role', p.role)) +
-      field('Role in Relay', sel('people.' + i + '.access', [['member', 'Team member'], ['team', 'Team manager'], ['pm', 'Project manager']], p.access, 'data-rerender')) +
-      group('Jira user', s.demo ? '<p class="hint">Available in live mode.</p>' : p.accountId ? '<div class="link-row"><span class="linked">✓ Linked</span><button type="button" data-unlink="' + i + '">Unlink</button></div>' : finder(String(i)), s.demo ? '' : p.accountId ? 'Signs in to Relay as this person.' : 'Not linked: cannot open the planner.') +
+      field('Role in Delivery Hub Teams', sel('people.' + i + '.access', [['member', 'Team member'], ['team', 'Team manager'], ['pm', 'Project manager']], p.access, 'data-rerender')) +
+      group('Jira user', s.demo ? '<p class="hint">Available in live mode.</p>' : p.accountId ? '<div class="link-row"><span class="linked">✓ Linked</span><button type="button" data-unlink="' + i + '">Unlink</button></div>' : finder(String(i)), s.demo ? '' : p.accountId ? 'Signs in to Delivery Hub Teams as this person.' : 'Not linked: cannot open the planner.') +
       field('Hours per day', num('people.' + i + '.hoursPerDay', p.hoursPerDay ?? s.general.workdayHours, 'min="' + s.general.slotHours + '" max="' + s.general.workdayHours + '" step="' + s.general.slotHours + '"'), 'Part-time: fewer hours a day.') +
       group('Works on', many('people.' + i + '.days', [[0, 'Mon'], [1, 'Tue'], [2, 'Wed'], [3, 'Thu'], [4, 'Fri']], p.days ?? [0, 1, 2, 3, 4])) +
       group('Skills', many('people.' + i + '.skills', systemsList(), p.skills), '', 'full') +
@@ -177,12 +177,12 @@ function render() {
 
   const pmsOf = i => s.people.filter(x => x.access === 'pm' && !x.archived && (x.pmProjects ?? []).includes(i)).map(x => x.name).join(', ');
   const sharing = k => s.projects.filter(x => x.jiraKey === k && !x.archived).length > 1;
-  // Which issues of its Jira project a Relay project takes, in words.
+  // Which issues of its Jira project a planning project takes, in words.
   const takes = p => p.jql ? 'Custom JQL' : !p.jiraKey ? '—' : !p.components ? (sharing(p.jiraKey) ? 'The rest' : 'All issues')
     : (p.splitType ? p.splitType + ' issues with ' : '') + (p.splitField ? fieldName(p.splitField) : 'component') + ' ' + p.components;
   const overview = s.projects.map((p, i) => ({ p, i })).filter(({ p }) => !p.archived).sort((a, b) => (a.p.jiraKey || '~').localeCompare(b.p.jiraKey || '~') || a.p.name.localeCompare(b.p.name));
-  const projects = panel('Projects', 'Each Relay project maps to a Jira project, or to part of it when several Relay projects share one Jira project: split by component or by a Jira field such as a Project field. The lead and backup cover the systems in their skills. Set the size of each system and the complexity that applies.',
-    (overview.length ? '<h3>Overview</h3>' + table(['Jira project', 'Relay project', 'Takes', 'Lead', 'Backup', 'Project managers'], overview.map(({ p, i }) => [esc(p.jiraKey || '—'), esc(p.name), esc(takes(p)), esc(s.people[p.lead]?.name ?? 'none'), esc(s.people[p.back]?.name ?? '—'), esc(pmsOf(i) || '—')])) + '<h3>Edit projects</h3>' : '') +
+  const projects = panel('Projects', 'Each planning project maps to a Jira project, or to part of it when several planning projects share one Jira project: split by component or by a Jira field such as a Project field. The lead and backup cover the systems in their skills. Set the size of each system and the complexity that applies.',
+    (overview.length ? '<h3>Overview</h3>' + table(['Jira project', 'planning project', 'Takes', 'Lead', 'Backup', 'Project managers'], overview.map(({ p, i }) => [esc(p.jiraKey || '—'), esc(p.name), esc(takes(p)), esc(s.people[p.lead]?.name ?? 'none'), esc(s.people[p.back]?.name ?? '—'), esc(pmsOf(i) || '—')])) + '<h3>Edit projects</h3>' : '') +
     (!s.demo && meta.admin ? '<div class="queue-tools"><span class="field-label">Connect a Jira project</span><div class="link-row"><input id="projectQuery" placeholder="Project name or key" autocomplete="off" value="' + esc(projectQuery) + '"><button type="button" id="projectFind">Find</button>' + sel('', [['', jiraProjects.length ? 'Choose…' : projectQuery ? 'No Jira projects found' : 'No Jira projects visible'], ...jiraProjects.map(j => [j.key, j.name + ' (' + j.key + ')' + (s.projects.some(p => p.jiraKey === j.key) ? ' · connected, add again to split by component' : '')])], '', 'id="jiraPick" aria-label="Jira project"') + '<button id="jiraAdd" class="primary">Connect</button></div></div>' : '<button data-add="project">＋ Add project</button>') +
     s.projects.map((p, i) => {
       const pms = s.people.map((x, j) => [x, j]).filter(([x]) => x.access === 'pm' && !x.archived);
@@ -191,7 +191,7 @@ function render() {
       return card('projects:' + i, p.name, [p.jiraKey ? p.jiraKey + ' · ' + takes(p) : s.demo ? null : 'no Jira key', 'lead ' + (s.people[p.lead]?.name ?? 'none'), p.back != null && 'backup ' + s.people[p.back]?.name, pmNames && 'PM ' + pmNames, p.due && 'due ' + p.due, p.load === 'auto' && 'measured monthly load', p.load === 'fixed' && (p.loadHours ?? 0) + 'h a month', p.archived && 'archived'].filter(Boolean).join(' · '),
         text('projects.' + i + '.name', p.name, 'aria-label="Project name"') + bool('projects.' + i + '.archived', p.archived, 'Archived'), '<div class="grid-form">' +
         field('Jira project key', text('projects.' + i + '.jiraKey', p.jiraKey, 'placeholder="e.g. PILOT"' + lock), locked) +
-        field('Split by', sel('projects.' + i + '.splitField', [['', 'Components'], ...jiraFields.map(f => [f.id, f.name]), ...(p.splitField && !jiraFields.some(f => f.id === p.splitField) ? [[p.splitField, p.splitField]] : [])], p.splitField ?? '', 'data-rerender'), 'When several Relay projects share this Jira project: the Jira field that tells them apart.') +
+        field('Split by', sel('projects.' + i + '.splitField', [['', 'Components'], ...jiraFields.map(f => [f.id, f.name]), ...(p.splitField && !jiraFields.some(f => f.id === p.splitField) ? [[p.splitField, p.splitField]] : [])], p.splitField ?? '', 'data-rerender'), 'When several planning projects share this Jira project: the Jira field that tells them apart.') +
         field((p.splitField ? fieldName(p.splitField) : 'Jira components') + ' (optional)', text('projects.' + i + '.components', p.components ?? '', 'placeholder="e.g. Acme, Acme portal"'), 'Its issues with one of these values, comma-separated. Leave empty for all issues, or the rest.') +
         (p.jiraKey ? field('Only for work type', sel('projects.' + i + '.splitType', [['', 'Every work type'], ...workTypes.map(w => [w, w]), ...(p.splitType && !workTypes.includes(p.splitType) ? [[p.splitType, p.splitType]] : [])], p.splitType ?? ''), 'When the field exists on one work type only. Other work types go to the project that takes the rest, or under Needs mapping; list record-only work types as ignored under Task types.') : '') +
         field('Due date', '<input type="date" data-path="projects.' + i + '.due" value="' + esc(p.due) + '">') +
@@ -206,16 +206,16 @@ function render() {
         '</div>', p.archived);
     }).join(''));
 
-  const jiraUpdates = panel('Jira updates', 'What Relay writes to Jira on its own. Works in live mode, with the Jira permissions of the person making the change.',
+  const jiraUpdates = panel('Jira updates', 'What Delivery Hub Teams writes to Jira on its own. Works in live mode, with the Jira permissions of the person making the change.',
     '<div class="grid-form">' +
-    field('Status when work starts', text('general.startStatus', g.startStatus ?? '', 'placeholder="e.g. In Progress"'), 'Jira status name. Empty: Relay leaves the status alone.') +
+    field('Status when work starts', text('general.startStatus', g.startStatus ?? '', 'placeholder="e.g. In Progress"'), 'Jira status name. Empty: Delivery Hub Teams leaves the status alone.') +
     field('Status when work finishes', text('general.doneStatus', g.doneStatus ?? '', 'placeholder="e.g. Done"'), 'Used when someone records the finish.') +
     group('Tell people about plan changes', '<div class="checks">' + bool('general.notifyChanges', g.notifyChanges, 'Comment on a Jira issue when its planned owner changes or its finish moves later') + '</div>', 'The comment mentions the new and previous owner, so Jira notifies them. At most 20 issues per change.', 'full') +
     '</div>');
   const teamPanel = panel('Teams', 'Each team has its own people, projects, plan and settings. People open the teams they are on.',
     '<div class="grid-form">' + field('This team’s name', '<div class="link-row"><input id="teamName" maxlength="60" value="' + esc(teams.find(t => t.id === session.team)?.name ?? '') + '"><button type="button" id="teamRename">Rename</button></div>') +
-    field('Add a team', '<div class="link-row"><input id="teamNew" maxlength="60" placeholder="Team name"><button type="button" id="teamAdd">Add team</button></div>', 'A new team starts with the demo data. Switch it to live under Set up Relay.') + '</div>');
-  const unmapped = s.demo ? '' : panel('Needs mapping', 'Jira issues from the last refresh that Relay could not plan. Fix a task type rule, a component, or a project contact, then refresh.',
+    field('Add a team', '<div class="link-row"><input id="teamNew" maxlength="60" placeholder="Team name"><button type="button" id="teamAdd">Add team</button></div>', 'A new team starts with the demo data. Switch it to live under Set up Delivery Hub Teams.') + '</div>');
+  const unmapped = s.demo ? '' : panel('Needs mapping', 'Jira issues from the last refresh that Delivery Hub Teams could not plan. Fix a task type rule, a component, or a project contact, then refresh.',
     meta.unmapped.length ? (meta.unmappedTotal > meta.unmapped.length ? '<p class="hint">Showing ' + meta.unmapped.length + ' of ' + meta.unmappedTotal + '.</p>' : '') + table(['Issue', 'Project', 'Reason'], meta.unmapped.map(u => ['<b>' + esc(u.key) + '</b> ' + esc(u.summary), esc(u.project), esc(u.reason)])) : '<p class="empty">Nothing to map.</p>');
 
   const sections = { start: start + unmapped + jiraUpdates + (meta.admin ? teamPanel : ''), people, projects, types: workTypes + types + systems, estimation, calendar: general + capacityPanel, time: timePanel(lock, locked), tools: toolsPanel(lock, locked), rules: rulesHtml(s, !s.demo && meta.jira) };
@@ -245,14 +245,14 @@ function timePanel(lock, locked) {
   const absences = Object.entries(g.absenceIssues ?? {}).filter(([, v]) => v).length, connected = s.projects.filter(p => p.jiraKey && !p.archived);
   const bucket = (cls, title, what, where) => '<div class="bucket ' + cls + '"><b>' + title + '</b><span>' + what + '</span><small>→ ' + where + '</small></div>';
   const overview = '<div class="buckets">' +
-    bucket('b-work', 'Customer work', 'Planned by Relay, charged to customers.', s.demo ? 'the demo projects' : connected.length ? 'Projects: ' + esc(connected.map(p => p.jiraKey).filter((k, i, a) => a.indexOf(k) === i).join(', ')) : 'no project connected yet') +
+    bucket('b-work', 'Customer work', 'Planned by Delivery Hub Teams, charged to customers.', s.demo ? 'the demo projects' : connected.length ? 'Projects: ' + esc(connected.map(p => p.jiraKey).filter((k, i, a) => a.indexOf(k) === i).join(', ')) : 'no project connected yet') +
     bucket('b-internal', 'Internal work', 'Working, but not for a customer.', g.internalIssue ? esc(g.internalIssue) : 'not set') +
-    bucket('b-away', 'Time off', 'Not working: the plan moves work around it.', g.absenceToJira ? (absences ? absences + ' Jira issue' + (absences === 1 ? '' : 's') : 'no issue chosen yet') : 'kept in Relay only') +
+    bucket('b-away', 'Time off', 'Not working: the plan moves work around it.', g.absenceToJira ? (absences ? absences + ' Jira issue' + (absences === 1 ? '' : 's') : 'no issue chosen yet') : 'kept in Delivery Hub Teams only') +
     bucket('b-holiday', 'Public holidays', 'Nobody works; nothing is logged.', (s.holidays ?? []).length + ' day' + ((s.holidays ?? []).length === 1 ? '' : 's') + ' set below') + '</div>';
   // Step 1: the internal Jira project. It is named here, never connected under Projects: connected projects are planned as customer work.
   const plannedToo = key && connected.some(p => p.jiraKey === key);
   const projectList = internal.projects ?? jiraProjects;
-  const step1 = '<div class="time-step"><span class="time-n">1</span><div><b>Internal Jira project</b><p class="hint">One Jira project for everything that is not customer work, e.g. <b>INT</b>, with one open issue per kind (Time off, Sick leave, Training, Internal work…). Do <b>not</b> connect it under Projects: Relay only logs time on its issues and never plans them. Everyone on the team needs <i>Browse projects</i> and <i>Work on issues</i> in it.</p>' +
+  const step1 = '<div class="time-step"><span class="time-n">1</span><div><b>Internal Jira project</b><p class="hint">One Jira project for everything that is not customer work, e.g. <b>INT</b>, with one open issue per kind (Time off, Sick leave, Training, Internal work…). Do <b>not</b> connect it under Projects: Delivery Hub Teams only logs time on its issues and never plans them. Everyone on the team needs <i>Browse projects</i> and <i>Work on issues</i> in it.</p>' +
     (pick ? '<div class="link-row"><input id="internalQuery" placeholder="Find a project by name or key" autocomplete="off" value="' + esc(internal.query) + '"><button type="button" id="internalFind">Find</button><select id="internalPick" aria-label="Internal Jira project">' + options([['', projectList.length ? 'Choose…' : 'No Jira projects found'], ...projectList.map(j => [j.key, j.name + ' (' + j.key + ')'])].concat(key && !projectList.some(j => j.key === key) ? [[key, key]] : []), key) + '</select></div>' : '<p>' + (key ? '<b>' + esc(key) + '</b>' : '<span class="hint">Not chosen.</span>') + (live ? '' : ' <span class="hint">Choosing it from Jira works in live mode inside Jira; type the issue keys below meanwhile.</span>') + '</p>') +
     (plannedToo ? '<p class="late">⚠ ' + esc(key) + ' is also connected under Projects, so its issues are planned as work. Remove it there.</p>' : '') + '</div></div>';
   // Step 2: which issue each kind of time goes on.
@@ -268,7 +268,7 @@ function timePanel(lock, locked) {
     (pick && internal.issues == null && key ? '<p class="hint">Reading issues of ' + esc(key) + '…</p>' : '') +
     '<table class="time-map"><tbody>' + row(KINDS[0]) +
     '<tr><td colspan="3" class="time-toggle">' + bool('general.absenceToJira', g.absenceToJira, '<b>Log time off in Jira too</b> — members record time off they have taken from their timesheet, as work logs on the issues below') + '</td></tr>' +
-    (g.absenceToJira ? KINDS.slice(1).map(row).join('') : '<tr><td colspan="3" class="hint">Off: time off stays in Relay only (it still frees the plan).</td></tr>') + '</tbody></table>' +
+    (g.absenceToJira ? KINDS.slice(1).map(row).join('') : '<tr><td colspan="3" class="hint">Off: time off stays in Delivery Hub Teams only (it still frees the plan).</td></tr>') + '</tbody></table>' +
     (pick && internal.issues ? '<p class="hint"><button type="button" id="internalReload" class="link">Reload issues of ' + esc(key) + '</button></p>' : '') + '</div></div>';
   const step3 = '<div class="time-step"><span class="time-n">3</span><div><b>Who enters time off</b>' + sel('general.memberLeave', [['off', 'Only the team manager'], ['request', 'Members request, the team manager approves (recommended)'], ['free', 'Members change it freely']], leaveMode(g)) + '<p class="hint">Members add, move and remove their time off from My calendar. The team manager can always change anyone’s.</p></div></div>';
   const step4 = '<div class="time-step"><span class="time-n">4</span><div><b>Public holidays</b><div class="holiday-editor"><div class="link-row"><input type="date" id="holidayNew" aria-label="Holiday date"><button type="button" id="holidayAdd">Add holiday</button></div><div class="checks">' + (s.holidays ?? []).map((d, i) => '<span class="chip">' + esc(d) + '<button type="button" data-rm-holiday="' + i + '" aria-label="Remove ' + esc(d) + '">×</button></span>').join('') + '</div></div><p class="hint">Nobody is planned on these days and nobody logs time for them.</p></div></div>';
@@ -290,25 +290,25 @@ function toolsPanel(lock, locked) {
     field('Sync issue', text('sources.' + i + '.issue', x.issue, 'placeholder="e.g. INT-9"' + lock), 'The script records each run on this Jira issue.' + locked) +
     field('Runs every (minutes)', num('sources.' + i + '.every', x.every, 'min="1" max="1440" step="1"'), 'Late after twice this without a run.') +
     '</div><div class="link-row">' + state(x) + '<span class="grow"></span><button type="button" data-rm-source="' + i + '">Remove</button></div></div>';
-  return panel('Other tools', 'Tasks and releases from other tools reach Relay through Jira. Your sync script copies Bugzilla or Jira Server tickets into a connected Jira project with the tool’s label, turns JFrog release artifacts into Jira versions, and records each run on a sync issue. Relay shows where each task comes from, lists the releases, and warns when a sync is late. The script template and setup are in docs/SYNC.md.',
-    '<div class="flowline"><span>Bugzilla / Jira Server</span><i>→ sync script →</i><span>Jira Cloud project<small>issue + label</small></span><i>→</i><span>Relay<small>badge, filter, sync status</small></span></div>' +
-    '<div class="flowline"><span>JFrog<small>release artifacts</small></span><i>→ sync script →</i><span>Jira versions<small>name, date, JFrog link</small></span><i>→</i><span>Relay<small>Releases page, project outlook</small></span></div>' +
+  return panel('Other tools', 'Tasks and releases from other tools reach Delivery Hub Teams through Jira. Your sync script copies Bugzilla or Jira Server tickets into a connected Jira project with the tool’s label, turns JFrog release artifacts into Jira versions, and records each run on a sync issue. Delivery Hub Teams shows where each task comes from, lists the releases, and warns when a sync is late. The script template and setup are in docs/SYNC.md.',
+    '<div class="flowline"><span>Bugzilla / Jira Server</span><i>→ sync script →</i><span>Jira Cloud project<small>issue + label</small></span><i>→</i><span>Delivery Hub Teams<small>badge, filter, sync status</small></span></div>' +
+    '<div class="flowline"><span>JFrog<small>release artifacts</small></span><i>→ sync script →</i><span>Jira versions<small>name, date, JFrog link</small></span><i>→</i><span>Delivery Hub Teams<small>Releases page, project outlook</small></span></div>' +
     (s.sources.length ? s.sources.map(row).join('') : '<p class="empty">No other tools yet.</p>') + '<button type="button" data-add-source>＋ Add a tool</button>') + examplesPanel();
 }
 
 /**
- * The Jira calls a sync script makes, as copyable examples filled in with this team's settings where Relay knows them.
- * They match what scripts/sync.mjs sends, so a home-made script and Relay agree.
+ * The Jira calls a sync script makes, as copyable examples filled in with this team's settings where Delivery Hub Teams knows them.
+ * They match what scripts/sync.mjs sends, so a home-made script and Delivery Hub Teams agree.
  */
 function examplesPanel() {
   const key = s.projects.find(p => p.jiraKey && !p.archived)?.jiraKey || 'CLD', issue = key + '-210';
   const tool = (match, label, sync) => { const x = s.sources.find(x => match.test(x.name)); return { label: x?.label || label, sync: x?.issue || sync }; };
   const bz = tool(/bugzilla/i, 'from-bugzilla', 'INT-9'), srv = tool(/server/i, 'from-jira-server', 'INT-10'), jf = tool(/jfrog/i, '', 'INT-11');
   const doc = text => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
-  const run = sync => ['Record the run', 'At the end of every run, even when nothing changed. Relay reads it every 5 minutes and shows it under Sync from other tools; no run for twice the interval shows as late.', 'PUT', '/rest/api/3/issue/' + sync + '/properties/relay.sync', { at: '2026-11-29T10:42:00Z', created: 3, updated: 5, closed: 1, conflicts: 0, errors: 0, note: '' }];
+  const run = sync => ['Record the run', 'At the end of every run, even when nothing changed. Delivery Hub Teams reads it every 5 minutes and shows it under Sync from other tools; no run for twice the interval shows as late.', 'PUT', '/rest/api/3/issue/' + sync + '/properties/relay.sync', { at: '2026-11-29T10:42:00Z', created: 3, updated: 5, closed: 1, conflicts: 0, errors: 0, note: '' }];
   const tickets = (name, label, id, title, url) => [
     ['Find what you copied before', 'Start of each run: every Jira issue with the label, with the original ticket’s id (the hidden property relay.original). Match them to the tickets by that id, so nothing is created twice. Page with nextPageToken.', 'POST', '/rest/api/3/search/jql', { jql: 'labels = "' + label + '"', fields: ['summary', 'status', 'resolutiondate', 'fixVersions'], properties: ['relay.original'], maxResults: 100 }],
-    ['Copy a new ticket', 'An open ticket with no Jira issue yet. The label tells Relay where it comes from.', 'POST', '/rest/api/3/issue', { fields: { project: { key }, issuetype: { name: 'Task' }, summary: title, labels: [label], description: doc('From ' + name + ': ' + url) }, properties: [{ key: 'relay.original', value: { id } }] }],
+    ['Copy a new ticket', 'An open ticket with no Jira issue yet. The label tells Delivery Hub Teams where it comes from.', 'POST', '/rest/api/3/issue', { fields: { project: { key }, issuetype: { name: 'Task' }, summary: title, labels: [label], description: doc('From ' + name + ': ' + url) }, properties: [{ key: 'relay.original', value: { id } }] }],
     ['Link back to the original', 'Right after creating it. The same globalId updates the link instead of adding a second one.', 'POST', '/rest/api/3/issue/' + issue + '/remotelink', { globalId: label + ':' + id, object: { url, title: 'Open in ' + name + ' (' + id + ')' } }],
     ['Keep the title current', 'The title changed in ' + name + '. Only the title: assignee, estimate, dates and work logs belong to Jira.', 'PUT', '/rest/api/3/issue/' + issue, { fields: { summary: title + ' (renamed)' } }],
     ['Close it in Jira', 'Closed in ' + name + '. First GET /rest/api/3/issue/' + issue + '/transitions and take the one whose to.statusCategory.key is "done".', 'POST', '/rest/api/3/issue/' + issue + '/transitions', { transition: { id: '31' } }],
@@ -426,7 +426,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.rmSource !== undefined) { s.sources.splice(Number(b.dataset.rmSource), 1); markDirty(); render(); }
   if (b.dataset.card) { openCards.has(b.dataset.card) ? openCards.delete(b.dataset.card) : openCards.add(b.dataset.card); render(); }
   if (b.dataset.add) { const list = listOf[b.dataset.add]; s[list].push(blank[b.dataset.add]()); openCards.add(list + ':' + (s[list].length - 1)); markDirty(); render(); }
-  if (b.id === 'switchMode') modal(s.demo ? 'Switch to live Jira data?' : 'Switch back to demo data?', '<p>' + (s.demo ? 'The demo team, projects and plan are removed. Your systems, task types, sizes and factors are kept. Then add your Jira users and connect Jira projects.' : 'The live plan and Relay-only records (timesheets, private time, blockers) are removed and replaced with the demo. Jira itself is not changed.') + '</p><div class="actions"><button data-dismiss>Cancel</button><button class="primary" id="confirmSwitch">Switch</button></div>');
+  if (b.id === 'switchMode') modal(s.demo ? 'Switch to live Jira data?' : 'Switch back to demo data?', '<p>' + (s.demo ? 'The demo team, projects and plan are removed. Your systems, task types, sizes and factors are kept. Then add your Jira users and connect Jira projects.' : 'The live plan and Delivery Hub Teams-only records (timesheets, private time, blockers) are removed and replaced with the demo. Jira itself is not changed.') + '</p><div class="actions"><button data-dismiss>Cancel</button><button class="primary" id="confirmSwitch">Switch</button></div>');
   if (b.id === 'confirmSwitch') { $('modal').close(); await run(() => call('saveSettings', { switchMode: true }), 'Mode switched.'); if (!s.demo && meta.jira) { await loadJira(); render(); } }
   if (b.id === 'refreshNow') {
     if (dirty) return status('Save settings before refreshing.', true);

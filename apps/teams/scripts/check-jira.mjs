@@ -44,27 +44,27 @@ await check('Permissions in ' + key, async () => {
 for (const label of labels) await check('Issues labelled ' + label, async () => (await api('POST', '/search/jql', { jql: 'labels = "' + label + '"', fields: ['summary'], maxResults: 100 })).issues.length + ' found (up to 100)');
 await check('Versions of ' + key, async () => (await api('GET', '/project/' + key + '/versions')).length + ' found');
 for (const issue of syncIssues) await check('Sync issue ' + issue, async () => (await api('GET', '/issue/' + issue + '?fields=summary')).fields.summary);
-if (!syncIssues.length) console.log('· No sync issue set (BUGZILLA_SYNC_ISSUE, JIRA_SERVER_SYNC_ISSUE, JFROG_SYNC_ISSUE): Relay cannot show the runs.');
+if (!syncIssues.length) console.log('· No sync issue set (BUGZILLA_SYNC_ISSUE, JIRA_SERVER_SYNC_ISSUE, JFROG_SYNC_ISSUE): Delivery Hub Teams cannot show the runs.');
 
 if (write) {
   const stamp = new Date().toISOString().slice(0, 16).replace(/\D/g, ''), doc = text => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }] });
   let issue, version;
   console.log('\n--write: a test issue and a test version, deleted at the end');
   await check('Create a test issue', async () => {
-    issue = (await api('POST', '/issue', { fields: { project: { key }, issuetype: { name: env.CLOUD_ISSUE_TYPE || 'Task' }, summary: 'Relay sync test, safe to delete', labels: ['relay-test'], description: doc('Made by check-jira.mjs') }, properties: [{ key: 'relay.original', value: { id: 'relay-test-' + stamp } }] })).key;
+    issue = (await api('POST', '/issue', { fields: { project: { key }, issuetype: { name: env.CLOUD_ISSUE_TYPE || 'Task' }, summary: 'Delivery Hub Teams sync test, safe to delete', labels: ['relay-test'], description: doc('Made by check-jira.mjs') }, properties: [{ key: 'relay.original', value: { id: 'relay-test-' + stamp } }] })).key;
     return issue;
   }) && await check('Link it back to an original', () => api('POST', '/issue/' + issue + '/remotelink', { globalId: 'relay-test:' + stamp, object: { url: 'https://example.com/relay-test', title: 'Open the original (test)' } }))
-     && await check('Rename it', () => api('PUT', '/issue/' + issue, { fields: { summary: 'Relay sync test (renamed), safe to delete' } }))
+     && await check('Rename it', () => api('PUT', '/issue/' + issue, { fields: { summary: 'Delivery Hub Teams sync test (renamed), safe to delete' } }))
      && await check('Find it by its original id', async () => {
        const found = (await api('POST', '/search/jql', { jql: 'labels = "relay-test"', fields: ['summary'], properties: ['relay.original'], maxResults: 50 })).issues.some(i => i.properties?.['relay.original']?.id === 'relay-test-' + stamp);
        // Jira's search index can lag a few seconds behind a new issue.
        return found ? 'found' : 'not in search yet (Jira indexes new issues within seconds); fine if it shows on a rerun';
      });
   await check('Create a test release (version)', async () => {
-    version = await api('POST', '/version', { name: 'Relay test ' + stamp, projectId: Number(projectId), released: true, releaseDate: new Date().toISOString().slice(0, 10), description: 'https://example.com/relay-test' });
+    version = await api('POST', '/version', { name: 'Delivery Hub Teams test ' + stamp, projectId: Number(projectId), released: true, releaseDate: new Date().toISOString().slice(0, 10), description: 'https://example.com/relay-test' });
     return version.name;
   }) && issue && await check('Put the test issue in it (Fix version)', () => api('PUT', '/issue/' + issue, { update: { fixVersions: [{ add: { name: version.name } }] } }));
-  for (const s of syncIssues) await check('Record a test run on ' + s, () => api('PUT', '/issue/' + s + '/properties/relay.sync', { at: new Date().toISOString(), created: 0, updated: 0, closed: 0, conflicts: 0, errors: 0, note: 'Test from check-jira.mjs' }).then(() => 'Relay shows it within 5 minutes'));
+  for (const s of syncIssues) await check('Record a test run on ' + s, () => api('PUT', '/issue/' + s + '/properties/relay.sync', { at: new Date().toISOString(), created: 0, updated: 0, closed: 0, conflicts: 0, errors: 0, note: 'Test from check-jira.mjs' }).then(() => 'Delivery Hub Teams shows it within 5 minutes'));
   if (issue) await check('Delete the test issue ' + issue + ' (if this fails, delete it by hand)', () => api('DELETE', '/issue/' + issue));
   if (version) await check('Delete the test version ' + version.name + ' (if this fails, delete it by hand)', () => api('DELETE', '/version/' + version.id));
 }

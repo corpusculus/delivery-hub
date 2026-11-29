@@ -123,7 +123,7 @@ export function createModel(settings, todayIso) {
   function take(w, start, n) {
     const out = [];
     for (let s = start; out.length < n; s++) {
-      if (s - start > 50 * weekSlots) throw new UserError(who(w).short + ' has no working time. Check their working days and hours in Relay settings.');
+      if (s - start > 50 * weekSlots) throw new UserError(who(w).short + ' has no working time. Check their working days and hours in Delivery Hub Teams settings.');
       if (!off(w, s)) out.push(s);
     }
     return out;
@@ -229,7 +229,7 @@ export function createModel(settings, todayIso) {
         // Earliest finish wins, so a part-time contact does not get work a full-time one would finish sooner.
         if (!best || work.at(-1) < best.work.at(-1)) best = { who: w, work };
       }
-      if (!best) throw new UserError('No qualified contact for ' + (projects[t.p]?.name ?? 'an archived project') + ' · ' + t.name + '. Check project contacts and skills in Relay settings.');
+      if (!best) throw new UserError('No qualified contact for ' + (projects[t.p]?.name ?? 'an archived project') + ' · ' + t.name + '. Check project contacts and skills in Delivery Hub Teams settings.');
       slots.set(t.id, { who: best.who, start: best.work[0], end: best.work.at(-1) + 1 });
       for (const d of best.work) occupied[best.who].add(d);
     }
@@ -310,7 +310,7 @@ export function createModel(settings, todayIso) {
     } else if (['estimate', 'finish', 'revise'].includes(v.kind)) {
       const t = task(v.taskId), n = slotsOf(v.hours, 1);
       if (n <= spent(t)) throw new UserError('Total effort must include the recorded work and at least one more slot.');
-      if (v.kind === 'estimate') { t.work = n; t.buffer = slotsOf(v.buffer); t.manual = true; t.source = 'Edited in Relay'; delete t.revised; }
+      if (v.kind === 'estimate') { t.work = n; t.buffer = slotsOf(v.buffer); t.manual = true; t.source = 'Edited in Delivery Hub Teams'; delete t.revised; }
       if (v.kind === 'revise') t.revised = n;
       if (v.kind === 'finish') {
         if (!t.started) throw new UserError('Start the task before recording its finish.');
@@ -335,7 +335,7 @@ export function createModel(settings, todayIso) {
       const ranks = next.tasks.map(t => t.rank);
       const t = {
         id: 'u' + crypto.randomUUID().slice(0, 8), p, s, type, name,
-        work: slotsOf(v.hours, 1), buffer: slotsOf(v.buffer), source: text(v.source, 120) || 'Entered in Relay',
+        work: slotsOf(v.hours, 1), buffer: slotsOf(v.buffer), source: text(v.source, 120) || 'Entered in Delivery Hub Teams',
         rank: v.kind === 'urgent' ? (ranks.length ? Math.min(...ranks) : 0) - 1 : (ranks.length ? Math.max(...ranks) : 0) + 1,
         deps: [], ready: slotIdx(v.start), ...(v.prefer != null && v.prefer !== '' && people[Number(v.prefer)] ? { prefer: Number(v.prefer) } : {})
       };

@@ -55,7 +55,7 @@ export function monthlyLoad(settings, history, p) {
 
 /**
  * Person × month capacity for the next `n` months (the current one from today on):
- * gross working hours, absence (time off, public holidays), net, and what fills it — planned Relay work with buffers,
+ * gross working hours, absence (time off, public holidays), net, and what fills it — planned Delivery Hub Teams work with buffers,
  * private time, other Jira work assigned to them, and monthly support loads. Loads go to the project lead, then the backup,
  * each up to the target utilization; what neither can take is the uncovered gap.
  */

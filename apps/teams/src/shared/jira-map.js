@@ -1,4 +1,4 @@
-// Maps Jira issues to Relay tasks using the task types' match rules.
+// Maps Jira issues to Delivery Hub Teams tasks using the task types' match rules.
 import { estimate, multiplier, toSlots } from './estimate.js';
 
 const list = s => String(s || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
@@ -22,7 +22,7 @@ export function matchValues(fields, id) {
 }
 
 /**
- * The Relay project an issue of a connected Jira project belongs to. Several Relay projects can share one Jira project,
+ * The planning project an issue of a connected Jira project belongs to. Several planning projects can share one Jira project,
  * split by Jira component or by a field of their choosing: the first whose values the issue has, else the one without values (the rest).
  * A project with `splitType` reads its values only on issues of that Jira work type (a field that only that work type has).
  * The values are kept in `components` (its name from when only components could split).
@@ -56,7 +56,7 @@ export function assignWorkType(types, name, to) {
   });
 }
 
-/** Index of the first task type whose rules all match, or -1. A type without rules only applies to tasks added in Relay. */
+/** Index of the first task type whose rules all match, or -1. A type without rules only applies to tasks added in Delivery Hub Teams. */
 export function matchType(fields, types) {
   const it = String(fields.issuetype?.name || '').toLowerCase();
   const labels = (fields.labels || []).map(l => l.toLowerCase());
@@ -117,7 +117,7 @@ export function historyFromIssues(issues, settings) {
   return out;
 }
 
-/** Merge a fresh Jira mapping into the plan, keeping everything Relay recorded about each issue. */
+/** Merge a fresh Jira mapping into the plan, keeping everything Delivery Hub Teams recorded about each issue. */
 export function mergeTasks(state, mapped) {
   const prev = new Map(state.tasks.map(t => [t.id, t])), ids = new Set(mapped.map(t => t.id));
   let rank = Math.max(0, ...state.tasks.map(t => t.rank)) + 1;
@@ -130,7 +130,7 @@ export function mergeTasks(state, mapped) {
     if (old.manual) Object.assign(merged, { work: old.work, buffer: old.buffer, manual: true, source: old.source });
     return merged;
   });
-  // Keep tasks added in Relay, and Jira tasks that left the filter while work is recorded on them.
+  // Keep tasks added in Delivery Hub Teams, and Jira tasks that left the filter while work is recorded on them.
   for (const old of state.tasks) {
     if (ids.has(old.id)) continue;
     const isJira = old.id.startsWith('jira-');

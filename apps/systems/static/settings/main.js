@@ -1,4 +1,4 @@
-// Census settings (Jira admins): tracked products, import profiles, the System field, access, the web trigger, recent imports.
+// Delivery Hub Systems settings (Jira admins): tracked products, import profiles, the System field, access, the web trigger, recent imports.
 import { call, isLocal, openApp } from '../common/backend.js';
 import { $, esc, options, modal, closeModal, toast, day, readFile, LEVEL_NAMES } from '../common/ui.js';
 import { requestTemplates } from './templates.js';
@@ -48,7 +48,7 @@ function render() {
   const imports = page.imports.slice(0, 50).map(i => '<tr><td class="stamp">' + day(i.at) + ' ' + new Date(i.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) + '</td><td>' + (i.source === 'webtrigger' ? 'Web trigger' : 'Upload by ' + esc(i.byName)) + '</td><td>' + esc(i.systems.join(', ') || '—') + '</td><td>' + (i.ok ? esc(i.result) : '<span class="error">' + esc(i.error) + '</span>') + '</td></tr>').join('');
 
   $('view').innerHTML =
-    '<section class="hero"><div><h1>Settings</h1><p>What Census tracks, how it reads reports, and who may see and import them. Only Jira administrators see this page.</p></div><div class="row"><button class="primary" id="save">Save settings</button></div></section>' +
+    '<section class="hero"><div><h1>Settings</h1><p>What Delivery Hub Systems tracks, how it reads reports, and who may see and import them. Only Jira administrators see this page.</p></div><div class="row"><button class="primary" id="save">Save settings</button></div></section>' +
     section('Tracked products', 'Only these are kept from a report; everything else is dropped and listed in the import preview. The order here is the column order everywhere.',
       (s.products.length ? '<table class="reg"><thead><tr><th>Product</th><th>Match names in the report (comma-separated, * = anything)</th><th></th></tr></thead><tbody>' + products + '</tbody></table>' : '<p class="empty">No tracked products: every import would drop all software.</p>'),
       '<button id="addProduct">Add product</button>') +
@@ -71,7 +71,7 @@ function render() {
       '<div class="actions" style="justify-content:flex-start"><button id="newToken">' + (page.hasToken ? 'Regenerate token' : 'Create token') + '</button></div>' +
       '<h3>Request templates</h3><p class="sub">Start a new sender from one of these, with curl or PowerShell: put the token in place of &lt;token&gt; and send the CSV as the body. The sample body has the columns the profile reads, as saved.</p>' +
       '<div class="form"><label class="field">Template<select id="template">' + options(templates().map(t => [t.key, t.label]), template) + '</select></label></div><div id="templateView"></div>') +
-    (page.empty ? section('Demo data', 'Try Census with four made-up systems and two imports. Replaces the tracked products and import profiles above; only works while the inventory is empty.', '<button id="demo">Load demo data</button>') : '') +
+    (page.empty ? section('Demo data', 'Try Delivery Hub Systems with four made-up systems and two imports. Replaces the tracked products and import profiles above; only works while the inventory is empty.', '<button id="demo">Load demo data</button>') : '') +
     section('Recent imports', 'The last 200 imports, also refused ones: the place to look when the tool stops sending.',
       imports ? '<div class="scroll"><table class="reg"><thead><tr><th>When</th><th>How</th><th>Systems</th><th>Result</th></tr></thead><tbody>' + imports + '</tbody></table></div>' : '<p class="empty">No imports yet.</p>');
   wire();
@@ -137,7 +137,7 @@ function guide(t) {
     '<b>Get a token.</b> Use <i>Create token</i> above and copy it: it is shown once. Keep it where the sender runs (the CI secret store, or the scheduled task’s account), not in a shared script.',
     releases
       ? '<b>Make the release list.</b> One row per released version, with the columns shown in <i>Body</i>: Product (a tracked product’s name or one of its match names), Version (as the reports write it, e.g. <code>3.8.3.567 CU8</code>) and Released (JFrog’s <i>created</i> date). Artifactory lists artifacts with their dates through an AQL search: <code>POST /artifactory/api/search/aql</code> with <code>items.find({"repo":"&lt;releases repo&gt;"}).include("path","name","created")</code>; turn each path and name into Product and Version. Save it as <code>releases.csv</code>.'
-      : '<b>Make the report.</b> Export it from the reporting tool with the columns shown in <i>Body</i> (as set in this profile; extra columns are ignored) and save it as <code>report.csv</code>, UTF-8.' + (t.curl.includes('system=') ? ' In the request, replace <code>Alpha</code> with the system’s name exactly as in Census.' : '') + ' Only systems already in Census are accepted: import a new system’s first report in Jira.',
+      : '<b>Make the report.</b> Export it from the reporting tool with the columns shown in <i>Body</i> (as set in this profile; extra columns are ignored) and save it as <code>report.csv</code>, UTF-8.' + (t.curl.includes('system=') ? ' In the request, replace <code>Alpha</code> with the system’s name exactly as in Delivery Hub Systems.' : '') + ' Only systems already in Delivery Hub Systems are accepted: import a new system’s first report in Jira.',
     '<b>Send it.</b> Copy the curl request (Linux, macOS, Git Bash) or the PowerShell one (Windows), put the token in place of <code>&lt;token&gt;</code> and run it in the folder that holds <code>' + esc(t.file) + '</code>.',
     '<b>Windows PowerShell 5.1 only:</b> check the version with <code>$PSVersionTable.PSVersion</code>. On 5.x, if the request fails with “The underlying connection was closed”, the server tried an old TLS version that Atlassian refuses. Put <code>[Net.ServicePointManager]::SecurityProtocol = \'Tls12\'</code> on the line before the request. PowerShell 7 does not need it.',
     '<b>Read the answer.</b> <code>{"ok":true}</code>: stored. <i>Refused</i> (400): the reason is under <i>Recent imports</i> below. 401: wrong or old token. 409: busy with another import, send again.',

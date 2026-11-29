@@ -2,7 +2,7 @@
   "name": "census-inventory",
   "version": "0.1.0",
   "private": true,
-  "description": "Census: the system inventory for Jira Cloud. Imports reports of servers and installed versions per customer system (Atlassian Forge app)",
+  "description": "Delivery Hub Systems: the system inventory for Jira Cloud. Imports reports of servers and installed versions per customer system (Atlassian Forge app)",
   "scripts": {
     "setup": "node scripts/setup.mjs",
     "dev": "vite",

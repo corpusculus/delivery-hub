@@ -1,4 +1,4 @@
-// One command for a Jira admin: installs or updates Census on their own Jira site, as their own Forge app (so their
+// One command for a Jira admin: installs or updates Delivery Hub Systems on their own Jira site, as their own Forge app (so their
 // account pays its usage, not the maintainer's). Run `npm run setup`; add `-- --dry-run` to print the steps only.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -38,10 +38,10 @@ const state = existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')) : {};
 const save = () => DRY || writeFileSync(STATE, JSON.stringify(state, null, 2) + '\n');
 
 step('1/6 Checking Node.js');
-if (+process.versions.node.split('.')[0] < 22) stop('Census needs Node.js 22 or newer (this is ' + process.version + '). Install the LTS version from https://nodejs.org, then run this again.');
+if (+process.versions.node.split('.')[0] < 22) stop('Delivery Hub Systems needs Node.js 22 or newer (this is ' + process.version + '). Install the LTS version from https://nodejs.org, then run this again.');
 console.log('  Node.js ' + process.version);
 
-step('2/6 Getting the latest Census');
+step('2/6 Getting the latest Delivery Hub Systems');
 if (!state.appId && manifestId() !== UPSTREAM_ID) { state.appId = manifestId(); save(); } // registered by hand before
 // The app ID in manifest.yml is ours (step 4 writes it back), so drop it before pulling: merging it can leave conflict markers.
 if (!existsSync('.git')) console.log('  Not a git checkout: using the files in this folder.');
@@ -55,15 +55,15 @@ if (forge(['whoami'], { changes: false }).status) {
   if (!process.env.FORGE_EMAIL || !process.env.FORGE_API_TOKEN || forge(['whoami'], { changes: false }).status) stop('Sign-in failed: check the email and the token.');
 }
 
-step('4/6 Your own Census app');
+step('4/6 Your own Delivery Hub Systems app');
 if (!state.appId) {
-  console.log('  Creating a Census app under your account. Forge asks for a developer space: pick your company\'s if there is one.');
-  if (forge(['register', 'Census']).status) stop('forge register failed: see the messages above.');
+  console.log('  Creating a Delivery Hub Systems app under your account. Forge asks for a developer space: pick your company\'s if there is one.');
+  if (forge(['register', 'Delivery Hub Systems']).status) stop('forge register failed: see the messages above.');
   state.appId = DRY ? '<new app ID>' : manifestId(); save();
 } else if (!DRY) writeFileSync('manifest.yml', readFileSync('manifest.yml', 'utf8').replace(ID, state.appId));
 console.log('  App ID: ' + state.appId + '  (remembered in ' + STATE + ')');
 
-step('5/6 Building and uploading Census');
+step('5/6 Building and uploading Delivery Hub Systems');
 if (run('npm', ['install']).status || run('npm', ['run', 'build']).status) stop('The build failed: see the messages above.');
 if (forge(['deploy', '-e', 'production']).status) stop('forge deploy failed: see the messages above.');
 
@@ -77,4 +77,4 @@ try { current = JSON.parse(forge(['install', 'list', '--json', '-e', 'production
 if (current?.status === 'Up-to-date') console.log('  Already installed and up to date.');
 else if (forge(['install', '-e', 'production', '-s', site, '-p', 'Jira', ...(current ? ['--upgrade'] : [])]).status) stop('forge install failed. You need to be a Jira admin on ' + site + '.');
 
-console.log('\n✓ Census is ready on ' + site + '.\n  Next: in Jira open Settings → Apps → Census settings.\n  To update later, run npm run setup again.');
+console.log('\n✓ Delivery Hub Systems is ready on ' + site + '.\n  Next: in Jira open Settings → Apps → Delivery Hub Systems settings.\n  To update later, run npm run setup again.');

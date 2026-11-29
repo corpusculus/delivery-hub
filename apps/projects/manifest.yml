@@ -1,7 +1,7 @@
 modules:
   jira:projectPage:
     - key: pm-planner
-      title: Project Planner
+      title: Project plan
       icon: resource:icons;planner.svg
       layout: blank
       resource: planner
@@ -9,13 +9,13 @@ modules:
         function: resolver
   jira:projectSettingsPage:
     - key: pm-planner-settings
-      title: Project Planner
+      title: Delivery Hub Projects
       resource: settings
       resolver:
         function: resolver
   jira:globalPage:
     - key: pm-planner-portfolio
-      title: Portfolio planner
+      title: Delivery Hub Projects
       icon: resource:icons;planner.svg
       layout: blank
       resource: portfolio
@@ -23,7 +23,7 @@ modules:
         function: resolver
   jira:dashboardGadget:
     - key: pm-planner-gadget
-      title: Project Planner status
+      title: Project plan status
       description: Health, finish date, progress, next milestones and risks of one
         project plan.
       thumbnail: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
@@ -41,20 +41,20 @@ modules:
         function: resolver
   jira:issueAction:
     - key: pm-planner-action
-      title: Plan in Project Planner
+      title: Plan in Delivery Hub Projects
       resource: issue
       resolver:
         function: resolver
   jira:customField:
     - key: pm-planner-status
       name: Schedule status
-      description: Set by Project Planner when a plan is saved — Critical, Late, On
+      description: Set by Delivery Hub Projects when a plan is saved — Critical, Late, On
         track or Done. Use it in JQL.
       type: string
       readOnly: true
     - key: pm-planner-slack
       name: Total slack (days)
-      description: Set by Project Planner when a plan is saved. Negative means the
+      description: Set by Delivery Hub Projects when a plan is saved. Negative means the
         task threatens a deadline or the finish.
       type: number
       readOnly: true

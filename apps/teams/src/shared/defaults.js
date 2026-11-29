@@ -56,7 +56,7 @@ const PEOPLE = [
 export function sampleSettings() {
   const cal = calendar(GENERAL), sizeCycle = ['M', 'L', 'S', 'XL', 'M'];
   return {
-    // Configured as a real site would be, with fictional Jira keys: Relay never reads Jira in demo mode.
+    // Configured as a real site would be, with fictional Jira keys: Delivery Hub Teams never reads Jira in demo mode.
     demo: true, general: { ...GENERAL, loadProjects: 'OPS, SEC', teamDateField: 'customfield_10050', internalIssue: 'INT-4', memberLeave: 'request', absenceToJira: true, absenceIssues: { none: 'INT-1', Vacation: 'INT-1', 'Sick leave': 'INT-2', Training: 'INT-3' } }, systems: [...SYSTEMS], types: defaultTypes(), sizes: SIZES, defaultSize: 'M', factors: FACTORS,
     holidays: ['2026-12-24', '2026-12-25', '2026-12-31', '2027-01-01'],
     // Dev works Monday to Thursday, to show part-time planning.

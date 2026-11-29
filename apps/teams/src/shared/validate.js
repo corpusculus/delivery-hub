@@ -63,7 +63,7 @@ export function validateSettings(input, prev) {
     // Monthly capacity: healthy up to the target; a project's monthly load without logged hours uses the default.
     targetUtilization: num(gi.targetUtilization ?? 85, 50, 100, 'Target utilization', true),
     loadDefault: num(gi.loadDefault ?? 40, 0, 2000, 'Default monthly load'),
-    // Other Jira projects whose open issues assigned to team members count as load (not planned by Relay).
+    // Other Jira projects whose open issues assigned to team members count as load (not planned by Delivery Hub Teams).
     loadProjects: [...new Set(String(gi.loadProjects ?? '').split(',').map(k => k.trim().toUpperCase()).filter(Boolean))].map(k => (/^[A-Z][A-Z0-9_]{0,19}$/.test(k) ? k : fail('Other Jira projects: ' + k + ' is not a project key.'))).slice(0, 50).join(', '),
     storyPointsField: /^[a-zA-Z0-9_]{0,40}$/.test(gi.storyPointsField ?? '') ? (gi.storyPointsField ?? '') : fail('Story points field must look like customfield_10016.'),
     teamDateField: /^(customfield_\d{1,10})?$/.test(gi.teamDateField ?? '') ? (gi.teamDateField ?? '') : fail('Team date field must look like customfield_10050.')
@@ -121,10 +121,10 @@ export function validateSettings(input, prev) {
   });
   const typeOnly = projects.find(p => p.splitType && !p.components.trim());
   if (typeOnly) fail(typeOnly.name + ': choose the values it takes from ' + typeOnly.splitType + ' issues, or clear the work type.');
-  // A Jira project shared by several Relay projects: only one of them may take the rest (no values to match).
+  // A Jira project shared by several planning projects: only one of them may take the rest (no values to match).
   const takesRest = projects.filter(p => p.jiraKey && !p.archived && !p.components.trim()).map(p => p.jiraKey);
   const twice = takesRest.find((k, i) => takesRest.indexOf(k) !== i);
-  if (twice) fail(twice + ' is connected to several Relay projects. Give each the components or field values it takes; one may stay empty to take the rest.');
+  if (twice) fail(twice + ' is connected to several planning projects. Give each the components or field values it takes; one may stay empty to take the rest.');
   const demo = !!s.demo;
   if (prev && prev.demo === demo) {
     for (const [k, label] of [['systems', 'systems'], ['types', 'task types'], ['people', 'people'], ['projects', 'projects']])

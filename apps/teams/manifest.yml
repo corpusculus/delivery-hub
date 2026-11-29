@@ -1,7 +1,7 @@
 modules:
   jira:globalPage:
     - key: relay-planner
-      title: Team Planner Relay
+      title: Delivery Hub Teams
       icon: resource:icons;relay.svg
       layout: blank
       resource: planner
@@ -9,7 +9,7 @@ modules:
         function: resolver
   jira:adminPage:
     - key: relay-settings
-      title: Team Planner Relay settings
+      title: Delivery Hub Teams settings
       resource: settings
       resolver:
         function: resolver

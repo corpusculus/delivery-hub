@@ -1,7 +1,7 @@
 # Tasks from other tools (Bugzilla, Jira Server)
 
-Relay only reads Jira Cloud. Tasks and releases from other tools reach it through Jira: a sync script copies them into a Jira Cloud project
-that Relay plans, and Relay shows where each one comes from and whether the sync is running.
+Delivery Hub Teams only reads Jira Cloud. Tasks and releases from other tools reach it through Jira: a sync script copies them into a Jira Cloud project
+that Delivery Hub Teams plans, and Delivery Hub Teams shows where each one comes from and whether the sync is running.
 
 ```
 Bugzilla ─┐                      ┌─ CLD-210 "Login fails"   label from-bugzilla, link "Open in Bugzilla (4512)"
@@ -9,7 +9,7 @@ Bugzilla ─┐                      ┌─ CLD-210 "Login fails"   label from-b
 Jira Server┘   every 15 min      └─ INT-9 "Bugzilla sync"   the script records each run here (issue property relay.sync)
                                               │
                                               ▼
-                                  Relay: badge + filter "From Bugzilla", sync status on the team manager's home page
+                                  Delivery Hub Teams: badge + filter "From Bugzilla", sync status on the team manager's home page
 ```
 
 ## Who owns what
@@ -21,9 +21,9 @@ Jira Server┘   every 15 min      └─ INT-9 "Bugzilla sync"   the script rec
 Status goes both ways, once:
 - **Closed in the original** → the script moves the Cloud issue to Done.
 - **Done in Jira Cloud** → the script closes the original (Bugzilla: `RESOLVED FIXED`; Jira Server: the first transition to a done status), with a comment naming the Cloud issue.
-  If someone changed the original after the Cloud issue was resolved (for example reopened it), the script does nothing and reports it as *needs a look* in Relay, so a person decides.
+  If someone changed the original after the Cloud issue was resolved (for example reopened it), the script does nothing and reports it as *needs a look* in Delivery Hub Teams, so a person decides.
 
-Is copying data out of Jira allowed? Technically yes: the script uses Jira's REST API with an account you choose. Relay itself sends nothing out,
+Is copying data out of Jira allowed? Technically yes: the script uses Jira's REST API with an account you choose. Delivery Hub Teams itself sends nothing out,
 so it stays a *Runs on Atlassian* app. Whether your company allows a script to read Jira Cloud and write to Bugzilla and Jira Server is your
 Jira administrator's and security team's call (admins can restrict API tokens).
 
@@ -31,10 +31,10 @@ Jira administrator's and security team's call (admins can restrict API tokens).
 
 **In Jira Cloud (a Jira administrator, once):**
 1. A **sync account**, e.g. `sync-bot@yourcompany`, with an [API token](https://id.atlassian.com/manage-profile/security/api-tokens). It needs to create and edit issues in the target project and edit the sync issues.
-2. One **sync issue** per tool in your internal project, e.g. `INT-9 Bugzilla sync` and `INT-10 Jira Server sync`. The script records each run on it. Move it to Done: Relay reads it in any status, and an open one in a connected project would be planned as work.
-3. The target project (e.g. `CLD`) is connected in Relay settings → Projects, and its work type is mapped under Task types, so the copied issues get planned.
+2. One **sync issue** per tool in your internal project, e.g. `INT-9 Bugzilla sync` and `INT-10 Jira Server sync`. The script records each run on it. Move it to Done: Delivery Hub Teams reads it in any status, and an open one in a connected project would be planned as work.
+3. The target project (e.g. `CLD`) is connected in Delivery Hub Teams settings → Projects, and its work type is mapped under Task types, so the copied issues get planned.
 
-**In Relay (Settings → Other tools):** add each tool: name, label (`from-bugzilla`), sync issue (`INT-9`), and how often the script runs.
+**In Delivery Hub Teams (Settings → Other tools):** add each tool: name, label (`from-bugzilla`), sync issue (`INT-9`), and how often the script runs.
 
 **Where the script runs:** any machine with Node.js 18 or newer that reaches Bugzilla, the Jira Server and Jira Cloud. Copy `scripts/sync.mjs`
 there and give it these settings as environment variables (for example in a file only that account can read):
@@ -61,7 +61,7 @@ node check-jira.mjs            # read-only: login, project, permissions, labels,
 node check-jira.mjs --write    # plus one round trip: a test issue and a test version, deleted again at the end
 ```
 
-Each line is ✓ or ✗ with what to fix. `--write` also records a test run on each sync issue, so Relay's sync status turns green within 5 minutes.
+Each line is ✓ or ✗ with what to fix. `--write` also records a test run on each sync issue, so the sync status in Delivery Hub Teams turns green within 5 minutes.
 
 Then run the sync with `DRY_RUN=1`: it prints what it would create, update and close, and changes nothing.
 
@@ -79,7 +79,7 @@ Then schedule it, e.g. every 15 minutes with cron:
 ## Releases from JFrog
 
 Each release artifact becomes a **Jira version** (Jira's own *Releases*) in the Jira project it belongs to: its name, its date, *released*,
-and the link to the artifact in JFrog as the description. Relay's **Releases** page shows them to everyone: coming up, and released by month,
+and the link to the artifact in JFrog as the description. The **Releases** page of Delivery Hub Teams shows them to everyone: coming up, and released by month,
 with *JFrog ↗* and *Jira ↗* buttons. Versions you plan by hand in Jira show there too, under *Coming up*, and the script marks them released
 when the artifact appears.
 
@@ -100,16 +100,16 @@ folder per release under a path and finds lines like `Bug 4512` in `release-note
 | `JFROG_JIRA_PROJECT` | `CLD` | the Jira project the versions go in |
 | `JFROG_NAME_PREFIX` | `Portal ` | version name = prefix + folder name |
 | `JFROG_NOTES_FILE`, `JFROG_LIMIT` | `release-notes.txt`, `20` | the file to read, and how many newest folders |
-| `JFROG_SYNC_ISSUE` | `INT-11` | add *JFrog* under Relay settings → Other tools, with no label |
+| `JFROG_SYNC_ISSUE` | `INT-11` | add *JFrog* under Delivery Hub Teams settings → Other tools, with no label |
 
 The sync account also needs *Administer projects* in that Jira project: Jira only lets project administrators create versions.
 
 ## Checking that it works
 
-- **Relay home page (team manager): Sync from other tools.** ✓ with the last run, or ✗ when the script has not run for twice its interval,
-  the last run had errors, or Relay cannot see the sync issue. The first error is shown; the full log is in `sync.log`.
+- **Delivery Hub Teams home page (team manager): Sync from other tools.** ✓ with the last run, or ✗ when the script has not run for twice its interval,
+  the last run had errors, or Delivery Hub Teams cannot see the sync issue. The first error is shown; the full log is in `sync.log`.
 - **Work queue:** filter *From* → *Bugzilla*, *Jira Server* or *Created in Jira*. Copied tasks carry a small badge.
 - **In Jira:** every copied issue has the label and an *Open in Bugzilla / Jira Server* link to the original.
 
-Relay reads the sync issues every 5 minutes, so the status is at most 5 minutes behind the script.
+Delivery Hub Teams reads the sync issues every 5 minutes, so the status is at most 5 minutes behind the script.
 The script looks at open tasks and tasks changed in the last 30 days in the original tools, so after a longer outage, close leftovers by hand.

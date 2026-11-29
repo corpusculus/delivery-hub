@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Template: copies tasks from Bugzilla and a Jira Server into Jira Cloud, closes the original when its Cloud issue is done,
-// turns JFrog releases into Jira versions (Relay's Releases page), and records each run on a sync issue that Relay reads
+// turns JFrog releases into Jira versions (the Releases page of Delivery Hub Teams), and records each run on a sync issue that Delivery Hub Teams reads
 // (Settings → Other tools). Setup and settings: docs/SYNC.md.
 // Run it every 15 minutes on a machine that reaches all three systems. DRY_RUN=1 only prints what it would do.
 // Field ownership: the original owns the title and open/closed; Jira Cloud owns everything else (assignee, estimate, dates, work logs).
@@ -148,7 +148,7 @@ function jiraServer() {
 /**
  * JFrog: YOUR PART. Return the releases to show as Jira versions, e.g.
  *   [{ project: 'CLD', name: 'Portal 2.4.1', date: '2026-11-27', url: 'https://…/releases-local/portal/2.4.1/', tickets: ['4512', '4520'] }]
- * project: the Jira project the version belongs to (connected in Relay). tickets: Bugzilla numbers it fixes (optional).
+ * project: the Jira project the version belongs to (connected in Delivery Hub Teams). tickets: Bugzilla numbers it fixes (optional).
  * Example below: one folder per release under JFROG_REPO/JFROG_PATH (newest JFROG_LIMIT), and “Bug 4512” lines in its release notes file.
  */
 function jfrog() {
@@ -203,7 +203,7 @@ async function syncOne(source, jc, dry) {
     run.conflicts = todo.conflicts.length;
     if (run.conflicts && !run.note) run.note = 'Done in Jira Cloud but changed in ' + source.name + ' since: ' + todo.conflicts.map(c => c.key).slice(0, 5).join(', ');
   } catch (e) { problem('run', e); }
-  if (!source.syncIssue) console.warn(source.name + ': no sync issue set, so Relay cannot show this run.');
+  if (!source.syncIssue) console.warn(source.name + ': no sync issue set, so Delivery Hub Teams cannot show this run.');
   else await jc.heartbeat(source.syncIssue, run).catch(e => console.error(source.name, 'sync issue', e.message));
   return run;
 }

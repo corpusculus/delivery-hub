@@ -1,4 +1,4 @@
-// Census backend. Storage and Jira are injected so the same code runs in Forge, in tests and in the local preview.
+// Delivery Hub Systems backend. Storage and Jira are injected so the same code runs in Forge, in tests and in the local preview.
 // Keys: 'settings', 'system:<id>', 'summary:<id>' (its entry in the list), 'log:<id>' (changes per import), 'imports' (recent imports),
 // 'releases' (released versions per product), 'system-rev:<id>:N' (short-lived save claims).
 import { readReport, diffServers } from './shared/import.js';
@@ -17,7 +17,7 @@ const RANK = { viewer: 1, editor: 2, admin: 3 };
 const DENIED = {
   viewer: 'You are not in a group that may see the system inventory. Ask a Jira administrator.',
   editor: 'Only inventory editors can do this. Ask a Jira administrator to add you to an editor group.',
-  admin: 'Only Jira administrators can change Census settings.'
+  admin: 'Only Jira administrators can change Delivery Hub Systems settings.'
 };
 
 const sizeOf = v => new TextEncoder().encode(JSON.stringify(v)).length;
@@ -95,7 +95,7 @@ export function createService({ store, jira }) {
   }
 
   // ---- import ----
-  const profileOf = (settings, name) => (name ? settings.profiles.find(p => p.name === name) ?? fail('There is no import profile named "' + String(name).slice(0, 60) + '".') : settings.profiles[0] ?? fail('Add an import profile in Census settings first.'));
+  const profileOf = (settings, name) => (name ? settings.profiles.find(p => p.name === name) ?? fail('There is no import profile named "' + String(name).slice(0, 60) + '".') : settings.profiles[0] ?? fail('Add an import profile in Delivery Hub Systems settings first.'));
 
   /** Reads a report and compares it with the stored systems. Nothing is saved. */
   async function analyse(input, settings) {
@@ -252,7 +252,7 @@ export function createService({ store, jira }) {
       await store.set('settings', validateSettings(input, prev));
       return { ok: true };
     },
-    /** Demo systems for trying Census out. Only into an empty inventory; replaces tracked products and import profiles. */
+    /** Demo systems for trying Delivery Hub Systems out. Only into an empty inventory; replaces tracked products and import profiles. */
     async loadDemo(ctx) {
       const { settings: prev } = await need(ctx, 'admin');
       if (Object.keys(await systemsOf()).length) fail('Demo data loads only into an empty inventory.');

@@ -1,4 +1,4 @@
-// Relay planner UI (ported from team-planner.html). The backend owns the plan; this page previews and sends changes.
+// Delivery Hub Teams planner UI (ported from team-planner.html). The backend owns the plan; this page previews and sends changes.
 import { createModel, leaveMode, absenceIssue, slotCounts, dateStatus, LEAVE_REASONS, SCENARIO_KINDS } from '../../src/shared/model.js';
 import { estimate, toSlots } from '../../src/shared/estimate.js';
 import { call, openIssue, openLink, isLocal, session } from '../common/backend.js';
@@ -117,7 +117,7 @@ async function load(quiet = false) {
 setInterval(() => { if (booted && document.visibilityState === 'visible' && location.hash !== '#settings' && !$('modal').open && !busy) load(true); }, 5 * 60 * 1000);
 function gate(isAdmin) {
   document.querySelector('nav.tabs').hidden = document.querySelector('.hero').hidden = true;
-  $('view').innerHTML = '<div class="gate"><h1>You are not on a Relay team yet</h1><p class="sub">' + (isAdmin ? 'Open Relay settings (Jira settings → Apps) to add yourself and your team.' : 'Ask a Jira administrator to add you in Relay settings.') + '</p></div>';
+  $('view').innerHTML = '<div class="gate"><h1>You are not on a team yet</h1><p class="sub">' + (isAdmin ? 'Open Delivery Hub Teams settings (Jira settings → Apps) to add yourself and your team.' : 'Ask a Jira administrator to add you in Delivery Hub Teams settings.') + '</p></div>';
 }
 function fatal(msg) { $('view').innerHTML = '<div class="error-panel"><b>The plan could not be loaded.</b><br>' + esc(msg) + '</div>'; }
 
@@ -170,7 +170,7 @@ function render() {
   $('refresh').hidden = me.demo || role !== 'team';
   $('settingsLink').hidden = !isLocal && (me.demo || role !== 'team');
   $('reset').hidden = !(me.demo && role === 'team');
-  $('footnote').textContent = me.demo ? 'Demo portfolio · Fictional data · Switch to live mode in Relay settings' : 'Live plan · ' + (state.refreshedAt ? 'Jira refreshed ' + new Date(state.refreshedAt).toLocaleString('en-GB') : 'Not refreshed from Jira yet') + (state.unmapped.length && role === 'team' ? ' · ' + state.unmapped.length + ' Jira issues need mapping (see settings)' : '');
+  $('footnote').textContent = me.demo ? 'Demo portfolio · Fictional data · Switch to live mode in Delivery Hub Teams settings' : 'Live plan · ' + (state.refreshedAt ? 'Jira refreshed ' + new Date(state.refreshedAt).toLocaleString('en-GB') : 'Not refreshed from Jira yet') + (state.unmapped.length && role === 'team' ? ' · ' + state.unmapped.length + ' Jira issues need mapping (see settings)' : '');
   $('simulate').hidden = !(role === 'team' && ['home', 'queue', 'schedule', 'coverage', 'capacity'].includes(tab) || personal && ['home', 'sheet', 'schedule'].includes(tab));
   $('simulate').textContent = personal ? (tab === 'schedule' ? 'Protect time' : '＋ Log time') : scenario && role === 'team' ? '＋ Add task to what-if' : '＋ Add task';
   $('whatIf').hidden = $('simulate').hidden || role !== 'team' || !!scenario;
@@ -469,7 +469,7 @@ function scenarioPanel() {
 }
 
 function preview(v) {
-  if ((v.kind === 'urgent' || v.kind === 'queued') && Number(v.hours) !== Number(v.estHours)) v.source = 'Entered in Relay';
+  if ((v.kind === 'urgent' || v.kind === 'queued') && Number(v.hours) !== Number(v.estHours)) v.source = 'Entered in Delivery Hub Teams';
   formValues = v;
   // A team manager's planning change joins the open what-if scenario, so its preview builds on the scenario.
   const whatIf = role === 'team' && SCENARIO_KINDS.includes(v.kind), base = whatIf && scenario ? scenario : { next: state, slots: plan };
@@ -522,7 +522,7 @@ async function pushToJira(taskId, field) {
   finally { busy = false; }
 }
 let noticeTimer;
-/** Shown on the timesheet and reports when Jira had more work logs than Relay reads for the period. */
+/** Shown on the timesheet and reports when Jira had more work logs than Delivery Hub Teams reads for the period. */
 const cutNote = () => (logsWarning ? '<p class="late">' + esc(logsWarning) + '</p>' : '');
 function announce(text) {
   $('notice').textContent = text || '';
@@ -541,7 +541,7 @@ $('settingsLink').onclick = () => { location.hash = 'settings'; };
 addEventListener('hashchange', () => { if (location.hash !== '#settings') { scenario = null; personFilter = 'all'; filter = 'all'; load(); } });
 $('refresh').onclick = async () => {
   $('refresh').disabled = true; announce('Reading Jira…');
-  try { useWorkspace(await call('refresh', { range: periodRange() })); render(); announce('Refreshed from Jira.' + (state.unmapped.length ? ' ' + state.unmapped.length + ' issues need mapping in Relay settings.' : '')); }
+  try { useWorkspace(await call('refresh', { range: periodRange() })); render(); announce('Refreshed from Jira.' + (state.unmapped.length ? ' ' + state.unmapped.length + ' issues need mapping in Delivery Hub Teams settings.' : '')); }
   catch (e) { announce(''); modal('Jira refresh failed', '<p>' + esc(e.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>'); }
   finally { $('refresh').disabled = false; }
 };
@@ -644,19 +644,19 @@ function noteView(i) {
 /** Calendar header for project managers: all their projects or one, and a way to add a task. */
 function pmCalendarHeader() {
   const mine = me.pmProjects.filter(i => projects[i] && !projects[i].archived);
-  if (!mine.length) return '<p class="empty">No projects are assigned to you yet. Ask a Jira administrator to add them in Relay settings.</p>';
+  if (!mine.length) return '<p class="empty">No projects are assigned to you yet. Ask a Jira administrator to add them in Delivery Hub Teams settings.</p>';
   if (pmCal !== 'all' && !mine.includes(Number(pmCal))) pmCal = 'all';
   return '<div class="queue-tools"><label>Projects <select id="pmCal">' + options([['all', 'All my projects'], ...mine.map(i => [i, projects[i].name])], pmCal) + '</select></label><button id="addQueued">＋ Add task</button></div>' + board();
 }
 /** Project picker for project managers, shared by the outlook and calendar. */
 function pmHeader() {
   const mine = me.pmProjects.filter(i => projects[i] && !projects[i].archived);
-  if (!mine.length) return '<p class="empty">No projects are assigned to you yet. Ask a Jira administrator to add them in Relay settings.</p>';
+  if (!mine.length) return '<p class="empty">No projects are assigned to you yet. Ask a Jira administrator to add them in Delivery Hub Teams settings.</p>';
   return '<div class="queue-tools"><label>Project <select id="pmProject">' + options(mine.map(i => [i, projects[i].name]), pmProject) + '</select></label><span class="sub">Contact · ' + esc(who(projects[pmProject]?.lead).name) + '</span></div>';
 }
 function pmView() {
   const p = projects[pmProject];
-  if (!p) return '<p class="empty">No projects are assigned to you yet. Ask a Jira administrator to add them in Relay settings.</p>';
+  if (!p) return '<p class="empty">No projects are assigned to you yet. Ask a Jira administrator to add them in Delivery Hub Teams settings.</p>';
   const [low, high] = forecast(pmProject);
   const fixed = state.fixed.map(f => ({ f, t: state.tasks.find(t => t.id === f.taskId) })).filter(x => x.t?.p === pmProject);
   const blockers = state.tasks.filter(t => t.p === pmProject && t.wait?.shared).map(t => '<p class="wait-note">' + esc(t.wait.reason) + '</p>').join('');
@@ -749,7 +749,7 @@ function memberHome() {
 }
 /** One entry per slot from `start`: 'work:<project>', 'buffer:<project>', protected, away, off or free. */
 const loadSlots = (start, count, person) => slotKinds(M, state, plan, person, start, count);
-/** Text when Jira says someone else is assigned than the person Relay plans; '' when they agree or nobody is assigned. */
+/** Text when Jira says someone else is assigned than the person Delivery Hub Teams plans; '' when they agree or nobody is assigned. */
 function assigneeNote(t, x) {
   if (!t.assignee || !Number.isFinite(x?.start)) return '';
   const p = people[x.who];
@@ -892,7 +892,7 @@ function capacityView() {
 
   const loads = tableBox('Monthly loads', ['Project', 'Per month', 'Covered by', 'Not covered'],
     c.loads.map(l => { const gp = l.months.reduce((n, m) => n + m.gap, 0); return [projectLink(l.p), h1(l.hours) + '<small class="meta-line">' + esc(l.source) + '</small>', [l.lead, l.back].filter(x => x != null).map(x => esc(who(x).name)).join(', then ') || '<span class="late">Nobody</span>', gp >= 0.05 ? '<b class="late">' + h1(gp) + '</b>' : '—']; }),
-    'No monthly loads. For support work, set a project’s Monthly load in Relay settings → Projects.', 'loads') +
+    'No monthly loads. For support work, set a project’s Monthly load in Delivery Hub Teams settings → Projects.', 'loads') +
     (c.loads.length ? '<p class="sub">The lead takes a load first, then the backup, each up to ' + c.target + '%. Loads do not move ticket dates.</p>' : '');
 
   const other = settings.general.loadProjects ? tableBox('Other Jira work', ['Member', 'Issue', 'Hours left', 'Due'],
@@ -908,7 +908,7 @@ function exportCapacity() {
   'capacity-' + c.months[0].key + '_' + c.months.at(-1).key + '.csv');
 }
 
-/** Estimated against actual hours of tasks finished in Relay (the history window), grouped by type, system or person. */
+/** Estimated against actual hours of tasks finished in Delivery Hub Teams (the history window), grouped by type, system or person. */
 function accuracy() {
   const done = state.completed.filter(c => c.est > 0), name = { type: c => types[c.type]?.name, system: c => systems[c.s], person: c => people[c.who]?.name }[accuracyBy];
   const groups = new Map();
@@ -919,7 +919,7 @@ function accuracy() {
     return [esc(k), g.n, '<div class="cvd-bars" role="img" aria-label="' + text + '"><i class="cap" style="width:' + 100 * g.est / most + '%"></i><i class="dem" style="width:' + 100 * g.act / most + '%"></i></div><small class="meta-line">' + text + '</small>', pill(Math.abs(diff) <= 10 ? 'On estimate' : diff > 0 ? diff + '% over' : -diff + '% under', diff > 10 ? 'late' : 'on-track')];
   });
   const tools = '<div class="row"><div class="legend sub"><span><i class="swatch cap"></i>Estimated</span><span><i class="swatch dem"></i>Actual</span></div><label class="sub">Group by <select id="accuracyBy">' + options([['type', 'Task type'], ['system', 'System'], ['person', 'Person']], accuracyBy) + '</select></label></div>';
-  return tableBox('Estimate accuracy', [{ type: 'Task type', system: 'System', person: 'Person' }[accuracyBy], 'Finished tasks', 'Estimated and actual', 'Difference'], rows, 'No finished tasks to compare yet. Recording a finish compares the actual hours with the estimate.', 'accuracy', tools) + '<p class="sub">Tasks finished in Relay in the last ' + settings.general.historyMonths + ' months. Within 10% counts as on estimate.</p>';
+  return tableBox('Estimate accuracy', [{ type: 'Task type', system: 'System', person: 'Person' }[accuracyBy], 'Finished tasks', 'Estimated and actual', 'Difference'], rows, 'No finished tasks to compare yet. Recording a finish compares the actual hours with the estimate.', 'accuracy', tools) + '<p class="sub">Tasks finished in Delivery Hub Teams in the last ' + settings.general.historyMonths + ' months. Within 10% counts as on estimate.</p>';
 }
 /** Team report: each person's hours per day or week of the period, with totals. */
 function teamOverTime(entries) {

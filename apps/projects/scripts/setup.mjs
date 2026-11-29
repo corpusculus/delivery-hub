@@ -1,4 +1,4 @@
-// Installs Project Planner on your own Jira Cloud site, or updates it there: npm run setup -- --site acme.atlassian.net
+// Installs Delivery Hub Projects on your own Jira Cloud site, or updates it there: npm run setup -- --site acme.atlassian.net
 // Options: --env production|staging|development (default production), --import to turn on the TFS / charged-hours web trigger.
 // Safe to run again: it only registers, logs in or installs when that has not happened yet.
 import { spawnSync } from 'node:child_process';
@@ -43,8 +43,8 @@ step('Your copy of the app');
 const envs = run('forge', ['environments', 'list', '--non-interactive'], { capture: true });
 if (!envs.ok && !/could not be found/i.test(envs.out)) stop('Could not check the app:\n' + envs.out);
 if (!envs.ok) {
-  console.log('This copy is not registered to your account yet. Registering it as "Project Planner" (you will be asked to accept the Forge terms).');
-  if (!run('forge', ['register', 'Project Planner']).ok) stop('Registering the app failed.');
+  console.log('This copy is not registered to your account yet. Registering it as "Delivery Hub Projects" (you will be asked to accept the Forge terms).');
+  if (!run('forge', ['register', 'Delivery Hub Projects']).ok) stop('Registering the app failed.');
 } else console.log('Registered to your account.');
 
 const wantImport = arg('import') ? true : /^y/i.test(await ask('Turn on the web trigger for TFS work items and charged hours (see ADMIN.md)? [y/N] '));
@@ -87,10 +87,10 @@ if (wantImport) {
 
 rl.close();
 console.log(`
-\x1b[32m✔ Project Planner is on ${site} (${env}).\x1b[0m
+\x1b[32m✔ Delivery Hub Projects is on ${site} (${env}).\x1b[0m
 Next:
-  • Open a Jira project → "Project Planner" in the project's tabs (under "Apps" or "More" if hidden).
-  • Project settings → Apps → Project Planner: start date, working days, holidays.
-  • Apps → "Portfolio planner" → Directory & access: choose resource managers, finance viewers and portfolio managers.
+  • Open a Jira project → "Project plan" in the project's tabs (under "Apps" or "More" if hidden).
+  • Project settings → Apps → Delivery Hub Projects: start date, working days, holidays.
+  • Apps → "Delivery Hub Projects" → Directory & access: choose resource managers, finance viewers and portfolio managers.
   • Read ADMIN.md for the Jira screens and permissions the planner needs.
 To update later: git pull, then run  npm run setup -- --site ${site}${env === 'production' ? '' : ' --env ' + env}  again.`);

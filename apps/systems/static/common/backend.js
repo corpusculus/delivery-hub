@@ -9,7 +9,7 @@ export async function call(name, payload = {}) {
   return res;
 }
 
-/** Opens a Census page in Jira: '' = systems, '/system/<id>' = a system, 'settings' = the admin page. */
+/** Opens a Delivery Hub Systems page in Jira: '' = systems, '/system/<id>' = a system, 'settings' = the admin page. */
 export async function openApp(path) {
   if (isLocal) { location.href = path === 'settings' ? '/static/settings/' : '/static/inventory/#' + path; return; }
   const { view, router } = await import('@forge/bridge');

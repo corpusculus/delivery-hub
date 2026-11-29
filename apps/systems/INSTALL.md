@@ -1,11 +1,11 @@
-# Installing Census: guide for a Jira admin
+# Installing Delivery Hub Systems: guide for a Jira admin
 
-Census runs as **your own Forge app** on your Jira Cloud site. Forge bills its usage to the app's owner, which is you
-or your company, never the people who wrote Census. A small team usually stays inside Forge's free monthly allowance.
+Delivery Hub Systems runs as **your own Forge app** on your Jira Cloud site. Forge bills its usage to the app's owner, which is you
+or your company, never the people who wrote Delivery Hub Systems. A small team usually stays inside Forge's free monthly allowance.
 
 It takes about 15 minutes the first time. You need:
 
-- **Jira admin rights** on the site where Census goes.
+- **Jira admin rights** on the site where Delivery Hub Systems goes.
 - **An Atlassian account.** The one you use for Jira works.
 - **A computer with a terminal**: Windows (PowerShell), macOS (Terminal) or Linux.
 
@@ -30,18 +30,18 @@ It goes through six steps and stops with a clear message if one fails. It asks y
 | When | What to enter |
 |---|---|
 | **Signing in to Atlassian** | Your Atlassian email, then an API token. Create the token at [id.atlassian.com → Security → API tokens](https://id.atlassian.com/manage-profile/security/api-tokens); if it asks for an app, choose **Forge**. The token stays hidden while you type it, is used only while the setup runs, and is not saved. |
-| **Your own Census app** (first time only) | Forge asks which **developer space** the app belongs to and to accept its terms. Pick your company's space if there is one, so the company's billing account owns the app. |
-| **Installing on your Jira site** | Your site address, for example `yourcompany.atlassian.net`. Forge then shows what Census may access; confirm it. |
+| **Your own Delivery Hub Systems app** (first time only) | Forge asks which **developer space** the app belongs to and to accept its terms. Pick your company's space if there is one, so the company's billing account owns the app. |
+| **Installing on your Jira site** | Your site address, for example `yourcompany.atlassian.net`. Forge then shows what Delivery Hub Systems may access; confirm it. |
 
-When it prints **✓ Census is ready**, you're done.
+When it prints **✓ Delivery Hub Systems is ready**, you're done.
 
 To see the steps without changing anything, run `npm run setup -- --dry-run`.
 
-## 4. Set up Census in Jira
+## 4. Set up Delivery Hub Systems in Jira
 
-Go to **Jira settings → Apps → Census settings**:
+Go to **Jira settings → Apps → Delivery Hub Systems settings**:
 
-1. **Tracked products:** the products whose versions Census follows.
+1. **Tracked products:** the products whose versions Delivery Hub Systems follows.
 2. **Import profile:** check it against a real report with *Test with a file*.
 3. **System field:** the Jira field that links tickets to systems.
 4. **Editor groups:** who may import and edit. Everyone else can view.
@@ -58,21 +58,21 @@ The setup remembers your app ID in `.census-forge.json` in your home folder (`C:
 `~/` on macOS and Linux), so updates go to the same app. **Moving to another computer? Copy that file along**,
 or the setup creates a second app.
 
-## Removing Census
+## Removing Delivery Hub Systems
 
-Go to **Jira settings → Apps → Manage apps → Census → Uninstall**.
+Go to **Jira settings → Apps → Manage apps → Delivery Hub Systems → Uninstall**.
 
 ## When something goes wrong
 
 | Message | What to do |
 |---|---|
-| `Census needs Node.js 22 or newer` | Install Node.js 22 LTS (step 1) and open a new terminal. |
+| `Delivery Hub Systems needs Node.js 22 or newer` | Install Node.js 22 LTS (step 1) and open a new terminal. |
 | `npm` is not recognized | Close the terminal and open a new one after installing Node.js. |
 | `Sign-in failed` | The email must match your Atlassian profile exactly. Create a new API token and try again. |
 | `forge register failed` | Accept the Forge terms when asked, and check that you can create apps in the chosen developer space. |
 | `forge install failed` | You must be a Jira admin on that site, and the address must look like `yourcompany.atlassian.net`. |
 | `Could not update from git` | You changed files in the folder. Run `git status` to see which, or download a fresh copy. |
-| A second Census app appeared | `.census-forge.json` was missing. Remove the extra app in the [developer console](https://developer.atlassian.com/console/myapps/), put the file back, and run the setup again. |
+| A second Delivery Hub Systems app appeared | `.census-forge.json` was missing. Remove the extra app in the [developer console](https://developer.atlassian.com/console/myapps/), put the file back, and run the setup again. |
 
 ## Who pays, in short
 

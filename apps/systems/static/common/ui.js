@@ -1,4 +1,4 @@
-// Small DOM helpers shared by the Census pages.
+// Small DOM helpers shared by the Delivery Hub Systems pages.
 import { csvLine } from '../../src/shared/csv.js';
 
 export const $ = id => document.getElementById(id);

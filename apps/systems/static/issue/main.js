@@ -3,14 +3,14 @@ import { call, openApp } from '../common/backend.js';
 import { $, esc, day, ageDays, versionCell } from '../common/ui.js';
 
 const MESSAGES = {
-  'no-field': 'A Jira admin has not chosen the System field in Census settings yet.',
+  'no-field': 'A Jira admin has not chosen the System field in Delivery Hub Systems settings yet.',
   empty: 'No system on this ticket.'
 };
 
 call('issue').then(r => {
   if (r.state !== 'ok') { $('view').innerHTML = '<p class="sub">' + MESSAGES[r.state] + '</p>'; return; }
   $('view').innerHTML = r.systems.map(({ name, entry: s }) => !s
-    ? '<div class="sys"><header><h2>' + esc(name) + '</h2></header><p class="callout">This system is not in the inventory. Fix the System field, or import a report for it in Census.</p></div>'
+    ? '<div class="sys"><header><h2>' + esc(name) + '</h2></header><p class="callout">This system is not in the inventory. Fix the System field, or import a report for it in Delivery Hub Systems.</p></div>'
     : '<div class="sys"><header><h2>' + esc(s.name) + ' <span class="env ' + esc(s.environment) + '">' + esc(s.environment) + '</span>' + (s.archived ? ' <span class="tag">Archived</span>' : '') + '</h2><button data-id="' + esc(s.id) + '">Open</button></header><dl>' +
       r.products.filter(p => s.products[p]).map(p => '<dt>' + esc(p) + '</dt><dd>' + versionCell(s.products[p], r.behind[p]?.[s.products[p][0]]) + '</dd>').join('') +
       '<dt>Last import</dt><dd><span class="stamp' + (ageDays(s.lastImport?.at) > r.staleDays ? ' stale' : '') + '">' + day(s.lastImport?.at) + '</span> · ' + s.servers + ' server' + (s.servers === 1 ? '' : 's') + '</dd></dl></div>').join('');
