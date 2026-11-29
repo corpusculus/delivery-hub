@@ -67,3 +67,11 @@ describe('imports from TFS and a time-charging tool', () => {
     expect((await service.importFromHook(payload)).hours.created).toBe(1); // the web trigger reaches every project
   });
 });
+
+it('every answer the import web trigger picks is a static output in manifest.yml', async () => {
+  const { readFileSync } = await import('node:fs');
+  const used = [...readFileSync(new URL('../src/index.js', import.meta.url), 'utf8').matchAll(/outputKey: (?:out\.error \? )?'([^']+)'(?: : '([^']+)')?/g)].flatMap(m => m.slice(1)).filter(Boolean);
+  const outputs = [...readFileSync(new URL('../manifest.yml', import.meta.url), 'utf8').matchAll(/- key: ([\w-]+)\n\s+statusCode/g)].map(m => m[1]);
+  expect(used.sort()).toEqual(['bad-json', 'imported', 'not-post', 'off', 'rejected', 'wrong-token']);
+  for (const k of used) expect(outputs).toContain(k);
+});

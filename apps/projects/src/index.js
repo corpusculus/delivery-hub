@@ -149,15 +149,15 @@ export async function syncPlans() {
 
 // ---- imports from tools Jira cannot reach: a script posts JSON to this web trigger (see ADMIN.md) ----
 const digest = v => createHash('sha256').update(String(v)).digest();
-/** Web trigger: POST { source, workItems, hours } with "Authorization: Bearer <PM_IMPORT_TOKEN>". */
+/** Web trigger: POST { source, workItems, hours } with "Authorization: Bearer <PM_IMPORT_TOKEN>". Answers with an output key from manifest.yml. */
 export async function importHook(req) {
-  const reply = (statusCode, data) => ({ statusCode, headers: { 'Content-Type': ['application/json'] }, body: JSON.stringify(data) });
   const token = process.env.PM_IMPORT_TOKEN, auth = [].concat(req.headers?.authorization ?? req.headers?.Authorization ?? [])[0] ?? '';
-  if (!token) return reply(503, { error: 'Imports are off until an admin sets the PM_IMPORT_TOKEN variable (see ADMIN.md).' });
-  if (!timingSafeEqual(digest(String(auth).replace(/^Bearer\s+/i, '')), digest(token))) return reply(401, { error: 'Wrong or missing token.' });
-  if (req.method !== 'POST') return reply(405, { error: 'Send the data with POST.' });
+  if (!token) return { outputKey: 'off' };
+  if (!timingSafeEqual(digest(String(auth).replace(/^Bearer\s+/i, '')), digest(token))) return { outputKey: 'wrong-token' };
+  if (req.method !== 'POST') return { outputKey: 'not-post' };
   let payload;
-  try { payload = JSON.parse(req.body); } catch { return reply(400, { error: 'The body is not JSON.' }); }
+  try { payload = JSON.parse(req.body); } catch { return { outputKey: 'bad-json' }; }
   const out = await appService.importFromHook(payload);
-  return reply(out.error ? 400 : 200, out);
+  console.log('importHook', JSON.stringify(out)); // the static answer can't carry counts or the reason, so they go to forge logs
+  return { outputKey: out.error ? 'rejected' : 'imported' };
 }

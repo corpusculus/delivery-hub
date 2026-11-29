@@ -72,7 +72,32 @@ modules:
       function: import-hook
       urlFormat: v2
       response:
-        type: dynamic
+        type: static # fixed answers only, so the app stays eligible for Runs on Atlassian; details go to forge logs
+        outputs:
+          - key: imported
+            statusCode: 200
+            contentType: application/json
+            body: '{"ok":true,"message":"Imported. Counts are in the app log (forge logs)."}'
+          - key: rejected
+            statusCode: 400
+            contentType: application/json
+            body: '{"error":"Not imported: the data was refused. The reason is in the app log (forge logs); the upload in the planner shows it too."}'
+          - key: bad-json
+            statusCode: 400
+            contentType: application/json
+            body: '{"error":"The body is not JSON."}'
+          - key: wrong-token
+            statusCode: 401
+            contentType: application/json
+            body: '{"error":"Wrong or missing token."}'
+          - key: not-post
+            statusCode: 405
+            contentType: application/json
+            body: '{"error":"Send the data with POST."}'
+          - key: off
+            statusCode: 503
+            contentType: application/json
+            body: '{"error":"Imports are off until an admin sets the PM_IMPORT_TOKEN variable (see ADMIN.md)."}'
   scheduledTrigger:
     - key: pm-planner-sync
       function: sync-plans
