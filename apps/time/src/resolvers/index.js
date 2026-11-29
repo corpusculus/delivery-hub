@@ -226,13 +226,14 @@ define('getReport', async (p) => {
   const from = date(p.from);
   const to = date(p.to);
   if (from > to) throw new UserError('The start date must be on or before the end date.');
-  if ((Date.parse(to) - Date.parse(from)) / 86400000 > 366) throw new UserError('Pick a range of one year or less.');
+  // A whole site's worklogs for longer ranges outgrow the 25 s resolver limit and the response size (no paging yet).
+  if ((Date.parse(to) - Date.parse(from)) / 86400000 > 92) throw new UserError('Pick a range of three months or less.');
   const projectKeys = Array.isArray(p.projectKeys) ? p.projectKeys : [];
   if (projectKeys.length > 50 || projectKeys.some((k) => typeof k !== 'string' || !/^[A-Z][A-Z0-9_]*$/.test(k))) {
     throw new UserError('Invalid project selection.');
   }
 
-  // shortcut: loads every worklog in the range into memory; fine for a team's month, add paging if reports get slow.
+  // shortcut: loads every worklog in the range into memory (at most 3 months, see above); add paging to allow longer reports.
   const logs = await queryAll(worklogStore().query().index('by-started').where(WhereConditions.between(from, to)).limit(100));
 
   // Fetching as the user returns only issues they may browse, so the report never leaks hidden worklogs.

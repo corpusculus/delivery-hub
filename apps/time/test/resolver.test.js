@@ -83,6 +83,11 @@ test('report: drops worklogs on deleted or hidden issues and outside the chosen 
   assert.deepEqual(onlyAb.worklogs.map((w) => [w.issueKey, w.fieldName, w.userName]), [['AB-1', 'Dev Time', 'Me']]);
 });
 
+test('getReport: refuses ranges over three months', async () => {
+  assert.match((await run('getReport', { from: '2026-01-01', to: '2026-06-30', projectKeys: [] })).error, /three months/);
+  assert.equal((await run('getReport', { from: '2026-09-01', to: '2026-11-30', projectKeys: [] })).error, undefined);
+});
+
 test('logWork: a failed field update removes the stored worklog so a retry does not bill twice', async () => {
   jiraRoutes['PUT /rest/api/3/app/field/'] = () => [500, { error: 'boom' }];
   const res = await run('logWork', { issueId: '1', fieldId: 'customfield_1', timeSpentSeconds: 3600, chargedSeconds: 3600, started: '2026-11-27' });
