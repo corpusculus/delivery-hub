@@ -15,7 +15,7 @@ Local mode runs the real backend in the browser (localStorage, no Jira). It star
 
 ## Put it in Jira
 
-The app is registered as **Team Planner Relay** (Developer Space "Apps"; its name in Jira is **Delivery Hub Teams**) and deployed to the Forge **production** environment.
+The app is registered as **Delivery Hub Teams** (Developer Space "Apps") and deployed to the Forge **production** environment.
 It is eligible for Atlassian's *Runs on Atlassian* program: no data leaves Atlassian.
 
 - **Deploy a new version:** `forge login` once, then `npm run deploy`. Admins accept new permissions with `forge install --upgrade` or from the app page in Jira.
