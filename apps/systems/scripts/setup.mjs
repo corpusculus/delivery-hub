@@ -44,7 +44,7 @@ console.log('  Node.js ' + process.version);
 step('2/6 Getting the latest Delivery Hub Systems');
 if (!state.appId && manifestId() !== UPSTREAM_ID) { state.appId = manifestId(); save(); } // registered by hand before
 // The app ID in manifest.yml is ours (step 4 writes it back), so drop it before pulling: merging it can leave conflict markers.
-if (!existsSync('.git')) console.log('  Not a git checkout: using the files in this folder.');
+if (run('git', ['rev-parse', '--is-inside-work-tree'], { capture: true, changes: false }).status !== 0) console.log('  Not a git checkout: using the files in this folder.');
 else if (run('git', ['checkout', '--', 'manifest.yml']).status || run('git', ['pull', '--ff-only']).status) console.log('  Could not update from git: continuing with the code in this folder.');
 
 step('3/6 Signing in to Atlassian');

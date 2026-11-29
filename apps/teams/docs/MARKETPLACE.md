@@ -13,9 +13,9 @@
    current image sizes and any extra documents they need.
 
 Links to use in the listing:
-- Privacy policy: https://github.com/corpusculus/team-planner-relay/blob/main/PRIVACY.md
-- Support: https://github.com/corpusculus/team-planner-relay/issues
-- Source code (MIT): https://github.com/corpusculus/team-planner-relay
+- Privacy policy: https://github.com/corpusculus/delivery-hub/blob/main/apps/teams/PRIVACY.md
+- Support: https://github.com/corpusculus/delivery-hub/issues
+- Source code (MIT): https://github.com/corpusculus/delivery-hub
 
 ## Listing copy
 

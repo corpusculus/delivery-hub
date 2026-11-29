@@ -45,8 +45,8 @@ A small team usually stays inside the free monthly allowance ([Forge pricing](ht
 **For a Jira admin: three steps.** The full guide, with troubleshooting, is in [INSTALL.md](INSTALL.md).
 
 1. Install **Node.js 22 LTS** from [nodejs.org](https://nodejs.org).
-2. Get the code: `git clone https://github.com/corpusculus/census-inventory.git`, or *Code → Download ZIP* and unzip it.
-3. In that folder, run:
+2. Get the code: `git clone https://github.com/corpusculus/delivery-hub.git`, or *Code → Download ZIP* and unzip it.
+3. In its `apps/systems` folder, run:
 
    ```sh
    npm run setup

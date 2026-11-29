@@ -1,8 +1,8 @@
 <img src="assets/icon-128.png" width="64" align="right" alt="">
 
-# Time tracking (charged) for Jira Cloud
+# Delivery Hub Time
 
-A Forge app that adds a **Time tracking (charged)** custom field type to Jira. Each field records:
+Charged time for Jira Cloud. A Forge app that adds a **Time tracking (charged)** custom field type to Jira. Each field records:
 
 - original estimate, time spent and remaining estimate, as Jira's own time tracking does;
 - **charged time** for every worklog: the time billed to the customer, which can differ from the time worked.
@@ -18,7 +18,7 @@ The issue's Activity section gets a **Worklogs (charged)** tab. It lists worked 
 
 - [Privacy policy](PRIVACY.md)
 - [Terms of service](TERMS.md)
-- Support: [open an issue](../../issues)
+- Support: [open an issue](https://github.com/corpusculus/delivery-hub/issues)
 
 ## Development
 

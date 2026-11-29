@@ -1,6 +1,6 @@
 # Delivery Hub
 
-Three Jira Cloud apps (Atlassian Forge) for delivering projects to customers. Each one installs on its own, so a site
+Four Jira Cloud apps (Atlassian Forge) for delivering projects to customers. Each one installs on its own, so a site
 takes only what it needs. They share data through Jira itself (dates, versions, worklogs), never directly.
 
 | App | Folder | What it does | In Jira |
@@ -8,6 +8,7 @@ takes only what it needs. They share data through Jira itself (dates, versions, 
 | **Delivery Hub Systems** | [apps/systems](apps/systems) | Which servers and product versions run at each customer system, from reports; behind-release marks | Apps menu, admin page, ticket panel |
 | **Delivery Hub Projects** | [apps/projects](apps/projects) | Project schedules: Gantt, dependencies, resources, costs, risks, and the portfolio of all projects | Project tab *Project plan*, Apps menu (portfolio), gadget, issue panel |
 | **Delivery Hub Teams** | [apps/teams](apps/teams) | Team capacity: work queue, calendar, time off, estimates, timesheets, releases | Apps menu, admin page, ticket panel |
+| **Delivery Hub Time** | [apps/time](apps/time) | *Time tracking (charged)* fields: hours worked and hours charged to the customer per worklog, with a charged hours report | Custom field type, issue Activity tab, Apps menu (report) |
 
 How they meet in Jira today: Projects sets an issue's **Due date** (what the project needs); Teams answers with the
 **Team date** (what the team can do) and plans around it.
@@ -23,5 +24,5 @@ npm test                                         # here, at the top: tests of al
 
 Deploy and install: see each app's README (`npm run deploy`, or `npm run setup` for a company's own copy).
 
-Formerly: Systems = *Census* (`Assets`), Projects = *PM Planner* (`PMplanner`), Teams = *Team Planner Relay* (`Relay`).
+Formerly: Systems = *Census* (`Assets`), Projects = *PM Planner* (`PMplanner`), Teams = *Team Planner Relay* (`Relay`), Time = *Time tracking (charged)* (`TimeTracking`).
 Module keys, storage keys and issue properties kept their old names, so installed copies keep their data.

@@ -3,7 +3,7 @@ modules:
     - key: time-tracking-charged
       name: Time tracking (charged)
       description: Original estimate, time spent, remaining and charged time, with its own worklogs.
-      icon: https://raw.githubusercontent.com/corpusculus/jira-charged-time-tracking/main/assets/icon-128.png
+      icon: https://raw.githubusercontent.com/corpusculus/delivery-hub/main/apps/time/assets/icon-128.png
       type: object
       resolver:
         function: resolver
@@ -51,8 +51,8 @@ modules:
         function: resolver
   jira:globalPage:
     - key: charged-report
-      title: Charged hours report
-      icon: https://raw.githubusercontent.com/corpusculus/jira-charged-time-tracking/main/assets/icon-128.png
+      title: Delivery Hub Time
+      icon: https://raw.githubusercontent.com/corpusculus/delivery-hub/main/apps/time/assets/icon-128.png
       resource: report
       render: native
       resolver:

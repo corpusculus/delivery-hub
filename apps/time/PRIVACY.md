@@ -2,7 +2,7 @@
 
 *Last updated: 2026-11-27*
 
-This policy covers the Jira Cloud app **Time tracking (charged)** ("the app").
+This policy covers the Jira Cloud app **Delivery Hub Time** (formerly *Time tracking (charged)*) ("the app").
 
 ## What the app stores
 
@@ -38,4 +38,4 @@ A worklog is kept until someone deletes it or the app is uninstalled. After an u
 
 ## Contact
 
-Questions or requests: [open an issue on GitHub](https://github.com/corpusculus/jira-charged-time-tracking/issues).
+Questions or requests: [open an issue on GitHub](https://github.com/corpusculus/delivery-hub/issues).

@@ -61,4 +61,4 @@ https://www.atlassian.com/legal/privacy-policy
 
 ## Contact
 
-Questions or requests: open an issue at https://github.com/corpusculus/team-planner-relay/issues
+Questions or requests: open an issue at https://github.com/corpusculus/delivery-hub/issues

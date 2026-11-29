@@ -28,7 +28,7 @@ For a Jira admin installing it on their own site. You need a site admin account 
 and the Forge CLI (`npm install -g @forge/cli`). Then:
 
 ```sh
-git clone https://github.com/corpusculus/pm-planner.git && cd pm-planner
+git clone https://github.com/corpusculus/delivery-hub.git && cd delivery-hub/apps/projects
 npm install
 npm run setup -- --site acme.atlassian.net
 ```

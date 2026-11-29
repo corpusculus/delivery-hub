@@ -54,7 +54,7 @@ Tasks from other tools (Bugzilla, a Jira Server) come in through Jira: a sync sc
 
 ## Support and privacy
 
-- Support: https://github.com/corpusculus/team-planner-relay/issues
+- Support: https://github.com/corpusculus/delivery-hub/issues
 - Privacy policy: [PRIVACY.md](PRIVACY.md)
 
 ## License

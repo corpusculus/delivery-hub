@@ -80,7 +80,7 @@ A sandbox or test site is a good first stop.
 
 ## Support and privacy
 
-Questions and bug reports: https://github.com/corpusculus/team-planner-relay/issues. Privacy policy: https://github.com/corpusculus/team-planner-relay/blob/main/PRIVACY.md
+Questions and bug reports: https://github.com/corpusculus/delivery-hub/issues. Privacy policy: https://github.com/corpusculus/delivery-hub/blob/main/apps/teams/PRIVACY.md
 
 ## Removing it
 

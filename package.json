@@ -1,8 +1,8 @@
 {
   "name": "delivery-hub",
   "private": true,
-  "description": "Delivery Hub: three Jira Cloud apps (Systems, Projects, Teams). Each app lives in apps/<name> with its own package.json.",
+  "description": "Delivery Hub: four Jira Cloud apps (Systems, Projects, Teams, Time). Each app lives in apps/<name> with its own package.json.",
   "scripts": {
-    "test": "npm test --prefix apps/systems && npm test --prefix apps/projects && npm test --prefix apps/teams"
+    "test": "npm test --prefix apps/systems && npm test --prefix apps/projects && npm test --prefix apps/teams && npm test --prefix apps/time"
   }
 }
