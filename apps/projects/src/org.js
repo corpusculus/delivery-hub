@@ -95,7 +95,11 @@ export function createOrg({ store, jira }) {
       if (!b || !/^[\w:.-]+$/.test(String(b.resource ?? '')) || !isIso(b.from) || !isIso(b.to) || b.to < b.from || !(b.units > 0 && b.units <= 100)) throw new UserError('A booking needs a resource, dates and units from 1 to 100%.');
       const list = await L.get('org:bookings');
       const entry = { id: Date.now().toString(36), resource: String(b.resource), project: text(b.project, 40), from: b.from, to: b.to, units: b.units, note: text(b.note, 500), by: ctx.accountId, at: new Date().toISOString(), status: 'requested' };
-      await L.set('org:bookings', [...list, entry].slice(-3000));
+      // Past 3,000, the oldest finished, rejected or withdrawn bookings make room: requested and approved ones still in effect stay.
+      const today = new Date().toISOString().slice(0, 10), next = [...list, entry], over = next.length - 3000;
+      const drop = new Set(over > 0 ? next.filter(x => x.to < today || x.status === 'rejected' || x.status === 'cancelled').slice(0, over) : []);
+      if (next.length - drop.size > 3000) throw new UserError('3,000 bookings are requested or in effect. A resource manager can reject or cancel some first.');
+      await L.set('org:bookings', next.filter(x => !drop.has(x)));
       return { booking: entry };
     },
     /** Resource managers approve, reject or cancel; whoever asked may withdraw (cancel) their own booking. A withdrawn booking stays withdrawn. */

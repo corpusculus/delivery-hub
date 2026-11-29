@@ -441,4 +441,19 @@ describe('booking requests', () => {
     expect(await call('boss', 'decideBooking', { id: a.id, decision: 'approved' })).toMatchObject({ error: expect.stringMatching(/withdrawn/) });
     expect((await call('pm', 'getOrg')).me).toBe('pm');
   });
+  it('makes room past 3,000 bookings by dropping finished, rejected and withdrawn ones, never ones still in effect', async () => {
+    const { service, ctx, store } = setup(), b = (i, status, to = '2099-12-31') => ({ id: 'b' + i, resource: 'u1', project: 'ADMS', from: '2026-01-01', to, units: 10, by: 'pm', at: '2026-01-01T00:00:00.000Z', status });
+    const list = Array.from({ length: 3000 }, (_, i) => b(i, i % 2 ? 'requested' : 'approved'));
+    list[1500] = b(1500, 'rejected'); list[2000] = b(2000, 'approved', '2026-01-31');
+    await store.set('org:bookings', { chunks: 1 }); await store.set('org:bookings:0', list);
+    const ask = () => service.handle('requestBooking', ctx, { booking: { resource: 'u2', from: '2027-01-04', to: '2027-01-08', units: 50 } });
+    await ask();
+    let ids = (await service.handle('getOrg', ctx)).bookings.map(x => x.id);
+    expect(ids).toHaveLength(3000);
+    expect(ids).toContain('b0'); expect(ids).toContain('b2000'); expect(ids).not.toContain('b1500');
+    await ask();
+    ids = (await service.handle('getOrg', ctx)).bookings.map(x => x.id);
+    expect(ids).toHaveLength(3000); expect(ids).not.toContain('b2000');
+    expect(await ask()).toMatchObject({ error: expect.stringMatching(/in effect/) });
+  });
 });
