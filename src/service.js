@@ -7,7 +7,6 @@ import { sampleSettings, sampleState, liveSettings } from './shared/defaults.js'
 import { validateSettings } from './shared/validate.js';
 import { mapIssues, historyFromIssues, mergeTasks, issueFields, projectOf, splitFields, matchValues, ignored } from './shared/jira-map.js';
 import { pastMonths, LOAD_MONTHS } from './shared/capacity.js';
-import { toSlots } from './shared/estimate.js';
 
 const MEMBER_OPS = new Set(['start', 'log', 'deleteLog', 'releasePrivate', 'releaseLeave', 'requestLeave', 'cancelRequest', 'draft']);
 const MEMBER_DRAFTS = new Set(['private', 'leave', 'pause', 'resume', 'estimate', 'finish', 'revise']);
@@ -440,78 +439,6 @@ function createTeamService({ store, jira, today }) {
       } else throw new UserError('Unknown Jira update.');
       await savePlan(next, settings, ctx.today, state.rev);
       return workspace(ctx, undefined, range);
-    },
-
-    /**
-     * A script's push through the web trigger (index.js checks its token; the browser cannot reach it). All or nothing.
-     * Tasks with `id` are the script's own: added, updated or removed. Tasks with `key` re-estimate a planned Jira issue. See docs/PUSH.md.
-     */
-    async push(ctx, { tasks }) {
-      if (!ctx.webhook) throw new UserError('Unknown request.');
-      if (!Array.isArray(tasks) || !tasks.length || tasks.length > 200) throw new UserError('Send 1 to 200 tasks.');
-      const { settings, state } = await load(ctx.today), model = createModel(settings, ctx.today);
-      // Messages name the field, not the value sent, so app logs carry no planning data.
-      const pick = (list, name, what) => {
-        const i = list.findIndex(x => !x.archived && String(x.name ?? x).toLowerCase() === String(name ?? '').trim().toLowerCase());
-        if (i < 0) throw new UserError('unknown ' + what + '.');
-        return i;
-      };
-      const slotOf = iso => { if (!ISO.test(iso) || Number.isNaN(Date.parse(iso))) throw new UserError('start must be YYYY-MM-DD.'); return Math.max(0, model.cal.dayIndex(iso, true) * model.spd); };
-      // The same checks as adding or re-estimating a task in the planner, but the plan is scheduled once, not per task (a 1,000-task plan would time out).
-      const slots = (h, min) => {
-        const n = Number(h), s = Number.isFinite(n) && n >= 0 && n <= 8760 ? toSlots(n, settings.general.slotHours) : -1;
-        if (s < min) throw new UserError(min ? 'hours must be more than 0 and at most 8760.' : 'buffer must be 0 to 8760 hours.');
-        return s;
-      };
-      const next = structuredClone(state), source = x => String(x.source || 'Pushed by script').slice(0, 120);
-      for (const [i, x] of tasks.entries()) {
-        try {
-          let t;
-          if (x?.key != null) {
-            if (x.owner != null || x.name != null || x.remove) throw new UserError('a Jira issue takes only hours, buffer and start; its owner and name come from Jira.');
-            t = next.tasks.find(t => t.key === String(x.key).trim().toUpperCase());
-            if (!t) throw new UserError('this Jira issue is not in the plan. Refresh from Jira, or check its project is connected.');
-          } else {
-            if (!/^[\w.-]{1,40}$/.test(String(x?.id ?? ''))) throw new UserError('id must be 1 to 40 letters, digits, dots, dashes or underscores.');
-            const id = 'ext-' + x.id;
-            t = next.tasks.find(t => t.id === id);
-            if (x.remove) {
-              if (t?.started || t?.history?.length) throw new UserError('work on this task has started; finish it in the planner.');
-              next.tasks = next.tasks.filter(t => t.id !== id);
-              next.fixed = next.fixed.filter(f => f.taskId !== id);
-              continue;
-            }
-            if (!t) {
-              const p = pick(settings.projects, x.project, 'project'), s = pick(settings.systems, x.system, 'system'), ranks = next.tasks.map(t => t.rank);
-              if (!model.projects[p].systems.includes(s)) throw new UserError('nobody on this project covers this system.');
-              t = { id, p, s, type: pick(settings.types, x.type, 'type'), name: '', work: 1, buffer: 0, source: source(x), deps: [], ready: 0,
-                rank: x.urgent ? (ranks.length ? Math.min(...ranks) : 0) - 1 : (ranks.length ? Math.max(...ranks) : 0) + 1 };
-              if (x.hours == null || x.name == null) throw new UserError('a new task needs name and hours.');
-              next.tasks.push(t);
-            }
-            if (x.name != null) { t.name = String(x.name).trim().slice(0, 70); if (!t.name) throw new UserError('name is empty.'); }
-            if (x.owner != null) t.prefer = pick(settings.people, x.owner, 'owner');
-          }
-          if (x.start != null) t.ready = slotOf(x.start);
-          if (x.hours != null) {
-            const n = slots(x.hours, 1);
-            if (n <= model.spent(t)) throw new UserError('hours must cover the work already recorded and at least one more slot.');
-            Object.assign(t, { work: n, buffer: slots(x.buffer ?? 0, 0), manual: true, source: source(x) });
-            delete t.revised;
-          }
-        } catch (e) {
-          if (e instanceof UserError) e.message = 'Task ' + (i + 1) + ': ' + e.message;
-          throw e;
-        }
-      }
-      // As in the planner: a change may not push a prerequisite past an agreed start.
-      const was = model.schedule(state), now = model.schedule(next);
-      if (next.fixed.some(f => now.get(f.taskId)?.late && !was.get(f.taskId)?.late)) throw new UserError('This push would make a task finish after a fixed start that depends on it. Nothing was changed.');
-      logChange(next, 'Script', 'Pushed ' + tasks.length + ' task' + (tasks.length === 1 ? '' : 's'));
-      await savePlan(next, settings, ctx.today, state.rev);
-      const { changes, ops, logs, completed, ...before } = state;
-      await store.set('plan-undo', { rev: state.rev + 1, what: 'Script push', plan: before }).catch(e => console.error('plan-undo', e));
-      return { ok: true, tasks: tasks.length };
     },
 
     async getSettings(ctx) {

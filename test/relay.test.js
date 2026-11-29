@@ -249,27 +249,6 @@ describe('service', () => {
     expect((await svc.handle('apply', ctx('max'), { op: urgent })).code).toBe('stale');
   });
 
-  it('takes script pushes: adds, updates and removes its own tasks, re-estimates Jira issues, all or nothing', async () => {
-    const store = liveStore(), svc = createService({ store, jira: null, today: () => TODAY });
-    const plan = await store.get('plan'); plan.tasks[0] = { ...plan.tasks[0], id: 'jira-1', key: 'WEB-1' }; await store.set('plan', plan);
-    const push = tasks => svc.handle('push', { webhook: true }, { tasks });
-    const task = { id: 'B-7', name: 'Migrate feed', project: 'p0', system: 'integration', type: 'Test integration', hours: 8, owner: 'Ana Silva', start: '2026-12-02' };
-    expect((await svc.handle('push', {}, { tasks: [task] })).error).toMatch(/Unknown request/); // not from the web trigger
-    expect(await push([task, { key: 'web-1', hours: 12, buffer: 4 }])).toEqual({ ok: true, tasks: 2 });
-    let tasks = (await store.get('plan')).tasks;
-    expect(tasks.find(t => t.id === 'ext-B-7')).toMatchObject({ name: 'Migrate feed', p: 0, s: 1, type: 1, work: 2, prefer: 0, source: 'Pushed by script' });
-    expect(tasks.find(t => t.key === 'WEB-1')).toMatchObject({ work: 3, buffer: 1, manual: true });
-    expect(await push([{ ...task, name: 'Migrate feed v2', hours: 16 }])).toEqual({ ok: true, tasks: 1 }); // same id: updated, not added twice
-    tasks = (await store.get('plan')).tasks;
-    expect(tasks.filter(t => t.id === 'ext-B-7')).toMatchObject([{ name: 'Migrate feed v2', work: 4 }]);
-    const before = await store.get('plan');
-    expect((await push([{ id: 'B-8', ...task, id: 'B-8' }, { ...task, id: 'B-9', project: 'Nope' }])).error).toBe('Task 2: unknown project.');
-    expect(await store.get('plan')).toEqual(before); // nothing saved
-    expect((await push([{ key: 'WEB-1', owner: 'Ana Silva' }])).error).toMatch(/only hours/);
-    expect(await push([{ id: 'B-7', remove: true }, { id: 'gone', remove: true }])).toEqual({ ok: true, tasks: 2 });
-    expect((await store.get('plan')).tasks.some(t => t.id === 'ext-B-7')).toBe(false);
-  });
-
   it('only sends a PM what they may see', async () => {
     const svc = createService({ store: liveStore(), jira: null, today: () => TODAY });
     const ws = await svc.handle('getWorkspace', ctx('pia'), {});

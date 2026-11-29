@@ -8,7 +8,6 @@ It was written by a team member as a private, free contribution under the MIT li
 - Adds **Apps → Team Planner Relay**: work queue, team calendar, monthly capacity, project outlook and timesheets, for one or more planning teams.
 - Adds a **Team plan** panel to Jira issues: who the issue is planned for, when, and the project forecast.
 - Adds **Jira settings → Apps → Team Planner Relay settings** (admins only): team members, connected Jira projects, task types and estimation rules.
-- Optional, off until you set a token: a web trigger through which your own script can push tasks and estimates into the plan ([docs/PUSH.md](docs/PUSH.md)). It is the app's only way in from outside Jira, and it only accepts data; it sends nothing back but a fixed status.
 - Until an admin switches it to live mode, it only shows fictional demo data. Nothing is read from Jira in demo mode.
 
 ## Access it asks for
