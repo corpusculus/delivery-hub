@@ -190,7 +190,7 @@ export function createModel(settings, todayIso) {
     const today = cal.isoOfDay(d0), last = cal.isoOfDay(d1);
     for (const e of state.external ?? []) {
       const to = !e.to ? last : e.to < today ? today : e.to, b = Math.min(d1, cal.dayIndex(to));
-      for (let d = d0; d <= b; d++) add(e.who, d, 'other', e.hours / (b - d0 + 1));
+      for (let d = d0; d <= b; d++) add(e.who, d, 'other', e.hours / (cal.dayIndex(to) - d0 + 1)); // only the horizon's share of work due after it
     }
     // Weekdays in the month of an ISO date (holidays included, as capacity() counts them).
     const weekdays = new Map(), daysIn = iso => {

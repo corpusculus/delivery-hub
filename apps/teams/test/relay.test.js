@@ -1175,6 +1175,13 @@ describe('reserved time', () => {
     expect(row(M, state, 0, 0).parts.other).toBeCloseTo(3);
   });
 
+  it('reserves only the share inside the horizon of other Jira work due after it', () => {
+    // Due Fri 3 Dec 2027, workday 264: 10 h over 265 weekdays, of which the 26 weeks keep 130.
+    const { M, state } = setup({}, { external: [{ key: 'OPS-1', who: 1, hours: 10, to: '2027-12-03' }] });
+    expect(row(M, state, 1, 0).parts.other).toBeCloseTo(50 / 265);
+    expect(M.reserve(state).reduce((s, r) => s + r.hours, 0)).toBeCloseTo(1300 / 265);
+  });
+
   it('gives monthly support to the lead, and to the backup while the lead is away', () => {
     // 23 h a month: 23/21 h a day in November (21 weekdays), 1 h a day in December (23). Lead away Mon 30 Nov and Tue 1 Dec.
     const { settings, state } = setup({}, { leave: [{ who: 0, start: 0, len: 4 }] });
