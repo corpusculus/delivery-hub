@@ -225,9 +225,26 @@ export function createModel(settings, todayIso) {
       }
       availableFrom[h.who] = Math.max(availableFrom[h.who], h.end);
     }
+    // Reserved time: whole slots per week, Fridays first, then back through the week; part of a slot carries to the next week.
+    // It keeps clear of the slots a fixed start needs, so agreed dates hold; all other work pauses over it.
+    const held = people.map(() => new Set()), overflow = [], carry = people.map(() => 0), avoid = people.map(() => new Set());
+    for (const f of state.fixed) {
+      const task = state.tasks.find(t => t.id === f.taskId);
+      if (task && !task.started && task.firstStart == null) for (const c of eligible(task)) for (const s of take(c, f.start, duration(task), fridays(c, task))) avoid[c].add(s);
+    }
+    for (const r of state.reserve ?? reserveOf(state)) {
+      const w = r.who;
+      if (!held[w]) continue;
+      const total = r.hours + carry[w];
+      let n = Math.floor(total / slotH + 1e-9);
+      carry[w] = Math.max(0, total - n * slotH);
+      for (let s = (r.week + 1) * weekSlots - 1; s >= r.week * weekSlots && n > 0; s--) if (s >= now && !off(w, s) && !occupied[w].has(s) && !avoid[w].has(s)) { held[w].add(s); n--; }
+      if (n) overflow.push({ who: w, week: r.week, hours: n * slotH });
+    }
+    const skip = (w, t) => { const fri = fridays(w, t); return s => held[w].has(s) || !!fri?.(s); };
     for (const t of state.tasks.filter(t => t.started)) {
-      // A started task is not dropped for time off or private time: it pauses over them and ends later.
-      const { who: w, start } = t.started, fri = fridays(w, t), work = take(w, start, remaining(t), s => away[w].has(s) || !!fri?.(s)), end = work.at(-1) + 1;
+      // A started task is not dropped for time off, private or reserved time: it pauses over them and ends later.
+      const { who: w, start } = t.started, sk = skip(w, t), work = take(w, start, remaining(t), s => away[w].has(s) || sk(s)), end = work.at(-1) + 1;
       for (const d of work) {
         if (occupied[w].has(d)) throw new UserError(who(w).short + ' has a conflict on ' + fmt(d) + ' with ' + t.name + '. Check the recorded work or availability.');
         occupied[w].add(d);
@@ -248,25 +265,12 @@ export function createModel(settings, todayIso) {
       }
       const contacts = eligible(task);
       if (contacts.includes(fixed.preferred)) contacts.sort((a, b) => Number(b === fixed.preferred) - Number(a === fixed.preferred));
-      const w = contacts.find(c => fixed.start >= availableFrom[c] && !off(c, fixed.start) && take(c, fixed.start, duration(task), fridays(c, task)).every(d => !occupied[c].has(d)));
+      const w = contacts.find(c => fixed.start >= availableFrom[c] && !off(c, fixed.start) && take(c, fixed.start, duration(task), skip(c, task)).every(d => !occupied[c].has(d)));
       if (w === undefined) throw new UserError('No qualified contact is available for ' + projects[task.p].name + ' · ' + task.name + ' on its fixed start date, ' + fmt(fixed.start) + '.');
-      const days = take(w, fixed.start, duration(task), fridays(w, task));
+      const days = take(w, fixed.start, duration(task), skip(w, task));
       for (const day of days) occupied[w].add(day);
       reservations.set(task.id, { who: w, start: fixed.start, end: days.at(-1) + 1, at: days });
     }
-    // Reserved time: whole slots per week, Fridays first, then back through the week; part of a slot carries to the next week.
-    // Started and fixed work is already in place; queued tasks pause over these slots.
-    const held = people.map(() => new Set()), overflow = [], carry = people.map(() => 0);
-    for (const r of state.reserve ?? reserveOf(state)) {
-      const w = r.who;
-      if (!held[w]) continue;
-      const total = r.hours + carry[w];
-      let n = Math.floor(total / slotH + 1e-9);
-      carry[w] = Math.max(0, total - n * slotH);
-      for (let s = (r.week + 1) * weekSlots - 1; s >= r.week * weekSlots && n > 0; s--) if (s >= now && !off(w, s) && !occupied[w].has(s)) { held[w].add(s); n--; }
-      if (n) overflow.push({ who: w, week: r.week, hours: n * slotH });
-    }
-    const skip = (w, t) => { const fri = fridays(w, t); return s => held[w].has(s) || !!fri?.(s); };
     const ids = new Set(state.tasks.map(t => t.id)), deps = t => (t.deps ?? []).filter(id => ids.has(id));
     const queue = state.tasks.slice().sort((a, b) => a.rank - b.rank);
     while (queue.length) {

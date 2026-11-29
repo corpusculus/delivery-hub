@@ -50,7 +50,7 @@ Loads go to the lead, then the backup, each up to the target utilization (85%); 
 up to the target healthy, up to 100% stretched, above over. Loads do not move ticket dates. It follows the open what-if.
 
 Reserved time: each person's overhead (setting, hours per week), other Jira work and monthly loads are kept free on the
-calendar as whole slots, Fridays first, from today for 26 weeks. Queued work pauses over it. PMs and members get only the
+calendar as whole slots, Fridays first, from today for 26 weeks. Queued and started work pauses over it; fixed starts keep their date. PMs and members get only the
 hours. Factors marked *No Fridays* (production) are never planned on a Friday.
 
 The Releases page (everyone) shows the Jira versions of the connected projects, coming up and released; the sync script can create them from JFrog artifacts.

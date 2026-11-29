@@ -594,7 +594,7 @@ describe('service', () => {
   });
 
   it('keeps a started task through time off: same start and person, it pauses and ends later', () => {
-    const settings = sampleSettings(), M = createModel(settings, TODAY), state = sampleState(settings), a2 = state.tasks.find(t => t.id === 'a2');
+    const settings = sampleSettings(), M = createModel(settings, TODAY), state = { ...sampleState(settings), reserve: [] }, a2 = state.tasks.find(t => t.id === 'a2'); // reserved time is tested on its own
     expect(M.schedule(state).get('a2')).toEqual({ who: 2, start: 0, end: 8, at: [0, 1, 2, 3, 4, 5, 6, 7] });
     const leave = { kind: 'leave', who: 2, start: 2, len: 4, reason: 'Sick' };
     const urgent = { kind: 'urgent', p: a2.p, s: a2.s, type: 0, name: 'Hotfix', hours: 40, buffer: 0, start: 0 };
@@ -1231,6 +1231,21 @@ describe('reserved time', () => {
     expect(x.at).toHaveLength(10);
     expect(x.at.some(s => plan.reserved[x.who].has(s))).toBe(false);
     expect(x.end).toBeLessThan(2 * M.weekSlots); // finishes in week 1, not months later
+  });
+
+  it('pauses a started task over reserved time, as if it were queued', () => {
+    const { M, state } = setup({ overheadHours: 8 }, { tasks: [task('big', 20)] });
+    const queued = M.schedule(state), started = M.schedule({ ...state, tasks: [task('big', 20, { started: { who: 0, start: 0 } })] });
+    expect(queued.get('big')).toMatchObject({ who: 0, end: 24 }); // Fridays held: 0-7, 10-17, 20-23
+    expect(started.get('big')).toEqual(queued.get('big'));
+    expect(started.overflow).toEqual([]);
+  });
+
+  it('keeps a fixed start on a slot reserved time would otherwise take', () => {
+    const { M, state } = setup({ overheadHours: 8 }, { tasks: [task('f', 2)], fixed: [{ taskId: 'f', start: 9, preferred: 0 }] }); // Friday afternoon
+    const plan = M.schedule(state);
+    expect(plan.get('f')).toMatchObject({ who: 0, start: 9, at: [9, 10] });
+    expect(held(plan, 0, 0, 10)).toEqual([7, 8]);
   });
 
   it('reports a week with more reserved time than free time', () => {

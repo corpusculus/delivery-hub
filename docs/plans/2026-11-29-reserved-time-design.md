@@ -26,8 +26,8 @@ reserved = overhead + other Jira work + monthly support loads.
 
 - Whole slots, per person per week, **Fridays first**, then backwards through the week (Thursday's last slot, …).
 - The fraction that does not fill a slot carries over to the next week (10 h at 4 h slots → 8, 12, 8, 12 …).
-- Planning order: started tasks and fixed starts first; then reserved time in the free slots left; then the queue.
-  Reserved slots are unavailable to queued tasks (like private time). A started task runs across them as it does over private time.
+- Planning order: reserved time first, clear of the slots fixed starts need; then started tasks, fixed starts and the queue.
+  Reserved slots are unavailable to queued and started tasks, which pause over them; fixed starts keep their agreed date.
 - If a week's reserved time exceeds the person's free slots, the whole week is reserved and the team manager sees
   an insight: "<name> has more other work than time in the week of <date>".
 - From today on only; past weeks are not reserved.
