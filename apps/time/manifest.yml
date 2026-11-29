@@ -103,7 +103,7 @@ app:
             type: string
           createdAt:
             type: string
-          jiraWorklogId: # the copy in Jira's own work log; missing on worklogs saved before copies existed
+          jiraWorklogId: # unused; Forge refuses to remove an attribute once deployed (a copy to Jira's work log, since removed)
             type: string
         indexes:
           - name: by-issue

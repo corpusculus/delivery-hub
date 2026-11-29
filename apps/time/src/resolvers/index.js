@@ -6,7 +6,6 @@ import { sumWorklogs, nextRemaining, buildFieldValue, canChangeWorklog } from '.
 
 // Every write is done asApp (worklogs live in app storage, the field value through the app-only field API),
 // so each resolver checks the caller's Jira permissions first with asUser.
-// The one exception: each worklog's copy in Jira's own work log is written asUser, so its author is the person.
 
 const resolver = new Resolver();
 const worklogStore = () => kvs.entity('worklog');
@@ -46,52 +45,6 @@ async function fieldConfig(fieldId, issueId) {
 }
 
 const uniq = (values) => [...new Set(values)];
-
-// --- the copy in Jira's own work log ---
-// Jira's work log is the one source of hours for the SAP timesheet export (Delivery Hub Teams), so every worklog here
-// gets a copy there: worked time by default, charged time if the field context says so. A worklog with
-// jiraWorklogId undefined was saved before copies existed and is never copied; '' means "no copy" (under a minute).
-const copySeconds = (log, cfg) => (cfg.copyToJira === 'charged' ? log.chargedSeconds : log.timeSpentSeconds);
-const copyBody = (log, seconds) => JSON.stringify({
-  timeSpentSeconds: seconds,
-  started: `${log.started}T12:00:00.000+0000`, // noon UTC keeps the day the same in every nearby time zone
-  comment: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: `Delivery Hub Time${log.comment ? `: ${log.comment}` : ''}` }] }] },
-});
-const JSON_HEADERS = { 'Content-Type': 'application/json' };
-const copyFailed = (e, what = 'saved') => new UserError(`Jira did not accept the change to the copy in its own work log, so nothing was ${what}. Check that time tracking is on in Jira. (${e.message.slice(0, 200)})`);
-
-/** Adds, changes or deletes the copy so it matches `log`; returns the copy's id ('' for none). Runs as the user. */
-async function syncCopy(issueId, log, cfg) {
-  const seconds = copySeconds(log, cfg), copyId = log.jiraWorklogId;
-  if (copyId === undefined) return undefined; // saved before copies existed
-  const leave = 'adjustEstimate=leave&notifyUsers=false'; // Jira's own estimate is not this app's to change
-  try {
-    if (copyId && seconds >= 60) {
-      try {
-        await jira(api.asUser(), route`/rest/api/3/issue/${issueId}/worklog/${copyId}?${leave}`, { method: 'PUT', headers: JSON_HEADERS, body: copyBody(log, seconds) });
-        return copyId;
-      } catch (e) {
-        if (!e.message.startsWith('Jira 404')) throw e; // deleted in Jira: add it again below
-      }
-    } else if (copyId) {
-      await removeCopy(issueId, copyId);
-      return '';
-    }
-    if (seconds < 60) return ''; // Jira's work log needs at least a minute
-    const created = await jira(api.asUser(), route`/rest/api/3/issue/${issueId}/worklog?${leave}`, { method: 'POST', headers: JSON_HEADERS, body: copyBody(log, seconds) });
-    return String(created.id);
-  } catch (e) {
-    throw copyFailed(e);
-  }
-}
-
-async function removeCopy(issueId, copyId) {
-  try {
-    await jira(api.asUser(), route`/rest/api/3/issue/${issueId}/worklog/${copyId}?adjustEstimate=leave&notifyUsers=false`, { method: 'DELETE' });
-  } catch (e) {
-    if (!e.message.startsWith('Jira 404')) throw e; // already gone
-  }
-}
 
 // Reads every page of a storage query (a page holds at most 100 rows) as { id, ...worklog }.
 async function queryAll(query) {
@@ -217,19 +170,15 @@ define('logWork', async (p, context) => {
   await requirePermission(issueId, (x) => x.WORK_ON_ISSUES, 'You need the "Work on issues" permission to log work.');
 
   const key = `${issueId}-${fieldId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  const log = {
+  await worklogStore().set(key, {
     issueId, fieldId, authorAccountId: context.accountId, started: date(p.started),
-    timeSpentSeconds, chargedSeconds, comment: comment(p.comment), createdAt: new Date().toISOString(), jiraWorklogId: '',
-  };
-  // The copy first: if Jira refuses it, nothing is saved and the user sees why.
-  log.jiraWorklogId = await syncCopy(issueId, log, await fieldConfig(fieldId, issueId));
+    timeSpentSeconds, chargedSeconds, comment: comment(p.comment), createdAt: new Date().toISOString(),
+  });
   try {
-    await worklogStore().set(key, log);
     return { value: await recalcField(issueId, fieldId, { deltaSpent: timeSpentSeconds, remaining }) };
   } catch (e) {
     // Undo the save: the user sees an error and will retry, which must not store (and bill) the work twice.
     await worklogStore().delete(key);
-    if (log.jiraWorklogId) await removeCopy(issueId, log.jiraWorklogId).catch((x) => console.error('copy not removed', x));
     throw e;
   }
 });
@@ -248,22 +197,18 @@ async function loadOwnWorklog(worklogId, context, action) {
 define('updateWorklog', async (p, context) => {
   const { key, log } = await loadOwnWorklog(p.id, context, 'edit');
   const timeSpentSeconds = seconds(p.timeSpentSeconds, 'Time spent', { min: 60 });
-  const next = {
+  await worklogStore().set(key, {
     ...log,
     started: date(p.started),
     timeSpentSeconds,
     chargedSeconds: seconds(p.chargedSeconds, 'Charged'),
     comment: comment(p.comment),
-  };
-  const copyId = await syncCopy(log.issueId, next, await fieldConfig(log.fieldId, log.issueId));
-  if (copyId !== undefined) next.jiraWorklogId = copyId;
-  await worklogStore().set(key, next);
+  });
   return { value: await recalcField(log.issueId, log.fieldId, { deltaSpent: timeSpentSeconds - log.timeSpentSeconds }) };
 });
 
 define('deleteWorklog', async (p, context) => {
   const { key, log } = await loadOwnWorklog(p.id, context, 'delete');
-  if (log.jiraWorklogId) await removeCopy(log.issueId, log.jiraWorklogId).catch((e) => { throw copyFailed(e, 'deleted'); });
   await worklogStore().delete(key);
   return { value: await recalcField(log.issueId, log.fieldId, { deltaSpent: -log.timeSpentSeconds }) };
 });

@@ -1,29 +1,24 @@
 import React, { useEffect, useState } from 'react';
 import ForgeReconciler, {
-  Button, ButtonGroup, ErrorMessage, Form, FormFooter, FormSection, HelperMessage, Label, LoadingButton, RadioGroup, Textfield, useForm,
+  Button, ButtonGroup, ErrorMessage, Form, FormFooter, FormSection, HelperMessage, Label, LoadingButton, Textfield, useForm,
 } from '@forge/react';
 import { view } from '@forge/bridge';
 import { DEFAULT_CFG } from '../lib/duration.js';
 
-// Per field-context settings: how many hours make "1d" and how many days make "1w", and which time is copied into Jira's own work log.
+// Per field-context settings: how many hours make "1d" and how many days make "1w".
 const ContextConfig = () => {
   const [config, setConfig] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [copyToJira, setCopyToJira] = useState(null);
   const { handleSubmit, register, getFieldId, formState: { errors } } = useForm();
 
   useEffect(() => {
-    view.getContext().then(({ extension }) => {
-      const cfg = { ...DEFAULT_CFG, ...extension.configuration };
-      setConfig(cfg);
-      setCopyToJira(cfg.copyToJira);
-    });
+    view.getContext().then(({ extension }) => setConfig({ ...DEFAULT_CFG, ...extension.configuration }));
   }, []);
 
   const onSubmit = async ({ hoursPerDay, daysPerWeek }) => {
     setIsSaving(true);
     try {
-      await view.submit({ configuration: { hoursPerDay: Number(hoursPerDay), daysPerWeek: Number(daysPerWeek), copyToJira } });
+      await view.submit({ configuration: { hoursPerDay: Number(hoursPerDay), daysPerWeek: Number(daysPerWeek) } });
     } catch (e) {
       console.error(e);
       setIsSaving(false);
@@ -48,17 +43,6 @@ const ContextConfig = () => {
         <Textfield defaultValue={String(config.daysPerWeek)} {...register('daysPerWeek', between(1, 7))} />
         {errors.daysPerWeek && <ErrorMessage>{errors.daysPerWeek.message}</ErrorMessage>}
         <HelperMessage>Used to read and show "1d" and "1w" in this field.</HelperMessage>
-        <Label labelFor="copyToJira">Copy to Jira's work log</Label>
-        <RadioGroup
-          name="copyToJira"
-          value={copyToJira}
-          onChange={(e) => setCopyToJira(e.target.value)}
-          options={[
-            { name: 'copyToJira', value: 'worked', label: 'Worked time (time the person spent)' },
-            { name: 'copyToJira', value: 'charged', label: 'Charged time (when worked time includes waiting for the customer)' },
-          ]}
-        />
-        <HelperMessage>Every worklog gets a copy in Jira's own work log, which the SAP export reads. Applies to worklogs saved or edited from now on.</HelperMessage>
       </FormSection>
       <FormFooter align="start">
         <ButtonGroup>
