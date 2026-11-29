@@ -31,7 +31,7 @@ Jira administrator's and security team's call (admins can restrict API tokens).
 
 **In Jira Cloud (a Jira administrator, once):**
 1. A **sync account**, e.g. `sync-bot@yourcompany`, with an [API token](https://id.atlassian.com/manage-profile/security/api-tokens). It needs to create and edit issues in the target project and edit the sync issues.
-2. One **sync issue** per tool in your internal project, e.g. `INT-9 Bugzilla sync` and `INT-10 Jira Server sync`. The script records each run on it. Leave it open.
+2. One **sync issue** per tool in your internal project, e.g. `INT-9 Bugzilla sync` and `INT-10 Jira Server sync`. The script records each run on it. Move it to Done: Relay reads it in any status, and an open one in a connected project would be planned as work.
 3. The target project (e.g. `CLD`) is connected in Relay settings → Projects, and its work type is mapped under Task types, so the copied issues get planned.
 
 **In Relay (Settings → Other tools):** add each tool: name, label (`from-bugzilla`), sync issue (`INT-9`), and how often the script runs.

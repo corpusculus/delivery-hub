@@ -17,7 +17,7 @@ const api = async (method, path, body) => {
 };
 let failed = 0;
 const check = async (what, fn) => {
-  try { const said = await fn(); console.log('✓ ' + what + (said ? ': ' + said : '')); return true; }
+  try { const said = await fn(); console.log('✓ ' + what + (said && typeof said !== 'object' ? ': ' + said : '')); return true; } // Jira's own replies are not worth printing
   catch (e) { failed++; console.log('✗ ' + what + ': ' + e.message); return false; }
 };
 
