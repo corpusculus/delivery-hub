@@ -147,6 +147,11 @@ describe('import', () => {
     ]);
     expect(diffServers(after, after)).toEqual([]);
   });
+  it('matches server names without case, in a report and against the last one', () => {
+    const r = readReport('Server;Product;Version\nALP-APP-01;Component B;3.8\nalp-app-01;CompA-Srv;4.2\n', LONG, PRODUCTS, 'Alpha');
+    expect(r.systems[0].servers).toEqual([{ name: 'ALP-APP-01', site: '', os: '', products: { 'Component B': '3.8', 'Component A': '4.2' } }]);
+    expect(diffServers([{ name: 'ALP-APP-01', products: { A: '1.0' } }], [{ name: 'alp-app-01', products: { A: '1.0' } }])).toEqual([]);
+  });
 });
 
 describe('validation', () => {

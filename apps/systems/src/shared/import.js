@@ -50,9 +50,9 @@ export function readReport(text, profile, products, fallbackSystem = '') {
   for (const r of rows) {
     const sys = clip(cols.system >= 0 ? r[cols.system] : fallbackSystem, 100), server = clip(r[cols.server], 100);
     if (!sys || !server) { skipped++; continue; }
-    // Names match without case elsewhere, so "Alpha" and "ALPHA" are one system; the first spelling names it.
-    const servers = (systems.get(sys.toLowerCase()) ?? systems.set(sys.toLowerCase(), { name: sys, servers: new Map() }).get(sys.toLowerCase())).servers;
-    const s = servers.get(server) ?? servers.set(server, { name: server, site: '', os: '', products: {} }).get(server);
+    // Names match without case elsewhere, so "Alpha" and "ALPHA" are one system (and servers likewise); the first spelling names it.
+    const servers = (systems.get(sys.toLowerCase()) ?? systems.set(sys.toLowerCase(), { name: sys, servers: new Map() }).get(sys.toLowerCase())).servers, key = server.toLowerCase();
+    const s = servers.get(key) ?? servers.set(key, { name: server, site: '', os: '', products: {} }).get(key);
     if (cols.site >= 0) s.site ||= clip(r[cols.site], 60);
     if (cols.os >= 0) s.os ||= clip(r[cols.os], 100);
     const found = long ? [[clip(r[cols.product], 200), null, r[cols.version]]] : productCols.map(c => [c.h, c.tracked, r[c.i]]);
@@ -74,11 +74,11 @@ export function readReport(text, profile, products, fallbackSystem = '') {
   };
 }
 
-/** Change records from the last snapshot to a new one. A server missing from the new report is removed. */
+/** Change records from the last snapshot to a new one. A server missing from the new report is removed. Names match without case. */
 export function diffServers(before = [], after = []) {
-  const out = [], old = new Map(before.map(s => [s.name, s])), now = new Set(after.map(s => s.name));
+  const out = [], old = new Map(before.map(s => [s.name.toLowerCase(), s])), now = new Set(after.map(s => s.name.toLowerCase()));
   for (const s of after) {
-    const o = old.get(s.name);
+    const o = old.get(s.name.toLowerCase());
     if (!o) out.push({ kind: 'server-added', server: s.name });
     const from = o?.products ?? {};
     for (const product of new Set([...Object.keys(from), ...Object.keys(s.products)])) {
@@ -87,6 +87,6 @@ export function diffServers(before = [], after = []) {
       out.push({ kind: a === undefined ? 'product-added' : b === undefined ? 'product-removed' : 'version-changed', server: s.name, product, ...(a !== undefined && { from: a }), ...(b !== undefined && { to: b }) });
     }
   }
-  for (const o of before) if (!now.has(o.name)) out.push({ kind: 'server-removed', server: o.name });
+  for (const o of before) if (!now.has(o.name.toLowerCase())) out.push({ kind: 'server-removed', server: o.name });
   return out;
 }
