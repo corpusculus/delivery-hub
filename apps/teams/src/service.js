@@ -163,18 +163,18 @@ function createTeamService({ store, jira, today }) {
     return { logs: out, warning };
   }
 
-  /** Add, change or delete a Jira work log as the caller. Returns the date the entry is now on. */
+  /** Add, change or delete a Jira work log as the caller. Returns { date } the entry is now on, and a `warning` when a moved entry's old work log stayed. */
   async function writeWorklog(settings, state, op) {
     if (op.kind === 'deleteLog') {
       if (!/^\d+$/.test(String(op.issue)) || !/^\d+$/.test(String(op.id))) throw new UserError('This time entry is not valid. Reload and try again.');
       await jira.deleteWorklog(String(op.issue), String(op.id));
-      return op.date;
+      return { date: op.date };
     }
     const e = op.entry ?? {}, minutes = Number(e.minutes), date = String(e.date ?? ''), note = String(e.note ?? '').trim().slice(0, 400);
     if (!ISO.test(date)) throw new UserError('Choose a date.');
     if (!Number.isInteger(minutes) || minutes <= 0 || minutes > 1440) throw new UserError('Enter a duration of up to 24 hours.');
-    const absence = absenceOf(e.task), task = e.task && absence == null ? state.tasks.find(t => t.id === e.task && t.key) : null;
-    const issue = absence != null ? absenceIssue(settings.general, absence) : e.task ? task?.key : settings.general.internalIssue;
+    const issueOf = task => (absenceOf(task) != null ? absenceIssue(settings.general, absenceOf(task)) : task ? state.tasks.find(t => t.id === task && t.key)?.key : settings.general.internalIssue);
+    const absence = absenceOf(e.task), issue = issueOf(e.task);
     if (!issue) throw new UserError(absence != null ? 'Ask an admin to set the Jira issues for time off in Delivery Hub Teams settings.' : e.task ? 'Time can only be logged on Jira issues.' : 'Ask an admin to set an internal-work issue in Delivery Hub Teams settings.');
     // Noon UTC keeps the work log on the chosen day in every time zone a team is likely to be in.
     const body = { timeSpentSeconds: minutes * 60, started: date + 'T12:00:00.000+0000', ...(note ? { comment: adf(note) } : {}) };
@@ -183,9 +183,13 @@ function createTeamService({ store, jira, today }) {
     if (e.id && e.issue && sameIssue) await jira.updateWorklog(String(e.issue), String(e.id), body);
     else {
       await jira.addWorklog(issue, body);
-      if (e.id && e.issue) await jira.deleteWorklog(String(e.issue), String(e.id)); // moved to another issue
+      // Moved to another issue. The new work log is in: a failed delete must not fail the save, or every retry adds another.
+      if (e.id && e.issue) try { await jira.deleteWorklog(String(e.issue), String(e.id)); } catch (err) {
+        console.error('deleteWorklog', e.issue, err);
+        return { date, warning: 'Logged on ' + issue + '; the old entry on ' + (issueOf(e.prevTask) || e.issue) + ' could not be removed. Delete it in Jira.' };
+      }
     }
-    return date;
+    return { date };
   }
 
   /** Timesheet entries in a date range: Jira work logs in live mode, app storage in the demo. Returns { logs, warning }. */
@@ -404,7 +408,7 @@ function createTeamService({ store, jira, today }) {
       authorize(me, op, model, state, settings);
 
       if (op.kind === 'log' || op.kind === 'deleteLog') {
-        if (liveTime(settings)) return workspace(ctx, demo, weekOf(await writeWorklog(settings, state, op)));
+        if (liveTime(settings)) { const { date, warning } = await writeWorklog(settings, state, op); return { ...(await workspace(ctx, demo, weekOf(date))), ...(warning ? { warning } : {}) }; }
         // Demo: entries live in month keys and never rewrite the plan. New entries carry a client-made id, so a retry overwrites.
         const e = op.entry ?? {};
         const months = [...new Set([op.kind === 'log' ? e.date : op.date, e.prevDate].filter(Boolean).map(monthOf))];

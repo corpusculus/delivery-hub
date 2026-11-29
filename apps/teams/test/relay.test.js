@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createModel, normalize, applyLogOp, slotCounts, dateStatus } from '../src/shared/model.js';
+import { createModel, normalize, applyLogOp, slotCounts, dateStatus, UserError } from '../src/shared/model.js';
 import { estimate, percentile } from '../src/shared/estimate.js';
 import { sampleSettings, sampleState, liveSettings, GENERAL } from '../src/shared/defaults.js';
 import { mapIssues, mergeTasks, matchType, historyFromIssues, projectOf, issueFields, workTypeOf, assignWorkType, issueFactors } from '../src/shared/jira-map.js';
@@ -411,6 +411,19 @@ describe('service', () => {
     expect(calls[1].slice(0, 3)).toEqual(['update', '100', '9']);
     expect((await svc.handle('apply', ctx('ana'), { op: { kind: 'log', entry: { task: 't1', date: '2026-11-25', minutes: 30 } } })).error).toMatch(/Jira issues/);
     expect((await svc.handle('apply', ctx('ana'), { op: { kind: 'log', entry: { task: '', date: '2026-11-25', minutes: 30 } } })).error).toMatch(/internal-work issue/);
+  });
+
+  it('keeps a moved time entry and warns when the old one cannot be removed, so a retry does not log it twice', async () => {
+    const store = await jiraStore(), plan = await store.get('plan'), calls = [];
+    plan.tasks[1] = { ...plan.tasks[1], p: 0, id: 'jira-101', key: 'PA-2' };
+    await store.set('plan', plan);
+    const jira = { search: async () => ({ issues: [], isLast: true }), worklogs: async () => [],
+      addWorklog: async (...a) => calls.push(['add', ...a]), deleteWorklog: async () => { throw new UserError('Jira refused access (HTTP 403).'); } };
+    const res = await createService({ store, jira, today: () => TODAY }).handle('apply', ctx('ana'), { op: { kind: 'log', entry: { id: '9', issue: '100', task: 'jira-101', prevTask: 'jira-100', date: '2026-11-25', minutes: 30 } } });
+    expect(res.error).toBeUndefined();
+    expect(res.warning).toBe('Logged on PA-2; the old entry on PA-1 could not be removed. Delete it in Jira.');
+    expect(res.state).toBeTruthy();
+    expect(calls.map(c => c.slice(0, 2))).toEqual([['add', 'PA-2']]);
   });
 
   it('refreshes every 5 minutes only when Jira changed, and at least hourly', async () => {
