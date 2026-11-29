@@ -436,7 +436,7 @@ function changeForm(v = {}) {
   }
   if (kind === 'pause' || kind === 'resume') {
     const t = state.tasks.find(t => t.id === v.taskId), x = plan.get(t.id);
-    const field = kind === 'pause' ? '<label class="field">What will unblock this task?<input name="reason" required maxlength="200" value="' + esc(v.reason || '') + '"></label><label class="field">Hours spent since this start<input type="number" min="0" step="' + slotH + '" max="' + (x.end - x.start) * slotH + '" required name="used" value="' + Number(v.used ?? 0) + '"></label><label class="full"><input name="shareReason" type="checkbox" ' + (v.shareReason ? 'checked' : '') + '> Share this blocker with the project manager</label>'
+    const field = kind === 'pause' ? '<label class="field">What will unblock this task?<input name="reason" required maxlength="200" value="' + esc(v.reason || '') + '"></label><label class="field">Hours spent since this start<input type="number" min="0" step="' + slotH + '" max="' + x.at.length * slotH + '" required name="used" value="' + Number(v.used ?? 0) + '"></label><label class="full"><input name="shareReason" type="checkbox" ' + (v.shareReason ? 'checked' : '') + '> Share this blocker with the project manager</label>'
       : selectField('Available to resume from', 'resumeDay', dates.filter(([d]) => d >= t.ready), v.resumeDay ?? Math.max(t.ready, M.now));
     modal(kind === 'pause' ? 'Mark waiting' : 'Resolve blocker', '<p>' + esc(t.name) + '</p><form id="changeForm"><input type="hidden" name="kind" value="' + kind + '"><input type="hidden" name="taskId" value="' + t.id + '"><div class="formgrid">' + field + '</div>' + footer + '</form>');
     return;

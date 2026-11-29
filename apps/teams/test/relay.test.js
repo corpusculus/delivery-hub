@@ -1241,6 +1241,17 @@ describe('reserved time', () => {
     expect(() => createModel(settings, '2026-11-30').schedule(state)).toThrow(/has no working time/);
   });
 
+  it('marks started work waiting when it paused over private time, recording the slots actually worked', () => {
+    // Started Monday morning, private time Tuesday morning (slot 2): 12 h spent are slots 0, 1 and 3.
+    const { M, state } = setup({}, { privateTime: [{ id: 'pt', who: 0, start: 2, len: 1, name: 'Dentist' }], tasks: [task('w', 6, { started: { who: 0, start: 0 } })] });
+    const pause = v => M.applyOp(state, { kind: 'draft', v: { kind: 'pause', taskId: 'w', reason: 'Vendor', ...v } }, { person: 0 }).next.tasks[0];
+    const t = pause({ used: 12 });
+    expect(t.history).toEqual([{ who: 0, start: 0, end: 2 }, { who: 0, start: 3, end: 4 }]);
+    expect(t).toMatchObject({ ready: 4, firstStart: 0, wait: { who: 0, reason: 'Vendor' } });
+    expect(pause({ used: 0 })).toMatchObject({ history: [], ready: 0 });
+    expect(() => pause({ used: 28 })).toThrow(/hours already spent/); // more than the 24 h planned
+  });
+
   it('lets someone who works only Fridays do production work on them', () => {
     const { settings, state } = setup({}, { leave: [{ who: 0, start: 0, len: 20 }], tasks: [task('p', 2, { factors: ['prod'] })] });
     settings.people[1].days = [4];

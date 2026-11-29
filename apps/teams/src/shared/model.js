@@ -352,11 +352,12 @@ export function createModel(settings, todayIso) {
     };
     if (v.kind === 'pause') {
       const t = task(v.taskId), x = plan.get(t.id), used = slotsOf(v.used), reason = text(v.reason, 200);
-      if (!t.started || t.actual != null || !reason || used > x.end - x.start) throw new UserError('Enter the blocker and the hours already spent in this assignment.');
+      if (!t.started || t.actual != null || !reason || used > x.at.length) throw new UserError('Enter the blocker and the hours already spent in this assignment.');
       t.firstStart ??= x.start;
       t.history ??= [];
-      if (used) t.history.push({ who: x.who, start: x.start, end: x.start + used });
-      t.ready = x.start + used;
+      // The slots worked are the first planned ones: the work paused over time off, private and reserved time, so record each run.
+      for (const s of x.at.slice(0, used)) t.history.at(-1)?.end === s && t.history.at(-1).who === x.who ? t.history.at(-1).end++ : t.history.push({ who: x.who, start: s, end: s + 1 });
+      t.ready = used ? x.at[used - 1] + 1 : x.start;
       t.wait = { who: x.who, reason, shared: !!v.shareReason };
       delete t.started;
       t.revised = Math.max(effectiveWork(t), spent(t) + 1);
