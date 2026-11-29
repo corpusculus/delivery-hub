@@ -5,7 +5,7 @@
 // A prefix before the first digit ("v5.2", "Release 5.2") is not part of the version.
 const parts = v => String(v).toLowerCase().replace(/^\D+(?=\d)/, '').match(/\d+|[a-z]+/g) ?? [];
 const isNum = p => /^\d/.test(p);
-const isPre = p => /^(a|alpha|b|beta|rc|cr|pre|preview|dev|snapshot|m|milestone|ea)$/.test(p);
+const isPre = p => /^(alpha|beta|rc|cr|pre|preview|dev|snapshot|milestone|ea)$/.test(p); // not bare a, b, m: OpenSSL 1.1.1b is a patch
 export const isPreRelease = v => parts(v).some(isPre);
 
 export function compareVersions(a, b) {

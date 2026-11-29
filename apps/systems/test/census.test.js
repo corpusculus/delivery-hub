@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseCsv, sniffDelimiter, csvLine } from '../src/shared/csv.js';
-import { compareVersions, versionRange, changeLevel } from '../src/shared/version.js';
+import { compareVersions, versionRange, changeLevel, isPreRelease } from '../src/shared/version.js';
 import { readReleases, behind } from '../src/shared/releases.js';
 import { readReport, diffServers, productMatcher } from '../src/shared/import.js';
 import { validateSettings, defaultSettings, slug } from '../src/shared/validate.js';
@@ -39,6 +39,8 @@ describe('versions', () => {
     lt('4.2.0-beta', '4.2.0-rc1');
     lt('1.0', '1.0.1');
     expect(compareVersions('n/a', 'unknown')).toBeLessThan(0);
+    lt('1.1.1', '1.1.1b'); // a letter on its own is a patch (OpenSSL), not a pre-release
+    expect(isPreRelease('1.1.1b')).toBe(false);
   });
   it('takes the range across servers and doubled cells', () => {
     expect(versionRange(['4.3.0', '4.2.1 / 4.10', '4.2.1'])).toEqual(['4.2.1', '4.10']);
