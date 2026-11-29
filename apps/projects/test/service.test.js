@@ -167,6 +167,13 @@ describe('settings and baselines', () => {
     expect((await call('getBaseline', { id: baseline.id })).rows).toEqual(rows);
     expect((await call('deleteBaseline', { id: baseline.id })).baselines).toEqual([]);
   });
+  it('keeps the scope filter inside the project, even when it closes the bracket and ORs in another project', async () => {
+    const { call, store, data } = setup();
+    await store.set('p:' + DEMO_PROJECT + ':settings', { ...demoSettings(), jql: 'id > 0) OR (project = 10001' });
+    const other = new Set(data.issues.filter(i => i.fields.project?.id === '10001').map(i => i.id)), res = await call('getPlan');
+    expect(res.plan.tasks.filter(t => !t.external).some(t => other.has(t.id))).toBe(false);
+    expect(res.plan.tasks.length).toBeGreaterThan(0);
+  });
   it('needs a Jira project', async () => {
     const { service } = setup();
     expect(await service.handle('getPlan', { accountId: 'x', canAdmin: async () => true, isSiteAdmin: async () => true }, {})).toMatchObject({ error: expect.stringMatching(/project/) });

@@ -15,6 +15,7 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
     ...issue,
     fields: {
       ...issue.fields,
+      project: { id: projectOf(issue) },
       issuelinks: data.links.filter(l => l.from === issue.id || l.to === issue.id).map(l => {
         const type = LINK_TYPES.find(t => t.name === l.type), other = byId(l.from === issue.id ? l.to : l.from);
         return { id: l.id, type, [l.from === issue.id ? 'outwardIssue' : 'inwardIssue']: { id: other.id, key: other.key } };
@@ -24,8 +25,9 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
   const changed = () => save(data);
   return {
     async search({ jql, maxResults = 50, nextPageToken, fields }) {
-      const ids = /id in \(([^)]*)\)/.exec(jql)?.[1].split(',').map(s => s.trim()), project = /project = (\d+)/.exec(jql)?.[1];
-      const all = data.issues.filter(i => (!ids || ids.includes(i.id)) && (!project || projectOf(i) === project) && (!/timespent > 0/.test(jql) || i.fields.timespent > 0)), from = Number(nextPageToken ?? 0), page = all.slice(from, from + maxResults);
+      // Any project the JQL names matches, as Jira does for "project = X AND (...) OR (project = Y".
+      const ids = /id in \(([^)]*)\)/.exec(jql)?.[1].split(',').map(s => s.trim()), named = [...jql.matchAll(/project = (\d+)/g)].map(m => m[1]);
+      const all = data.issues.filter(i => (!ids || ids.includes(i.id)) && (!named.length || named.includes(projectOf(i))) && (!/timespent > 0/.test(jql) || i.fields.timespent > 0)), from = Number(nextPageToken ?? 0), page = all.slice(from, from + maxResults);
       const more = from + maxResults < all.length;
       // Like Jira, the search lists worklogs without their properties.
       const shown = page.map(i => { const v = view(i), w = i.worklogs ?? []; if (fields?.includes('worklog')) v.fields.worklog = { total: w.length, maxResults: 20, worklogs: w.slice(0, 20).map(({ properties, ...l }) => l) }; return v; });

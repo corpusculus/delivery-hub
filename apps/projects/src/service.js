@@ -110,7 +110,8 @@ export function createService({ store, jira, appJira = jira }) {
     let nextPageToken;
     do {
       const page = await jira.search({ jql, fields: issueFields(settings), properties: [PROPERTY], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
-      issues.push(...(page.issues ?? []));
+      // The scope filter is free JQL: "x) OR (project = Y" would pull in another project's issues, which a save or sync then rewrites.
+      issues.push(...(page.issues ?? []).filter(i => String(i.fields?.project?.id) === String(ctx.projectId)));
       nextPageToken = page.isLast === false || page.nextPageToken ? page.nextPageToken : undefined;
     } while (nextPageToken && issues.length < MAX_ISSUES);
     return { issues: issues.slice(0, MAX_ISSUES), truncated: issues.length >= MAX_ISSUES && !!nextPageToken };

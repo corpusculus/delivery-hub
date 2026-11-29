@@ -25,7 +25,7 @@ function trusted(p) {
 const linkDetail = extra => ({ type: LINK_TYPES.includes(extra?.type) ? extra.type : 'FS', lag: finiteOr(extra?.lag, 0) });
 
 /** Jira fields the planner reads. */
-export const issueFields = settings => ['summary', 'status', 'assignee', 'parent', 'duedate', 'issuetype', 'timeoriginalestimate', 'timespent', 'issuelinks', 'labels', 'resolutiondate', 'components', 'fixVersions', 'priority', 'created', ...(settings.startField ? [settings.startField] : [])];
+export const issueFields = settings => ['project', 'summary', 'status', 'assignee', 'parent', 'duedate', 'issuetype', 'timeoriginalestimate', 'timespent', 'issuelinks', 'labels', 'resolutiondate', 'components', 'fixVersions', 'priority', 'created', ...(settings.startField ? [settings.startField] : [])];
 /** Planning fields kept in the issue property besides the basics. */
 const EXTRA = ['constraint', 'taskType', 'effortDriven', 'work', 'assignments', 'splits', 'levelDelay', 'costs', 'budget', 'priority', 'gate', 'range'];
 /** Labels that make an issue a RAID item or change request instead of a scheduled task. */
