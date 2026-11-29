@@ -917,6 +917,17 @@ describe('service', () => {
     expect((await store.get('plan')).loadHistory).toMatchObject({ from: '2026-09-01', to: '2026-11-30', hours: { 0: 6 } });
   });
 
+  it('marks the monthly load measurement as tried before it runs, so a timeout waits a day too', async () => {
+    const store = await jiraStore(), st = await store.get('settings');
+    st.projects[0].load = 'auto';
+    await store.set('settings', st);
+    const marks = [];
+    const jira = { search: async ({ jql }) => { if (jql.includes('worklogDate')) marks.push(await store.get('loads-failed')); return { issues: [], isLast: true }; }, worklogs: async () => [] };
+    await createService({ store, jira, today: () => TODAY }).autoRefresh(Date.parse('2026-11-26T10:00:00Z'));
+    expect(marks).toEqual([TODAY]); // a function killed here would leave the mark, not retry in 5 minutes
+    expect((await store.get('plan')).loadHistory).toMatchObject({ to: '2026-10-31' });
+  });
+
   it('pages searches up to each limit: 2000 issues for loads, 500 for timesheets, 1000 open issues for a refresh', async () => {
     const store = await jiraStore(), st = await store.get('settings');
     st.projects[0].load = 'auto';

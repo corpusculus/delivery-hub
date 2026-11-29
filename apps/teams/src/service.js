@@ -2,7 +2,7 @@
 // Storage keys: 'settings', 'plan' (tasks and planning records), 'history' (finished work, for estimates), 'plan-rev:N' (short-lived save claims),
 // 'releases' (Jira versions of the connected projects, read every 5 minutes), 'sync' (the last runs of scripts that copy other tools into Jira, read every 5 minutes; kept apart so it never races a plan save),
 // 'logs:YYYY-MM' (demo timesheets only — in live mode time is logged as Jira work logs), 'plan-undo' (the plan before the last change),
-// 'loads-failed' (the day the scheduled monthly load measurement last failed, so it retries once a day),
+// 'loads-failed' (the day the scheduled monthly load measurement was last tried, so a failing one retries once a day),
 // 'refresh-failed' ({ at, error } of the last automatic refresh if it failed; {} once a refresh succeeds).
 // Several teams: 'teams' lists them; the first team uses the keys above, team tN the same keys prefixed 'tN:'.
 import { createModel, normalize, emptyState, applyLogOp, leaveMode, absenceOf, absenceIssue, dateStatus, LEAVE_REASONS, UserError, DAY_MS } from './shared/model.js';
@@ -708,8 +708,11 @@ function createTeamService({ store, jira, today }) {
     await readSync(settings).catch(e => console.error('readSync', e));
     await readReleases(settings).catch(e => console.error('readReleases', e));
     // Monthly loads are measured once a month, after it closes; a failing measurement (too many issues, say) is tried again the next day.
-    if (loadsStale(settings, state, day) && (await store.get('loads-failed')) !== day)
-      await saveLoads(settings, (await load(day)).state, day, 'Automatic refresh').catch(async e => { console.error('measureLoads', e); await store.set('loads-failed', day); });
+    // Marked before it runs: a measurement the function timeout kills writes nothing after. A success makes the loads current, so the mark is moot.
+    if (loadsStale(settings, state, day) && (await store.get('loads-failed')) !== day) {
+      await store.set('loads-failed', day);
+      await saveLoads(settings, (await load(day)).state, day, 'Automatic refresh').catch(e => console.error('measureLoads', e));
+    }
     return changed ? { refreshed: true } : { skipped: true };
   }
 

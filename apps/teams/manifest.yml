@@ -29,6 +29,7 @@ modules:
       handler: index.handler
     - key: auto-refresh
       handler: index.autoRefresh
+      timeoutSeconds: 300
 resources:
   - key: planner
     path: dist/planner
