@@ -269,7 +269,7 @@ export function createModel(settings, todayIso) {
       if (w === undefined) throw new UserError('No qualified contact is available for ' + projects[task.p].name + ' · ' + task.name + ' on its fixed start date, ' + fmt(fixed.start) + '.');
       const days = take(w, fixed.start, duration(task), skip(w, task));
       for (const day of days) occupied[w].add(day);
-      reservations.set(task.id, { who: w, start: fixed.start, end: days.at(-1) + 1, at: days });
+      reservations.set(task.id, { who: w, start: days[0], end: days.at(-1) + 1, at: days }); // days[0]: a production start fixed on a Friday (before that was refused) begins Monday
     }
     const ids = new Set(state.tasks.map(t => t.id)), deps = t => (t.deps ?? []).filter(id => ids.has(id));
     const queue = state.tasks.slice().sort((a, b) => a.rank - b.rank);
@@ -498,6 +498,7 @@ export function createModel(settings, todayIso) {
       if (!t || t.started || t.actual != null || startBlocker(state, plan, t)) throw new UserError('This task cannot start yet.');
       const x = plan.get(t.id);
       next.tasks.find(a => a.id === t.id).started = { who: x.who, start: x.start };
+      for (const f of next.fixed) if (f.taskId === t.id) f.start = x.start; // a Friday fixed start (production) began Monday: keep the two equal
       message = 'Started ' + t.name + ' on ' + fmt(x.start) + '.';
     } else if (op.kind === 'releasePrivate') {
       const b = state.privateTime.find(x => x.id === op.id);

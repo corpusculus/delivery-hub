@@ -1152,6 +1152,13 @@ describe('reserved time', () => {
     expect(() => M.applyOp(state, { kind: 'draft', v: { kind: 'timing', taskId: 'p', stamp: '2026-12-04' } }, { person: 0 })).not.toThrow();
   });
 
+  it('starts a production task fixed on a Friday before that was refused on its first planned slot', () => {
+    const { M, state } = setup({}, { tasks: [task('p', 2, { factors: ['prod'] })], fixed: [{ taskId: 'p', start: 8, preferred: 0 }] });
+    expect(M.schedule(state).get('p')).toMatchObject({ who: 0, start: 10, at: [10, 11] }); // Monday
+    const { next } = M.applyOp(state, { kind: 'start', taskId: 'p' }, { person: 0 });
+    expect(M.schedule(next).get('p')).toMatchObject({ start: 10, at: [10, 11] });
+  });
+
   it('marks a task added in Delivery Hub Teams as production', () => {
     const { M, state } = setup();
     const { next } = M.applyOp(state, { kind: 'draft', v: { kind: 'queued', p: 0, s: 0, type: 0, name: 'Patch prod', hours: 8, buffer: 0, start: 0, production: 'on' } }, { person: 0 });
