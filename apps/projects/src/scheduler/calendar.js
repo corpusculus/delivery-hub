@@ -52,8 +52,6 @@ export function createCalendar(cal = DEFAULT_CALENDAR, epochIso) {
     const day = dayAt(w, end);
     return { date: iso(epoch + day * DAY_MS), minute: cal.dayStart + (w - before(day)) };
   }
-  /** Working minute of a wall-clock time (minutes outside the working day are clamped to it). */
-  const fromTime = (d, minute) => { const day = dayOf(d), len = before(day + 1) - before(day); return before(day) + Math.max(0, Math.min(len, minute - cal.dayStart)); };
   const isWorking = d => minutesOn(dayOf(d)) > 0;
   /**
    * End of `d` working minutes of work starting at w, skipping `blocked` dates (e.g. days every assigned resource is absent).
@@ -90,5 +88,5 @@ export function createCalendar(cal = DEFAULT_CALENDAR, epochIso) {
   }
   /** First working minute of a date and the minute after its last. */
   const bounds = d => [before(dayOf(d)), before(dayOf(d) + 1)];
-  return { toWork, toWorkEnd, dateOf, finishDateOf, timeOf, fromTime, isWorking, advance, retreat, days, bounds, dayMinutes: cal.dayMinutes };
+  return { toWork, toWorkEnd, dateOf, finishDateOf, timeOf, isWorking, advance, retreat, days, bounds, dayMinutes: cal.dayMinutes };
 }

@@ -76,6 +76,7 @@ function makeJira(as = () => api.asUser()) {
     linkTypes: async () => (await request(route`/rest/api/3/issueLinkType`)).issueLinkTypes ?? [],
     issueTypes: projectId => request(route`/rest/api/3/issuetype/project?projectId=${projectId}`),
     isSiteAdmin: async () => (await request(route`/rest/api/3/mypermissions?permissions=ADMINISTER`)).permissions?.ADMINISTER?.havePermission === true,
+    groups: async () => ((await request(route`/rest/api/3/myself?expand=groups`)).groups?.items ?? []).map(g => g.name),
     worklogs: async id => { const out = []; for (let at = 0; ; at += 1000) { const r = await request(route`/rest/api/3/issue/${id}/worklog?startAt=${at}&maxResults=1000&expand=properties`); out.push(...(r.worklogs ?? [])); if (at + 1000 >= (r.total ?? 0)) return out; } },
     /** Worklogs by id with their properties, 1000 per request. */
     async worklogsById(ids) {
@@ -89,6 +90,8 @@ function makeJira(as = () => api.asUser()) {
       for (let i = 0; i < keys.length; i += 100) out.push(...((await request(route`/rest/api/3/issue/bulkfetch`, send('POST', { issueIdsOrKeys: keys.slice(i, i + 100), fields: ['project', 'summary'], properties: [PROPERTY] }))).issues ?? []));
       return out;
     },
+    /** Issues by id (at most 100) with these fields and the plan property; ids that do not exist or are hidden are left out. */
+    issuesById: async (ids, fields) => (await request(route`/rest/api/3/issue/bulkfetch`, send('POST', { issueIdsOrKeys: ids, fields, properties: [PROPERTY] }))).issues ?? [],
     addWorklog: (id, body) => request(route`/rest/api/3/issue/${id}/worklog?notifyUsers=false&adjustEstimate=leave`, send('POST', body)),
     updateWorklog: (id, wid, body) => request(route`/rest/api/3/issue/${id}/worklog/${wid}?notifyUsers=false&adjustEstimate=leave`, send('PUT', body)),
     users: query => request(route`/rest/api/3/user/search?query=${query}&maxResults=20`),
@@ -126,7 +129,7 @@ for (const name of service.names)
   resolver.define(name, ({ payload, context }) => {
     // The project comes from Forge's context, never from the browser (the portfolio and gadget read projects through getProjectsData).
     const projectId = context.extension?.project?.id;
-    return service.handle(name, { accountId: context.accountId, projectId, issueId: context.extension?.issue?.id, canAdmin: () => jira.canAdmin(projectId), isSiteAdmin: () => jira.isSiteAdmin() }, payload);
+    return service.handle(name, { accountId: context.accountId, projectId, issueId: context.extension?.issue?.id, canAdmin: () => jira.canAdmin(projectId), isSiteAdmin: () => jira.isSiteAdmin(), groups: () => jira.groups() }, payload);
   });
 
 export const handler = resolver.getDefinitions();

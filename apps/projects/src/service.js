@@ -7,7 +7,7 @@ import { toPlan, toRaid, toExternal, externalLinks, issueFields, PROPERTY, RAID_
 import { DEFAULT_CALENDAR, DAY_MS, createCalendar } from './scheduler/calendar.js';
 import { schedule } from './scheduler/schedule.js';
 import { createOrg, MAX_DOC, bytes } from './org.js';
-import { saveAll } from './save.js';
+import { saveAll, CHUNK } from './save.js';
 import { absenceMap, publishedLoad } from './scheduler/resources.js';
 import { changes, changeCount } from './jira-map.js';
 
@@ -18,7 +18,6 @@ export { UserError };
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v));
 const MAX_ISSUES = 5000, MAX_BASELINES = 11, BASELINE_CHUNK = 2000, MAX_CLOSED = 100;
-const CHUNK = { create: 50, update: 25, link: 50 };
 
 /** Run async jobs on items, a few at a time; returns results in order ({ ok, value } | { ok: false, error }). */
 async function pool(items, n, job) {
@@ -120,15 +119,21 @@ export function createService({ store, jira, appJira = jira }) {
 
   async function searchAll(settings, ctx, and = '') {
     const jql = 'project = ' + ctx.projectId + (settings.jql ? ' AND (' + settings.jql + ')' : '') + and + ' ORDER BY key ASC';
-    const issues = [];
+    // Ids first (Jira lists up to 5,000 a page when only ids are asked for), then the issues, 100 per request and a few requests at a time.
+    const ids = [];
     let nextPageToken;
     do {
-      const page = await jira.search({ jql, fields: issueFields(settings), properties: [PROPERTY], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
-      // The scope filter is free JQL: "x) OR (project = Y" would pull in another project's issues, which a save or sync then rewrites.
-      issues.push(...(page.issues ?? []).filter(i => String(i.fields?.project?.id) === String(ctx.projectId)));
+      const page = await jira.search({ jql, fields: ['id'], maxResults: MAX_ISSUES, ...(nextPageToken ? { nextPageToken } : {}) });
+      ids.push(...(page.issues ?? []).map(i => String(i.id)));
       nextPageToken = page.isLast === false || page.nextPageToken ? page.nextPageToken : undefined;
-    } while (nextPageToken && issues.length < MAX_ISSUES);
-    return { issues: issues.slice(0, MAX_ISSUES), truncated: issues.length >= MAX_ISSUES && !!nextPageToken };
+    } while (nextPageToken && ids.length < MAX_ISSUES);
+    const wanted = ids.slice(0, MAX_ISSUES), read = await pool(Array.from({ length: Math.ceil(wanted.length / 100) }, (_, i) => wanted.slice(i * 100, (i + 1) * 100)), 5, part => jira.issuesById(part, issueFields(settings)));
+    const bad = read.find(r => !r.ok);
+    if (bad) throw new UserError(bad.error);
+    const byId = new Map(read.flatMap(r => r.value).map(i => [String(i.id), i]));
+    // The scope filter is free JQL: "x) OR (project = Y" would pull in another project's issues, which a save or sync then rewrites.
+    const issues = wanted.map(id => byId.get(id)).filter(i => i && String(i.fields?.project?.id) === String(ctx.projectId));
+    return { issues, truncated: ids.length >= MAX_ISSUES && !!nextPageToken };
   }
 
   const api = {
@@ -259,7 +264,8 @@ export function createService({ store, jira, appJira = jira }) {
       await needAdmin(ctx);
       const next = validateSettings(settings ?? {}, await settingsOf(ctx));
       // The Project plan tab's display condition reads this project property; written first so a refusal leaves the settings unchanged.
-      await jira.setProjectProperty(ctx.projectId, 'pmplanner-page', { enabled: next.showPage });
+      // App managers who are not project admins may not write project properties in Jira, so the app writes it for them.
+      await ((await ctx.projectAdmin()) ? jira : appJira).setProjectProperty(ctx.projectId, 'pmplanner-page', { enabled: next.showPage });
       await store.set(key(ctx, 'settings'), next);
       // The background job only visits projects that opted in.
       const synced = (await store.get('sync:projects')) ?? [], id = String(ctx.projectId);
@@ -328,6 +334,9 @@ export function createService({ store, jira, appJira = jira }) {
     async saveSharedViews(ctx, { views }) {
       await needAdmin(ctx);
       if (!Array.isArray(views) || views.length > 30) throw new UserError('Keep at most 30 shared views.');
+      // Formula names become column headers, which the chart renders as HTML.
+      const formulaNames = v => [...(Array.isArray(v?.columns) ? v.columns : []), ...(Array.isArray(v?.formulas) ? v.formulas.map(f => 'f:' + f?.name) : [])].filter(n => String(n).startsWith('f:'));
+      if (!views.every(v => formulaNames(v).every(n => /^f:[\w ]{1,30}$/.test(n)))) throw new UserError('Name formula columns with letters, digits and spaces only.');
       await store.set(key(ctx, 'views'), sized(views, 'The shared views'));
       return { sharedViews: views };
     },
@@ -443,6 +452,7 @@ export function createService({ store, jira, appJira = jira }) {
     },
     /** Issue action "Add to plan": bring an excluded issue back into the plan. */
     async includeIssue(ctx, { id }) {
+      await needSaveRight(ctx);
       await patchProperty(ctx, id, { excluded: undefined });
       return {};
     },
@@ -496,12 +506,13 @@ export function createService({ store, jira, appJira = jira }) {
     return status;
   }
 
-  /** Visit plans that changed since their last sync, or were not synced for a day; stop before `deadline` (ms). */
+  /** Visit plans that changed since their last sync, or were not synced for a day, longest unsynced first; stop before `deadline` (ms). */
   async function syncDue({ deadline = Infinity, now = Date.now() } = {}) {
-    const done = [];
-    for (const id of (await store.get('sync:projects')) ?? []) {
+    const done = [], ids = (await store.get('sync:projects')) ?? [];
+    const lastOf = new Map(await Promise.all(ids.map(async id => [id, (await store.get('p:' + id + ':sync'))?.at ?? ''])));
+    for (const id of [...ids].sort((a, b) => (lastOf.get(a) < lastOf.get(b) ? -1 : 1))) {
       if (Date.now() > deadline) break;
-      const dirty = await store.get('p:' + id + ':dirty'), last = (await store.get('p:' + id + ':sync'))?.at;
+      const dirty = await store.get('p:' + id + ':dirty'), last = lastOf.get(id);
       if (!dirty && last && now - Date.parse(last) < DAY_MS) continue;
       try { done.push({ id, ...(await syncPlan(id, dirty)) }); } catch (e) { console.error('syncPlan', id, e); await store.set('p:' + id + ':sync', { at: new Date().toISOString(), error: e.message }); }
     }
@@ -545,6 +556,9 @@ export function createService({ store, jira, appJira = jira }) {
   /** Resolver entry: errors meant for the user come back as { error, code }; others are logged. */
   async function handle(name, ctx, payload = {}) {
     try {
+      // App managers count as Jira admins and as admins of every project. Each lookup runs at most once per call.
+      const once = fn => { let p; return () => (p ??= fn()); }, manager = once(() => org.isAppManager(ctx)), projectAdmin = once(ctx.canAdmin), siteAdmin = once(ctx.isSiteAdmin);
+      ctx = { ...ctx, projectAdmin, canAdmin: once(async () => (await projectAdmin()) || manager()), isSiteAdmin: once(async () => (await siteAdmin()) || manager()) };
       if (Object.hasOwn(org.api, name)) return await org.api[name](ctx, payload);
       if (name === 'getProjectsData') return await getProjectsData(ctx, payload);
       if (!Object.hasOwn(api, name)) throw new UserError('Unknown request.');

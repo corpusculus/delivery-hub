@@ -74,6 +74,8 @@ modules:
         - avi:jira:deleted:issue
         - avi:jira:created:issuelink
         - avi:jira:deleted:issuelink
+      filter:
+        ignoreSelf: true # the app's own edits (background sync) do not mark a plan changed again
   webtrigger:
     - key: pm-planner-import
       function: import-hook

@@ -61,6 +61,11 @@ export function createOrg({ store, jira }) {
     return { siteAdmin: admin, manageResources: manage, seeCosts: manage || s.finance.includes(me), managePortfolio: admin || s.portfolio.includes(me) };
   };
   const need = async (ctx, what, msg) => { if (!(await roles(ctx))[what]) throw new UserError(msg); };
+  /** App managers have a Jira admin's rights in this app: listed by account id or by Jira group. */
+  const isAppManager = async ctx => {
+    const s = await orgSettings(), groups = s.appManagerGroups ?? [];
+    return (s.appManagers ?? []).includes(ctx.accountId) || (groups.length > 0 && !!ctx.groups && (await ctx.groups()).some(g => groups.includes(g)));
+  };
 
   /** The directory as this caller may see it: rates only for resource managers and finance viewers. */
   async function directory(ctx) {
@@ -71,9 +76,13 @@ export function createOrg({ store, jira }) {
   const api = {
     getOrg: async ctx => ({ ...(await directory(ctx)), settings: (await roles(ctx)).siteAdmin ? await orgSettings() : null, bookings: await L.get('org:bookings'), me: ctx.accountId }),
     async saveOrgSettings(ctx, { settings }) {
-      await need(ctx, 'siteAdmin', 'Only Jira administrators choose resource managers, finance viewers and portfolio managers.');
+      await need(ctx, 'siteAdmin', 'Only Jira administrators and app managers choose who has access.');
       const ids = v => (Array.isArray(v) ? v : []).map(x => text(x, 128)).filter(Boolean).slice(0, 200);
-      const next = { managers: ids(settings?.managers), finance: ids(settings?.finance), portfolio: ids(settings?.portfolio) };
+      // Strict, unlike the lists above: a typo here could silently give or take away full rights.
+      const strict = (v, ok, msg) => { if (v == null) return []; if (!Array.isArray(v) || v.length > 50 || !v.every(x => typeof x === 'string' && ok.test(x.trim()))) throw new UserError(msg); return [...new Set(v.map(x => x.trim()))]; };
+      const next = { managers: ids(settings?.managers), finance: ids(settings?.finance), portfolio: ids(settings?.portfolio),
+        appManagers: strict(settings?.appManagers, /^[\w:-]{1,128}$/, 'App managers are up to 50 Jira account ids.'),
+        appManagerGroups: strict(settings?.appManagerGroups, /^[^\u0000-\u001f]{1,255}$/, 'App manager groups are up to 50 Jira group names.') };
       await store.set('org:settings', next);
       return { settings: next };
     },
@@ -169,5 +178,5 @@ export function createOrg({ store, jira }) {
     }
   });
 
-  return { api, projectApi, directory, roles, lists: L };
+  return { api, projectApi, directory, roles, isAppManager, lists: L };
 }

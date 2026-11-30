@@ -49,7 +49,8 @@ export function toPlan(issues, settings) {
   const tasks = issues.map(issue => {
     const f = issue.fields ?? {}, p = props.get(String(issue.id));
     const start = isoOrNull(f[settings.startField]), due = isoOrNull(f.duedate);
-    // Issues not planned yet keep the dates they have in Jira: their start as "no earlier than", the span as duration.
+    // Issues not planned yet keep the dates they have in Jira: their start as "no earlier than", the span as duration;
+    // a due date alone as "finish no earlier than".
     const guess = f.timeoriginalestimate > 0 ? Math.round(f.timeoriginalestimate / 60)
       : start && due && due >= start ? cal.toWorkEnd(due) - cal.toWork(start) : settings.calendar.dayMinutes;
     const parent = p ? p.parent ?? null : f.parent?.id != null && ids.has(String(f.parent.id)) ? String(f.parent.id) : null;
@@ -63,6 +64,7 @@ export function toPlan(issues, settings) {
       estimate: f.timeoriginalestimate > 0 ? Math.round(f.timeoriginalestimate / 60) : 0, spent: f.timespent > 0 ? Math.round(f.timespent / 60) : 0,
       labels: f.labels ?? [], components: (f.components ?? []).map(c => c.name), versions: (f.fixVersions ?? []).map(v => v.name), jiraPriority: f.priority?.name ?? '',
       resolved: f.resolutiondate ? String(f.resolutiondate).slice(0, 10) : null, created: f.created ? String(f.created).slice(0, 10) : null,
+      ...(!p && !start && due ? { constraint: { type: 'FNET', date: due } } : {}),
       ...Object.fromEntries(EXTRA.filter(k => p?.[k] !== undefined).map(k => [k, p[k]])),
       jira: { start, due, summary: f.summary ?? issue.key }, saved: p
     };
@@ -110,8 +112,11 @@ export function publishedOf(task, row, dayMinutes) {
   return { status: task.done ? 'Done' : late ? 'Late' : row.critical ? 'Critical' : 'On track', slack: Math.round(row.ts / dayMinutes * 10) / 10 };
 }
 
-/** The `pmplanner` property of a task: only what differs from the defaults, in a fixed key order. */
-export function propertyOf(task, links) {
+/**
+ * The `pmplanner` property of a task: only what differs from the defaults, in a fixed key order.
+ * `inPlan` (task ids): saved predecessors outside it (issues the saver cannot see) keep their type and lag.
+ */
+export function propertyOf(task, links, inPlan) {
   const p = { v: 1, parent: task.parent ?? null, order: task.order ?? 0, duration: task.duration ?? 0 };
   if (task.milestone) p.milestone = true;
   if (task.mode === 'manual') { p.mode = 'manual'; if (task.start) p.start = task.start; }
@@ -121,10 +126,14 @@ export function propertyOf(task, links) {
   if (task.excluded) p.excluded = true;
   for (const k of EXTRA) if (task[k] !== undefined && task[k] !== null && task[k] !== false && !(Array.isArray(task[k]) && !task[k].length) && !(k === 'constraint' && task[k].type === 'ASAP')) p[k] = task[k];
   const preds = {};
+  if (inPlan) for (const [from, x] of Object.entries(task.saved?.preds ?? {})) if (!inPlan.has(from)) preds[from] = x;
   for (const l of links) if (l.to === task.id && (l.type !== 'FS' || l.lag)) preds[l.from] = { type: l.type, lag: l.lag };
   if (Object.keys(preds).length) p.preds = preds;
   return p;
 }
+
+/** JSON with object keys sorted: a property patched elsewhere (keys appended) is not a change. */
+const canonical = v => JSON.stringify(v, (k, x) => (isObject(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x));
 
 /**
  * What a save must write to Jira, comparing the plan as loaded with the plan now and its schedule.
@@ -132,15 +141,15 @@ export function propertyOf(task, links) {
  * Returns { create: [{ tmp, name, milestone }], update: [{ id, key, start, due, property, name? }], linkAdd: [{ from, to }], linkRemove: [{ jiraId }] }.
  */
 export function changes(loaded, plan, result) {
-  const create = [], update = [];
+  const create = [], update = [], inPlan = new Set(plan.tasks.map(t => t.id));
   for (const t of plan.tasks) {
     if (t.external) continue; // other projects' issues are read, never written
     if (t.id.startsWith('new:')) { create.push({ tmp: t.id, name: t.name, milestone: !!t.milestone }); continue; }
     const row = result.byId.get(t.id), pub = t.excluded ? null : publishedOf(t, row, plan.calendar.dayMinutes);
-    const property = { ...propertyOf(t, plan.links), ...(pub ? { pub } : {}) };
+    const property = { ...propertyOf(t, plan.links, inPlan), ...(pub ? { pub } : {}) };
     const start = !t.excluded && row ? row.startDate : t.jira?.start ?? null, due = !t.excluded && row ? row.finishDate : t.jira?.due ?? null;
     const datesChanged = start !== (t.jira?.start ?? null) || due !== (t.jira?.due ?? null), renamed = t.name !== t.jira?.summary;
-    if (datesChanged || renamed || JSON.stringify(property) !== JSON.stringify(t.saved)) update.push({ id: t.id, key: t.key, start, due, property, ...(renamed ? { name: t.name } : {}) });
+    if (datesChanged || renamed || canonical(property) !== canonical(t.saved)) update.push({ id: t.id, key: t.key, start, due, property, ...(renamed ? { name: t.name } : {}) });
   }
   const now = new Set(plan.links.map(l => l.jiraId).filter(Boolean));
   return {

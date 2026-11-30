@@ -23,7 +23,6 @@ describe('calendar', () => {
     const c = createCalendar({ ...DEFAULT_CALENDAR, week: [0, 480, 480, 480, 480, 360, 0] }, MON);
     expect(c.toWork('2026-12-07') - c.toWork('2026-11-30')).toBe(4 * 480 + 360);
     expect(c.timeOf(c.toWork(MON) + 120)).toEqual({ date: MON, minute: 540 + 120 });
-    expect(c.fromTime(MON, 540 + 120)).toBe(120);
     expect(c.timeOf(D, true)).toEqual({ date: MON, minute: 540 + 480 });
   });
 });

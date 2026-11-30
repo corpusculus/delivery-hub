@@ -25,7 +25,7 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
   const changed = () => save(data);
   return {
     async search({ jql, maxResults = 50, nextPageToken, fields }) {
-      maxResults = Math.min(maxResults, 100); // Jira's most per page when fields are asked for
+      maxResults = Math.min(maxResults, String(fields) === 'id' ? 5000 : 100); // Jira's most per page: 5,000 ids, or 100 issues with fields
       // Any project the JQL names matches, as Jira does for "project = X AND (...) OR (project = Y".
       const ids = /id in \(([^)]*)\)/.exec(jql)?.[1].split(',').map(s => s.trim()), named = [...jql.matchAll(/project = (\d+)/g)].map(m => m[1]);
       const all = data.issues.filter(i => (!ids || ids.includes(i.id)) && (!named.length || named.includes(projectOf(i))) && (!/timespent > 0/.test(jql) || i.fields.timespent > 0)), from = Number(nextPageToken ?? 0), page = all.slice(from, from + maxResults);
@@ -71,6 +71,7 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
     canBrowse: async ids => new Set(ids.map(String)),
     worklogs: async id => structuredClone(byId(id).worklogs ?? []),
     worklogsById: async ids => structuredClone(data.issues.flatMap(i => i.worklogs ?? []).filter(w => ids.includes(String(w.id)))),
+    issuesById: async ids => structuredClone(data.issues.filter(i => ids.includes(i.id)).map(view)),
     issuesByKey: async keys => structuredClone(data.issues.filter(i => keys.includes(i.key)).map(view)),
     /** Worklogs written by the app (imported hours). */
     async addWorklog(id, body) {
@@ -88,6 +89,7 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
     users: async query => DEMO_USERS.filter(u => u.displayName.toLowerCase().includes(String(query).toLowerCase())),
     projects: async (query = '') => projects.filter(p => (p.name + p.key).toLowerCase().includes(query.toLowerCase())),
     isSiteAdmin: async () => true,
+    groups: async () => ['jira-software-users'],
     /** The app's custom fields (in Jira, set as the app). */
     async setPlanFields(items) { for (const x of items) Object.assign(byId(x.id).fields, { 'pm-schedule-status': x.status, 'pm-total-slack': x.slack }); changed(); },
     canBrowseProject: async id => projects.some(p => p.id === String(id)),

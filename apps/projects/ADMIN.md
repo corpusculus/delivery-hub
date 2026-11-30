@@ -20,6 +20,10 @@ All Jira calls run as the signed-in user: people only see issues they can browse
 - RAID items and change requests are created as issues of type Risk / Change request when the project has them, otherwise as the
   project's task type, with a `raid-…` or `change-request` label. Users need *Create issues* for that.
 - Jira admins choose resource managers, finance viewers and portfolio managers on the Delivery Hub Projects → Directory & access.
+- They can also name **app managers** there (Jira account ids, or Jira group names): in this app these have a Jira admin's rights,
+  including editing the access lists, and count as admins of every project's planner settings. An empty list changes nothing.
+  Jira only shows **Project settings → Apps** to project admins, so an app manager who is not one cannot open that page; when
+  an app manager saves a project's settings without being its project admin, the app writes the `pmplanner-page` property itself.
 - The dashboard gadget and portfolio read projects as the viewer; projects they cannot browse are left out.
 - The app adds two read-only custom fields, *Schedule status* and *Total slack (days)*. Add them to screens or filters as you like;
   only the app writes them (when someone saves a plan, or during background sync).

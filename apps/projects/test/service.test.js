@@ -324,6 +324,38 @@ describe('phase 2 backend', () => {
     expect((await service.handle('getOrg', user, {})).resources[0].rates).toEqual([]);
     expect(await service.handle('saveResources', boss, { resources: [{ id: 'x', name: 'X', skills: [{ skill: 'A', level: 9 }] }] })).toMatchObject({ error: expect.stringMatching(/level/) });
   });
+  it('gives app managers, by account id or Jira group, a Jira admin\'s rights and every project\'s settings; others get nothing new', async () => {
+    const { service, ctx, data } = setup(), nobody = { ...ctx, canAdmin: async () => false, isSiteAdmin: async () => false, groups: async () => ['staff'] };
+    const byId = { ...nobody, accountId: 'mgr' }, byGroup = { ...nobody, accountId: 'g1', groups: async () => ['staff', 'pmo'] };
+    const access = { managers: [], finance: [], portfolio: [], appManagers: ['mgr'], appManagerGroups: ['pmo'] };
+    expect(await service.handle('saveOrgSettings', nobody, { settings: access })).toMatchObject({ error: expect.stringMatching(/administrators and app managers/) });
+    expect(await service.handle('saveOrgSettings', ctx, { settings: { appManagers: 'mgr' } })).toMatchObject({ error: expect.stringMatching(/account ids/) });
+    expect(await service.handle('saveOrgSettings', ctx, { settings: { appManagers: Array.from({ length: 51 }, (_, i) => 'u' + i) } })).toMatchObject({ error: expect.stringMatching(/up to 50/) });
+    expect(await service.handle('saveOrgSettings', ctx, { settings: { appManagers: ['<b>'] } })).toMatchObject({ error: expect.stringMatching(/account ids/) });
+    expect(await service.handle('saveOrgSettings', ctx, { settings: { appManagerGroups: [' ', 'x'.repeat(256)] } })).toMatchObject({ error: expect.stringMatching(/group names/) });
+    expect(await service.handle('saveOrgSettings', ctx, { settings: { appManagerGroups: [7] } })).toMatchObject({ error: expect.stringMatching(/group names/) });
+    expect((await service.handle('saveOrgSettings', ctx, { settings: access })).settings).toMatchObject({ appManagers: ['mgr'], appManagerGroups: ['pmo'] });
+    for (const who of [byId, byGroup]) {
+      expect((await service.handle('getOrg', who, {})).roles).toMatchObject({ siteAdmin: true, manageResources: true, seeCosts: true, managePortfolio: true });
+      expect((await service.handle('saveSettings', who, { settings: { showPage: true } })).settings.showPage).toBe(true);
+      expect(data.projectProperties[DEMO_PROJECT]['pmplanner-page']).toEqual({ enabled: true });
+      expect((await service.handle('getSettings', who, {})).canAdmin).toBe(true);
+    }
+    expect((await service.handle('getOrg', nobody, {})).roles.siteAdmin).toBe(false);
+    expect(await service.handle('saveSettings', nobody, { settings: { showPage: false } })).toMatchObject({ error: expect.stringMatching(/administrators/) });
+    // A manager edits the managers list itself, and one taken off it loses the rights.
+    expect((await service.handle('saveOrgSettings', byGroup, { settings: { ...access, appManagers: [] } })).settings.appManagers).toEqual([]);
+    expect(await service.handle('saveSettings', byId, { settings: { showPage: false } })).toMatchObject({ error: expect.stringMatching(/administrators/) });
+  });
+  it('asks Jira once per call, and not at all for groups while no group is listed', async () => {
+    const { service, ctx, store } = setup(), groups = vi.fn(async () => []), isSiteAdmin = vi.fn(async () => false);
+    await store.set('org:settings', { managers: [], finance: [], portfolio: [], appManagers: [], appManagerGroups: [] });
+    await service.handle('getOrg', { ...ctx, isSiteAdmin, groups }, {});
+    expect([isSiteAdmin.mock.calls.length, groups.mock.calls.length]).toEqual([1, 0]);
+    await store.set('org:settings', { managers: [], finance: [], portfolio: [], appManagers: [], appManagerGroups: ['pmo'] });
+    await service.handle('getOrg', { ...ctx, isSiteAdmin, groups }, {});
+    expect(groups).toHaveBeenCalledTimes(1);
+  });
   it('refuses a directory or portfolio save from an older revision, so one manager does not drop another\'s change', async () => {
     const { call, store } = setup(), { demoOrg } = await import('../src/demo.js'), org = demoOrg();
     await store.set('org:resources', { chunks: 1 }); await store.set('org:resources:0', org.resources); await store.set('org:portfolio', org.portfolio); // stored before revisions
@@ -468,5 +500,64 @@ describe('booking requests', () => {
     ids = (await service.handle('getOrg', ctx)).bookings.map(x => x.id);
     expect(ids).toHaveLength(3000); expect(ids).not.toContain('b2000');
     expect(await ask()).toMatchObject({ error: expect.stringMatching(/in effect/) });
+  });
+});
+
+describe('audit fixes', () => {
+  it('refuses shared views whose formula column names are not plain words (they render as HTML)', async () => {
+    const { call } = setup(), view = f => ({ name: 'V', columns: ['text'], formulas: [{ name: f, expr: '1' }] });
+    expect(await call('saveSharedViews', { views: [view('<img src=x onerror=alert(1)>')] })).toMatchObject({ error: expect.stringMatching(/letters, digits/) });
+    expect(await call('saveSharedViews', { views: [{ name: 'V', columns: ['f:<b>'] }] })).toMatchObject({ error: expect.stringMatching(/letters, digits/) });
+    expect((await call('saveSharedViews', { views: [view('Tight slack')] })).sharedViews).toHaveLength(1);
+  });
+  it('keeps the Jira due date of an unplanned issue without a start date', () => {
+    // 2026-12-18 is a Friday: a weekend due date moves to the last working day before it.
+    const settings = { ...demoSettings(), projectStart: '2026-01-05' };
+    const plan = { projectStart: settings.projectStart, calendar: settings.calendar, ...toPlan([{ id: '1', key: 'A-1', fields: { summary: 'a', duedate: '2026-12-18' } }], settings) };
+    expect(schedule(plan).byId.get('1').finishDate).toBe('2026-12-18');
+  });
+  it('keeps the type and lag of predecessors the saver cannot see', () => {
+    const settings = demoSettings(), preds = { 999: { type: 'SS', lag: 60 } };
+    const issues = [{ id: '1', key: 'A-1', fields: { summary: 'a', issuelinks: [{ id: '9', type: { name: 'Blocks' }, inwardIssue: { id: '999' } }] }, properties: { pmplanner: { v: 1, parent: null, order: 1, duration: 480, preds } } }];
+    const plan = { projectStart: settings.projectStart, calendar: settings.calendar, ...toPlan(issues, settings) };
+    expect(changes(plan, plan, schedule(plan)).update[0].property.preds).toEqual(preds);
+  });
+  it('needs the save right to add an issue back to a plan that requires approval', async () => {
+    const { call, store } = setup({ admin: false }), t = (await call('getPlan')).plan.tasks[0];
+    await store.set('p:' + DEMO_PROJECT + ':settings', { ...demoSettings(), requireApproval: true });
+    expect(await call('includeIssue', { id: t.id })).toMatchObject({ error: expect.stringMatching(/requires approval/) });
+  });
+  it('reads a big plan with one search for ids, then the issues in bulk', async () => {
+    const { call, data, jira } = setup();
+    for (let i = 0; i < 250; i++) data.issues.push({ id: String(50000 + i), key: 'ADMS-' + (900 + i), fields: { summary: 'Bulk ' + i, labels: [] } });
+    const search = vi.spyOn(jira, 'search'), bulk = vi.spyOn(jira, 'issuesById'), res = await call('getPlan');
+    expect(res.plan.tasks.filter(t => t.name.startsWith('Bulk '))).toHaveLength(250);
+    expect(search.mock.calls.map(([q]) => q.fields)).toEqual([['id']]);
+    expect(bulk.mock.calls.every(([ids]) => ids.length <= 100)).toBe(true);
+  });
+  it('syncs the plan synced longest ago first, so a short run does not always stop at the same plan', async () => {
+    const { service, store } = setup();
+    for (const [id, at] of [[DEMO_PROJECT, '2026-11-29T10:00:00.000Z'], ['10001', '2026-11-01T10:00:00.000Z']]) {
+      await store.set('p:' + id + ':settings', { ...(await store.get('p:' + id + ':settings')), autoSync: true });
+      await store.set('p:' + id + ':sync', { at });
+      await store.set('p:' + id + ':dirty', 1);
+    }
+    await store.set('sync:projects', [DEMO_PROJECT, '10001']);
+    expect((await service.syncDue()).synced.map(s => s.id)).toEqual(['10001', DEMO_PROJECT]);
+  });
+  it('has no unsaved change after a stage gate decision (the property gets the gate key last)', async () => {
+    const { call } = setup(), gate = (await call('getPlan')).plan.tasks.find(t => t.name === 'Requirements signed off');
+    await call('decideGate', { id: gate.id, decision: 'approved' });
+    const res = await call('getPlan');
+    expect(changeCount(changes(res.plan, res.plan, schedule(res.plan)))).toBe(0);
+  });
+  it('writes the Project plan tab property as the user for project admins, as the app for app managers', async () => {
+    const data = demoJira(), jira = createFakeJira(data), appJira = { setProjectProperty: vi.fn(async () => {}) }, user = vi.spyOn(jira, 'setProjectProperty');
+    const store = memStore({ ['p:' + DEMO_PROJECT + ':settings']: demoSettings(), 'org:settings': { managers: [], finance: [], portfolio: [], appManagers: ['mgr'] } });
+    const service = createService({ store, jira, appJira }), ctx = { projectId: DEMO_PROJECT, accountId: 'me', canAdmin: async () => true, isSiteAdmin: async () => false };
+    await service.handle('saveSettings', ctx, { settings: { showPage: true } });
+    expect([user.mock.calls.length, appJira.setProjectProperty.mock.calls.length]).toEqual([1, 0]);
+    await service.handle('saveSettings', { ...ctx, accountId: 'mgr', canAdmin: async () => false }, { settings: { showPage: false } });
+    expect([user.mock.calls.length, appJira.setProjectProperty.mock.calls.length]).toEqual([1, 1]);
   });
 });

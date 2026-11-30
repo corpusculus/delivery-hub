@@ -274,7 +274,7 @@ export function createChart(el, on) {
     const mapTo = { text: 'text', dur: 'dur_text', start: 'start_d', finish: 'finish_d', preds: 'preds', deadline: 'deadline_d', pct: 'pct', mode: 'mode', priority: 'priority' };
     const sortBy = { wbs: 'seq', dur: 'dur', start: 'start_d', finish: 'finish_d', slack: 'slack', free: 'free', deadline: 'deadline_d', pct: 'pct' };
     // Formula columns ('f:<name>') are read-only and computed per row.
-    const formulas = names.filter(n => n.startsWith('f:')).map(n => ({ name: n, label: n.slice(2), width: 90, align: 'right', resize: true, template: t => esc(t[n] ?? ''), sort: (a, b) => (a[n] > b[n] ? 1 : a[n] < b[n] ? -1 : 0) }));
+    const formulas = names.filter(n => n.startsWith('f:')).map(n => ({ name: n, label: esc(n.slice(2)), width: 90, align: 'right', resize: true, template: t => esc(t[n] ?? ''), sort: (a, b) => (a[n] > b[n] ? 1 : a[n] < b[n] ? -1 : 0) }));
     return [...COLUMNS.filter(c => names.includes(c.name)).map(c => ({
       name: c.name, label: c.label, width: c.width, align: c.align ?? 'left', tree: !!c.tree, resize: true, template: tpl[c.name],
       sort: (a, b) => { const k = sortBy[c.name] ?? c.name, x = a[k] ?? '', y = b[k] ?? ''; return x > y ? 1 : x < y ? -1 : 0; },

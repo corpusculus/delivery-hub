@@ -3,6 +3,8 @@
 import { changes, renameTasks, markSaved } from './jira-map.js';
 import { schedule } from './scheduler/schedule.js';
 
+/** Most items per write call; the resolvers refuse larger chunks. */
+export const CHUNK = { create: 50, update: 25, link: 50 };
 const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, (i + 1) * n));
 
 /**
@@ -20,7 +22,7 @@ export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, 
   let done = 0;
   const step = n => onProgress((done += n), total);
 
-  for (const items of chunks(c.create, 50)) {
+  for (const items of chunks(c.create, CHUNK.create)) {
     await attempt(items.length + ' new issues', async () => {
       const res = await call('createIssues', { rev: begin.rev, items });
       plan = renameTasks(plan, res.ids);
@@ -30,7 +32,7 @@ export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, 
   }
   // New issues now have ids; their dates and planning data are ordinary updates.
   c = changes(loaded, plan, schedule(plan, options));
-  for (const items of chunks(c.update, 25)) {
+  for (const items of chunks(c.update, CHUNK.update)) {
     await attempt(items.length + ' issue updates', async () => {
       const res = await call('updateIssues', { rev: begin.rev, items }), bad = new Set(res.failed.map(f => f.id));
       plan = markSaved(plan, items.filter(i => !bad.has(i.id)), []);
@@ -41,7 +43,7 @@ export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, 
   // Links still in Jira (a removal that failed) are remembered as loaded, so the next save tries again.
   const ops = [...c.linkRemove.map(l => ({ remove: l })), ...c.linkAdd.map(l => ({ add: l }))], stillInJira = [];
   const loadedLink = jiraId => loaded.links.find(l => l.jiraId === jiraId);
-  for (const part of chunks(ops, 50)) {
+  for (const part of chunks(ops, CHUNK.link)) {
     const remove = part.filter(o => o.remove).map(o => o.remove), add = part.filter(o => o.add).map(o => o.add);
     const ok = await attempt(part.length + ' link changes', async () => {
       const res = await call('linkIssues', { rev: begin.rev, remove, add });
