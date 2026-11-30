@@ -3,13 +3,13 @@
 //   npm run update -- <site>.atlassian.net [--env development|staging|production] [systems projects teams time]
 // Defaults: --env production, all four apps. Each manifest.yml must hold your own app id (forge register).
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const APPS = ['systems', 'projects', 'teams', 'time'];
 const args = process.argv.slice(2), at = args.indexOf('--env');
 const env = at < 0 ? 'production' : args[at + 1];
-const rest = args.filter((_, i) => i !== at && i !== at + 1);
+const rest = at < 0 ? args : args.filter((_, i) => i !== at && i !== at + 1);
 const site = String(rest.find(a => a.includes('.')) ?? '').replace(/^https?:\/\//, '').replace(/\/.*$/, '');
 const apps = rest.filter(a => APPS.includes(a));
 const stop = msg => { console.error('\n✗ ' + msg); process.exit(1); };
@@ -24,7 +24,15 @@ const run = (cmd, cmdArgs, cwd = root) => {
 };
 
 if (!run('forge', ['whoami'])) stop('The Forge CLI is missing or you are not logged in: npm install -g @forge/cli, then forge login.');
-if (!run('git', ['pull', '--autostash'])) stop('git pull failed: fix it (see above), then run this again.');
+// Your app ids are put back after the pull instead of merged: merging a manifest.yml that forge register rewrote can
+// break its YAML. The id that differs from the committed one is yours (a broken file may hold both).
+const ID = /ari:cloud:ecosystem::app\/[0-9a-f-]+/g, manifests = APPS.map(a => 'apps/' + a + '/manifest.yml');
+const committed = m => spawnSync('git', ['show', 'HEAD:' + m], { cwd: root, encoding: 'utf8' }).stdout.match(ID)?.[0];
+const ids = manifests.map(m => { const c = committed(m); return readFileSync(root + m, 'utf8').match(ID)?.find(id => id !== c) ?? c; });
+if (!run('git', ['checkout', '--', ...manifests])) stop('Could not reset the manifest.yml files (see above).');
+const pulled = run('git', ['pull', '--autostash']);
+manifests.forEach((m, i) => writeFileSync(root + m, readFileSync(root + m, 'utf8').replace(ID, ids[i])));
+if (!pulled) stop('git pull failed: fix it (see above), then run this again. Your app ids are back in the manifest.yml files.');
 if (!run('npm', ['install'])) stop('npm install failed (see above).');
 
 const failed = [];
