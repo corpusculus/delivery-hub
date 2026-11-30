@@ -94,6 +94,7 @@ function makeJira(as = () => api.asUser()) {
     users: query => request(route`/rest/api/3/user/search?query=${query}&maxResults=20`),
     projects: async (query = '') => (await request(route`/rest/api/3/project/search?maxResults=100&orderBy=name&query=${query}`)).values ?? [],
     setPlanFields,
+    setProjectProperty: (projectId, key, value) => request(route`/rest/api/3/project/${projectId}/properties/${key}`, send('PUT', value)),
     canBrowseProject: async projectId => (await request(route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=BROWSE_PROJECTS`)).permissions?.BROWSE_PROJECTS?.havePermission === true,
     canAdmin: async projectId => (await request(route`/rest/api/3/mypermissions?projectId=${projectId}&permissions=ADMINISTER_PROJECTS`)).permissions?.ADMINISTER_PROJECTS?.havePermission === true,
     /** Issue ids (strings) the caller may browse. */

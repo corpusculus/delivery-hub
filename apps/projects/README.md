@@ -43,7 +43,7 @@ web trigger for TFS work items and charged hours; its URL and token land in `.im
 To update: `git pull`, then the same `npm run setup` command again. It skips what is already done and upgrades the installation.
 Keep your own `app.id` line in `manifest.yml` if a pull touches it. `--env development` or `--env staging` installs a test copy.
 
-After installing: **Project plan** in a project's tabs; settings in **Project settings → Apps → Delivery Hub Projects** (project admins).
+After installing: a project admin turns on the **Project plan** tab per project in **Project settings → Apps → Delivery Hub Projects** (project admins).
 
 See [ADMIN.md](ADMIN.md) for what the app needs from Jira.
 

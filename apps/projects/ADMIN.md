@@ -13,6 +13,8 @@ All Jira calls run as the signed-in user: people only see issues they can browse
 - **Start date** and **Due date** must be on the edit screen of the issue types in the plan. Otherwise Jira refuses the save
   for those issues ("cannot be set… not on the appropriate screen") and the planner lists them.
 - Users need *Edit issues* and *Link issues* in the project; *Create issues* to add tasks or import plans.
+- The **Project plan** tab is hidden until a project admin ticks *Show the Project plan tab* in
+  **Project settings → Apps → Delivery Hub Projects** (stored in the project property `pmplanner-page`).
 - Project admins choose the calendar, the scope JQL, the dependency link type and the Start date field in
   **Project settings → Apps → Delivery Hub Projects**.
 - RAID items and change requests are created as issues of type Risk / Change request when the project has them, otherwise as the

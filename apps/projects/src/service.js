@@ -53,7 +53,7 @@ export function validateSettings(input, prev) {
   const rules = s.healthRules ?? null;
   if (rules !== null && !(Array.isArray(rules) && rules.length <= 30 && rules.every(r => r && /^\w+$/.test(r.metric) && ['<', '<=', '>', '>='].includes(r.op) && Number.isFinite(r.value) && ['amber', 'red'].includes(r.status) && String(r.label ?? '').length <= 100))) fail('Each health rule needs a metric, a comparison, a value and amber or red.');
   return { projectStart: s.projectStart, calendar: { week: cal.week, dayStart: cal.dayStart, dayMinutes: cal.dayMinutes, holidays: [...new Set(cal.holidays)].sort() }, jql: s.jql.trim(), linkType: s.linkType, startField: s.startField ?? null, taskType: s.taskType ?? null, milestoneType: s.milestoneType ?? null,
-    scheduleFrom, projectFinish, priority, budget, requireApproval: s.requireApproval === true, healthRules: rules, costCode: String(s.costCode ?? '').slice(0, 60), autoSync: s.autoSync === true };
+    scheduleFrom, projectFinish, priority, budget, requireApproval: s.requireApproval === true, healthRules: rules, costCode: String(s.costCode ?? '').slice(0, 60), autoSync: s.autoSync === true, showPage: s.showPage === true };
 }
 
 const RAID_KINDS = Object.fromEntries(Object.entries(RAID_LABELS).map(([label, kind]) => [kind, label]));
@@ -258,6 +258,8 @@ export function createService({ store, jira, appJira = jira }) {
     async saveSettings(ctx, { settings }) {
       await needAdmin(ctx);
       const next = validateSettings(settings ?? {}, await settingsOf(ctx));
+      // The Project plan tab's display condition reads this project property; written first so a refusal leaves the settings unchanged.
+      await jira.setProjectProperty(ctx.projectId, 'pmplanner-page', { enabled: next.showPage });
       await store.set(key(ctx, 'settings'), next);
       // The background job only visits projects that opted in.
       const synced = (await store.get('sync:projects')) ?? [], id = String(ctx.projectId);

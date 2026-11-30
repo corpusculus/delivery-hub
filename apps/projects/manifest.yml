@@ -7,6 +7,13 @@ modules:
       resource: planner
       resolver:
         function: resolver
+      # Shown only in projects whose admin ticked "Show the Project plan tab" in the project settings (see saveSettings).
+      displayConditions:
+        entityPropertyEqualTo:
+          entity: project
+          propertyKey: pmplanner-page
+          objectName: enabled
+          value: 'true'
   jira:projectSettingsPage:
     - key: pm-planner-settings
       title: Delivery Hub Projects

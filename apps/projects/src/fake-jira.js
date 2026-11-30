@@ -90,6 +90,7 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
     isSiteAdmin: async () => true,
     /** The app's custom fields (in Jira, set as the app). */
     async setPlanFields(items) { for (const x of items) Object.assign(byId(x.id).fields, { 'pm-schedule-status': x.status, 'pm-total-slack': x.slack }); changed(); },
-    canBrowseProject: async id => projects.some(p => p.id === String(id))
+    canBrowseProject: async id => projects.some(p => p.id === String(id)),
+    async setProjectProperty(id, key, value) { ((data.projectProperties ??= {})[id] ??= {})[key] = structuredClone(value); changed(); }
   };
 }

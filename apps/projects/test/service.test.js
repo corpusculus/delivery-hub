@@ -168,6 +168,13 @@ describe('settings and baselines', () => {
     expect(ok.settings).toMatchObject({ jql: 'type != Bug', calendar: { holidays: ['2027-01-06'], week: [0, 480, 480, 480, 480, 480, 0] } });
     expect(await setup().call('saveSettings', { settings: { calendar: { week: [0, 0, 0, 0, 0, 0, 0] } } })).toMatchObject({ error: expect.stringMatching(/weekday/) });
   });
+  it('shows the Project plan tab only in projects whose admin turned it on', async () => {
+    const { call, data } = setup();
+    expect((await call('saveSettings', { settings: { showPage: true } })).settings.showPage).toBe(true);
+    expect(data.projectProperties[DEMO_PROJECT]['pmplanner-page']).toEqual({ enabled: true });
+    await call('saveSettings', { settings: { showPage: false } });
+    expect(data.projectProperties[DEMO_PROJECT]['pmplanner-page']).toEqual({ enabled: false });
+  });
   it('stores baselines in chunks and returns them', async () => {
     const { call } = setup(), rows = Array.from({ length: 4500 }, (_, i) => [String(20000 + i), '2026-12-01', '2026-12-02', 480]);
     const { baseline } = await call('saveBaseline', { name: 'Baseline 1', rows });

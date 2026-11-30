@@ -12,7 +12,9 @@ async function load() {
   const o = await call('jiraOptions'), c = s.calendar;
   const field = (label, html, hint = '') => '<div class="field"><label>' + label + '</label><div>' + html + '</div>' + (hint ? '<small>' + hint + '</small>' : '') + '</div>';
   $('form').innerHTML =
-    '<fieldset><legend>Schedule</legend>' +
+    '<fieldset><legend>Project plan tab</legend>' +
+    field('Show in this project', '<label><input type="checkbox" name="showPage"' + (s.showPage ? ' checked' : '') + '> Show the Project plan tab in this project</label>', 'Off by default, so the tab appears only in projects that are planned with it. Reload the project after saving.') +
+    '</fieldset><fieldset><legend>Schedule</legend>' +
     field('Project start', '<input type="date" name="projectStart" value="' + esc(s.projectStart) + '" required>', 'Tasks without links start here.') +
     field('Schedule from', '<select name="scheduleFrom">' + options([['start', 'Project start (as soon as possible)'], ['finish', 'Project finish (as late as possible)']], s.scheduleFrom) + '</select> <input type="date" name="projectFinish" value="' + esc(s.projectFinish ?? '') + '">', 'From a finish date, every automatic task is planned as late as that date allows.') +
     field('Working hours', '<div class="week">' + DAYS.map((d, i) => '<label>' + d + '<input type="number" min="0" max="24" step="0.5" name="week' + i + '" value="' + hours(c.week[i]) + '"></label>').join('') + '</div>') +
@@ -42,7 +44,7 @@ async function load() {
     const next = {
       projectStart: f.get('projectStart'), jql: f.get('jql'), linkType: f.get('linkType'), startField: f.get('startField') || null,
       taskType: f.get('taskType') || null, milestoneType: f.get('milestoneType') || null,
-      autoSync: f.get('autoSync') === 'on', scheduleFrom: f.get('scheduleFrom'), projectFinish: f.get('projectFinish') || null, requireApproval: f.get('requireApproval') === 'on', priority: Number(f.get('priority')) || 0,
+      autoSync: f.get('autoSync') === 'on', showPage: f.get('showPage') === 'on', scheduleFrom: f.get('scheduleFrom'), projectFinish: f.get('projectFinish') || null, requireApproval: f.get('requireApproval') === 'on', priority: Number(f.get('priority')) || 0,
       budget: f.get('budget') === '' ? null : Number(f.get('budget')), costCode: f.get('costCode'),
       healthRules: String(f.get('healthRules')).trim() ? String(f.get('healthRules')).trim().split('\n').map(line => { const [metric, op, value, status, ...label] = line.trim().split(/\s+/); return { metric, op, value: Number(value), status, label: label.join(' ') || metric + ' ' + op + ' ' + value }; }) : null,
       calendar: { week: DAYS.map((_, i) => min(f.get('week' + i))), dayStart: h * 60 + (m || 0), dayMinutes: min(f.get('dayMinutes')), holidays: String(f.get('holidays')).split(/\s+/).filter(Boolean) }
