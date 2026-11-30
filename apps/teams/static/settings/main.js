@@ -21,7 +21,7 @@ else {
     '<dialog id="modal" aria-labelledby="dialogTitle"><div class="modalhead"><h2 id="dialogTitle"></h2><button class="close" id="close" aria-label="Close dialog">×</button></div><div id="body" class="content"></div></dialog>';
 }
 
-let teams = [], saved, s, meta, dirty = false, tab = 'start', openCards = new Set(), jiraProjects = [], jiraFields = [], jiraWork = { list: [], failed: [] }, projectQuery = '', internal = { key: null, query: '', projects: null, issues: null }, search = { target: null, query: '', users: [] }, trial = { type: 0, p: 0, s: 0 };
+let teams = [], managers = { users: [], groups: [] }, saved, s, meta, dirty = false, tab = 'start', openCards = new Set(), jiraProjects = [], jiraFields = [], jiraWork = { list: [], failed: [] }, projectQuery = '', internal = { key: null, query: '', projects: null, issues: null }, search = { target: null, query: '', users: [] }, trial = { type: 0, p: 0, s: 0 };
 
 const status = (text, error = false) => { $('status').textContent = text; $('status').className = 'grow ' + (error ? 'late' : 'sub'); };
 // Save and Discard are only live while there is something to save.
@@ -41,7 +41,7 @@ async function loadWorkTypes() {
 
 async function load() {
   try {
-    teams = (await call('listTeams')).teams;
+    ({ teams, managers = { users: [], groups: [] } } = await call('listTeams')); // managers: admins only
     if (!teams.some(t => t.id === session.team)) session.team = teams[0].id;
     meta = await call('getSettings');
     saved = prep(meta.settings); s = structuredClone(saved); dirty = false;
@@ -86,8 +86,8 @@ function getPath(path) { return path.split('.').reduce((o, k) => o[k], s); }
 
 function render() {
   const g = s.general;
-  // What Delivery Hub Teams reads from Jira is the admins' to choose: the background refresh reads it with the app's own access.
-  const lock = meta.admin ? '' : ' readonly title="Only Jira administrators change this."', locked = meta.admin ? '' : ' Only Jira administrators change this.';
+  // What Delivery Hub Teams reads from Jira is the Jira admins' to choose: the background refresh reads it with the app's own access.
+  const lock = meta.jiraAdmin ? '' : ' readonly title="Only Jira administrators change this."', locked = meta.jiraAdmin ? '' : ' Only Jira administrators change this.';
   syncSave();
   $('plannerLink').hidden = !isLocal && !embedded;
   $('teamPick').hidden = teams.length < 2; $('teamPick').innerHTML = options(teams.map(t => [t.id, t.name]), session.team);
@@ -184,7 +184,7 @@ function render() {
   const overview = s.projects.map((p, i) => ({ p, i })).filter(({ p }) => !p.archived).sort((a, b) => (a.p.jiraKey || '~').localeCompare(b.p.jiraKey || '~') || a.p.name.localeCompare(b.p.name));
   const projects = panel('Projects', 'Each planning project maps to a Jira project, or to part of it when several planning projects share one Jira project: split by component or by a Jira field such as a Project field. The lead and backup cover the systems in their skills. Set the size of each system and the complexity that applies.',
     (overview.length ? '<h3>Overview</h3>' + table(['Jira project', 'planning project', 'Takes', 'Lead', 'Backup', 'Project managers'], overview.map(({ p, i }) => [esc(p.jiraKey || '—'), esc(p.name), esc(takes(p)), esc(s.people[p.lead]?.name ?? 'none'), esc(s.people[p.back]?.name ?? '—'), esc(pmsOf(i) || '—')])) + '<h3>Edit projects</h3>' : '') +
-    (!s.demo && meta.admin ? '<div class="queue-tools"><span class="field-label">Connect a Jira project</span><div class="link-row"><input id="projectQuery" placeholder="Project name or key" autocomplete="off" value="' + esc(projectQuery) + '"><button type="button" id="projectFind">Find</button>' + sel('', [['', jiraProjects.length ? 'Choose…' : projectQuery ? 'No Jira projects found' : 'No Jira projects visible'], ...jiraProjects.map(j => [j.key, j.name + ' (' + j.key + ')' + (s.projects.some(p => p.jiraKey === j.key) ? ' · connected, add again to split by component' : '')])], '', 'id="jiraPick" aria-label="Jira project"') + '<button id="jiraAdd" class="primary">Connect</button></div></div>' : '<button data-add="project">＋ Add project</button>') +
+    (!s.demo && meta.jiraAdmin ? '<div class="queue-tools"><span class="field-label">Connect a Jira project</span><div class="link-row"><input id="projectQuery" placeholder="Project name or key" autocomplete="off" value="' + esc(projectQuery) + '"><button type="button" id="projectFind">Find</button>' + sel('', [['', jiraProjects.length ? 'Choose…' : projectQuery ? 'No Jira projects found' : 'No Jira projects visible'], ...jiraProjects.map(j => [j.key, j.name + ' (' + j.key + ')' + (s.projects.some(p => p.jiraKey === j.key) ? ' · connected, add again to split by component' : '')])], '', 'id="jiraPick" aria-label="Jira project"') + '<button id="jiraAdd" class="primary">Connect</button></div></div>' : '<button data-add="project">＋ Add project</button>') +
     s.projects.map((p, i) => {
       const pms = s.people.map((x, j) => [x, j]).filter(([x]) => x.access === 'pm' && !x.archived);
       const covered = [...new Set([...(s.people[p.lead]?.skills ?? []), ...(s.people[p.back]?.skills ?? [])])];
@@ -216,10 +216,14 @@ function render() {
   const teamPanel = panel('Teams', 'Each team has its own people, projects, plan and settings. People open the teams they are on.',
     '<div class="grid-form">' + field('This team’s name', '<div class="link-row"><input id="teamName" maxlength="60" value="' + esc(teams.find(t => t.id === session.team)?.name ?? '') + '"><button type="button" id="teamRename">Rename</button></div>') +
     field('Add a team', '<div class="link-row"><input id="teamNew" maxlength="60" placeholder="Team name"><button type="button" id="teamAdd">Add team</button></div>', 'A new team starts with the demo data. Switch it to live under Set up Delivery Hub Teams.') + '</div>');
+  const chip = (label, key) => '<span class="chip">' + esc(label) + '<button type="button" data-rm-manager="' + key + '" aria-label="Remove ' + esc(label) + '">×</button></span>';
+  const managersPanel = panel('App managers', 'Jira users and groups with the same rights in Delivery Hub Teams as Jira administrators, in every team: settings, people and team managers, and this list. Jira administrators always have them. Saved as soon as you add or remove one.',
+    '<div class="checks">' + (managers.users.map((u, i) => chip(u.name, 'users.' + i)).join('') + managers.groups.map((g, i) => chip('Group: ' + g, 'groups.' + i)).join('') || '<span class="hint">None: only Jira administrators.</span>') + '</div>' +
+    '<div class="grid-form">' + group('Add a Jira user', finder('manager')) + field('Add a Jira group', '<div class="link-row"><input id="managerGroup" maxlength="100" placeholder="Group name, as in Jira"><button type="button" id="managerGroupAdd">Add group</button></div>', 'Everyone in the group.') + '</div>');
   const unmapped = s.demo ? '' : panel('Needs mapping', 'Jira issues from the last refresh that Delivery Hub Teams could not plan. Fix a task type rule, a component, or a project contact, then refresh.',
     meta.unmapped.length ? (meta.unmappedTotal > meta.unmapped.length ? '<p class="hint">Showing ' + meta.unmapped.length + ' of ' + meta.unmappedTotal + '.</p>' : '') + table(['Issue', 'Project', 'Reason'], meta.unmapped.map(u => ['<b>' + esc(u.key) + '</b> ' + esc(u.summary), esc(u.project), esc(u.reason)])) : '<p class="empty">Nothing to map.</p>');
 
-  const sections = { start: start + unmapped + jiraUpdates + (meta.admin ? teamPanel : ''), people, projects, types: workTypes + types + systems, estimation, calendar: general + capacityPanel, time: timePanel(lock, locked), tools: toolsPanel(lock, locked), rules: rulesHtml(s, !s.demo && meta.jira) };
+  const sections = { start: start + unmapped + jiraUpdates + (meta.admin ? teamPanel + managersPanel : ''), people, projects, types: workTypes + types + systems, estimation, calendar: general + capacityPanel, time: timePanel(lock, locked), tools: toolsPanel(lock, locked), rules: rulesHtml(s, !s.demo && meta.jira) };
   $('settingsView').innerHTML = '<nav class="section-tabs" aria-label="Settings sections">' + TABS.map(([k, l]) => '<button type="button" class="tab' + (k === tab ? ' active' : '') + '" data-tab="' + k + '" aria-current="' + (k === tab ? 'page' : 'false') + '">' + l + '</button>').join('') + '</nav>' + sections[tab];
 }
 
@@ -242,7 +246,7 @@ async function loadInternalIssues() {
   render();
 }
 function timePanel(lock, locked) {
-  const g = s.general, live = !s.demo && meta.jira, pick = live && meta.admin, key = internalKey();
+  const g = s.general, live = !s.demo && meta.jira, pick = live && meta.jiraAdmin, key = internalKey();
   const absences = Object.entries(g.absenceIssues ?? {}).filter(([, v]) => v).length, connected = s.projects.filter(p => p.jiraKey && !p.archived);
   const bucket = (cls, title, what, where) => '<div class="bucket ' + cls + '"><b>' + title + '</b><span>' + what + '</span><small>→ ' + where + '</small></div>';
   const overview = '<div class="buckets">' +
@@ -355,11 +359,11 @@ function trialResult() {
   return result;
 }
 
-/** Jira user search box; `target` is 'new' (add a person) or a person index (link that person). */
+/** Jira user search box; `target` is 'new' (add a person), 'manager' (add an app manager) or a person index (link that person). */
 function finder(target) {
   const hit = search.target === target;
   return '<div class="link-row"><input id="find-' + target + '" placeholder="Name or email" autocomplete="off" value="' + esc(hit ? search.query : '') + '"><button type="button" data-find="' + target + '">Find</button>' +
-    (hit && search.users.length ? '<select id="pick-' + target + '" aria-label="Jira user">' + options(search.users.map((u, k) => [k, u.name]), 0) + '</select><button type="button" class="primary" data-pick="' + target + '">' + (target === 'new' ? 'Add' : 'Link') + '</button>' : '') + '</div>';
+    (hit && search.users.length ? '<select id="pick-' + target + '" aria-label="Jira user">' + options(search.users.map((u, k) => [k, u.name]), 0) + '</select><button type="button" class="primary" data-pick="' + target + '">' + (/^\d+$/.test(target) ? 'Link' : 'Add') + '</button>' : '') + '</div>';
 }
 
 const blank = {
@@ -415,7 +419,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.hasAttribute('data-dismiss')) $('modal').close();
-  if (b.dataset.tab) { tab = b.dataset.tab; render(); window.scrollTo(0, 0); if (tab === 'time' && !s.demo && meta.jira && meta.admin && internal.issues == null) loadInternalIssues(); }
+  if (b.dataset.tab) { tab = b.dataset.tab; render(); window.scrollTo(0, 0); if (tab === 'time' && !s.demo && meta.jira && meta.jiraAdmin && internal.issues == null) loadInternalIssues(); }
   if (b.id === 'internalFind') {
     internal.query = $('internalQuery').value.trim();
     try { internal.projects = (await call('jiraProjects', { query: internal.query })).projects; render(); if (!internal.projects.length) status('No Jira projects found for “' + internal.query + '”.', true); } catch (err) { status(err.message, true); }
@@ -456,6 +460,7 @@ document.addEventListener('click', async e => {
   if (b.dataset.pick !== undefined) {
     const target = b.dataset.pick, u = search.users[Number($('pick-' + target).value)];
     if (!u) return;
+    if (target === 'manager') return saveManagers({ ...managers, users: [...managers.users, { accountId: u.accountId, name: u.name }] }, u.name + ' is now an app manager.');
     const other = s.people.findIndex(p => p.accountId === u.accountId);
     if (other >= 0 && String(other) !== target) return status(u.name + ' is already linked to ' + s.people[other].name + '.', true);
     if (target === 'new') { s.people.push({ ...blank.person(), name: u.name, accountId: u.accountId }); openCards.add('people:' + (s.people.length - 1)); }
@@ -475,6 +480,8 @@ document.addEventListener('click', async e => {
   }
   if (b.dataset.forgetConfirm !== undefined) { $('modal').close(); await run(() => call('forgetPerson', { index: Number(b.dataset.forgetConfirm) }), 'Personal data removed.'); }
   if (b.dataset.unlink !== undefined) { s.people[Number(b.dataset.unlink)].accountId = null; markDirty(); render(); }
+  if (b.id === 'managerGroupAdd') await saveManagers({ ...managers, groups: [...managers.groups, $('managerGroup').value] }, 'Group added.');
+  if (b.dataset.rmManager) { const [k, i] = b.dataset.rmManager.split('.'); await saveManagers({ ...managers, [k]: managers[k].filter((_, j) => j !== Number(i)) }, 'Removed.'); }
   if (b.id === 'readWorkTypes') { try { await loadWorkTypes(); render(); status('Read ' + jiraWork.list.length + ' work types from Jira.'); } catch (err) { status(err.message, true); } }
   if (b.id === 'projectFind') {
     projectQuery = $('projectQuery').value.trim();
@@ -485,6 +492,11 @@ document.addEventListener('click', async e => {
     if (j) { s.projects.push({ ...blank.project(), name: j.name, jiraKey: j.key }); openCards.add('projects:' + (s.projects.length - 1)); markDirty(); render(); }
   }
 });
+/** App managers are saved at once, apart from the team's settings. */
+async function saveManagers(next, message) {
+  try { managers = (await call('saveManagers', { managers: next, base: managers })).managers; search = { target: null, query: '', users: [] }; render(); status(message); }
+  catch (err) { if (err.code === 'stale') { ({ managers } = await call('listTeams')); render(); } status(err.message, true); }
+}
 async function run(fn, message) {
   try { meta = await fn(); saved = prep(meta.settings); s = structuredClone(saved); dirty = false; render(); status(message); }
   catch (err) { status(err.message, true); }

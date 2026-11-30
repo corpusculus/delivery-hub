@@ -18,12 +18,12 @@ Local mode runs the real backend in the browser (localStorage, no Jira). It star
 The app is registered as **Delivery Hub Teams** (Developer Space "Apps") and deployed to the Forge **production** environment.
 It is eligible for Atlassian's *Runs on Atlassian* program: no data leaves Atlassian.
 
-- **Deploy a new version:** `forge login` once, then `npm run deploy`. Admins accept new permissions with `forge install --upgrade` or from the app page in Jira.
+- **Deploy a new version:** `forge login` once, then `npm run deploy:prod` (tests, builds, deploys to production; `npm run deploy` goes to development). Admins accept new permissions with `forge install --upgrade` or from the app page in Jira.
 - **Install on a site you administer:** `forge install -e production --product jira --site <site>.atlassian.net`
 - **A company deploys it under its own account:** `npm run setup -- <site>.atlassian.net` (see [ADMIN.md](ADMIN.md), option B). Not for this copy: it registers a new app.
 - **Install on someone else's site:** developer console → [Distribution](https://developer.atlassian.com/console/myapps/d480a29e-d346-449b-b4d8-8019c22c5279/manage/distribution) → enable sharing → copy the installation link → send it to that site's admin with [ADMIN.md](ADMIN.md).
 
-In Jira: Apps → **Delivery Hub Teams**. Admins: Jira settings → Apps → **Delivery Hub Teams settings**. Team managers of a live team: **Settings** in the planner header (their own team; switching demo/live, adding teams, and choosing which Jira projects, filters and issues Delivery Hub Teams reads stay with Jira admins).
+In Jira: Apps → **Delivery Hub Teams**. Admins: Jira settings → Apps → **Delivery Hub Teams settings**. Team managers of a live team: **Settings** in the planner header (their own team; switching demo/live and adding teams stay with Jira admins and app managers, and choosing which Jira projects, filters and issues Delivery Hub Teams reads with Jira admins). App managers (Jira users and groups listed under *Settings → App managers*) have a Jira admin's rights in the app, except choosing what it reads from Jira, and also open **Settings** from the planner.
 
 ## How it fits together
 

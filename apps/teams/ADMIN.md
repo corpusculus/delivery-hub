@@ -39,6 +39,7 @@ Roles are set by an admin in Delivery Hub Teams settings and enforced in the app
 - **Team member:** their own assignments, calendar and timesheet.
 - **Team manager:** the whole team plan, refresh from Jira, change the plan.
 - **Project manager:** forecast, agreed dates and shared notes for their projects; issue titles only where Jira lets them browse the issue.
+- **App manager:** Jira users and groups you list under *Settings → Start → App managers*. They have a Jira admin's rights in Delivery Hub Teams, in every team (settings, people and team managers, teams, the SAP export and the managers list), except choosing which Jira projects, filters and issues it reads (the 5-minute refresh reads them with the app's own access), and open settings from **Settings** in the planner. Empty by default: then only Jira admins have them.
 Private time labels and personal timesheet notes are never sent to other people.
 
 ## Installing
@@ -76,7 +77,7 @@ A sandbox or test site is a good first stop.
 6. Optional, for **time not charged to customers**: create one Jira project (e.g. `INT`) with one open issue per kind (Time off, Sick leave, Training, Internal work). Do not connect it under Projects. In *Time off & internal*, choose that project and pick the issue for each kind. Everyone on the team needs *Browse projects* and *Work on issues* in it; restrict who else can browse it, since sick leave is health data.
 7. Optional, for **agreed dates**: create a Jira custom field of type *Date picker* named **Team date**, add it to the screens of the connected projects, and enter its id (e.g. `customfield_10050`) under *Estimation → Team date field*. The project manager asks for a date with the issue's **Due date**; the person doing the work (or the team manager) confirms it or proposes another in Delivery Hub Teams, which sets the Team date. The date is final when the two are the same. The Jira issue panel shows both, with Delivery Hub Teams's forecast.
 8. Optional, for **tasks and releases from other tools** (Bugzilla, a Jira Server, JFrog): see [docs/SYNC.md](docs/SYNC.md). A sync script you run copies them into a connected project; Delivery Hub Teams itself never connects to those tools.
-9. Save, then press *Refresh from Jira now*. From then on the team manager can change the team's people, projects and rules from **Settings** in the planner, without a Jira admin; switching between demo and live data, adding teams, and choosing which Jira projects, JQL filters, other projects and time issues Delivery Hub Teams reads stay with Jira admins (the 5-minute refresh reads them with the app's own access). Issues that can't be matched are listed under *Needs mapping*.
+9. Save, then press *Refresh from Jira now*. From then on the team manager can change the team's people, projects and rules from **Settings** in the planner, without a Jira admin; switching between demo and live data and adding teams stay with Jira admins and app managers, and choosing which Jira projects, JQL filters, other projects and time issues Delivery Hub Teams reads with Jira admins (the 5-minute refresh reads them with the app's own access). Issues that can't be matched are listed under *Needs mapping*.
 
 ## Support and privacy
 

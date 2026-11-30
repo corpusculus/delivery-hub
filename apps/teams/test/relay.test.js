@@ -3,7 +3,7 @@ import { createModel, normalize, applyLogOp, slotCounts, dateStatus, UserError }
 import { estimate, percentile } from '../src/shared/estimate.js';
 import { sampleSettings, sampleState, liveSettings, GENERAL } from '../src/shared/defaults.js';
 import { mapIssues, mergeTasks, matchType, historyFromIssues, projectOf, issueFields, workTypeOf, assignWorkType, issueFactors } from '../src/shared/jira-map.js';
-import { validateSettings } from '../src/shared/validate.js';
+import { validateSettings, validateManagers } from '../src/shared/validate.js';
 import { createService, pickDay } from '../src/service.js';
 import { capacity, monthsFrom, pastMonths, health, slotKinds } from '../src/shared/capacity.js';
 import { emptyState } from '../src/shared/model.js';
@@ -255,6 +255,7 @@ describe('jira mapping', () => {
 describe('service', () => {
   const liveStore = () => {
     const settings = liveSettings(sampleSettings());
+    settings.general.planStart = '2026-11-23'; // the week of TODAY; liveSettings starts on the real current Monday
     settings.people = [
       { name: 'Ana Silva', role: '', access: 'member', skills: [1], accountId: 'ana', pmProjects: [], archived: false },
       { name: 'Max Lead', role: '', access: 'team', skills: [1], accountId: 'max', pmProjects: [], archived: false },
@@ -304,6 +305,8 @@ describe('service', () => {
     expect(saved.settings.general.slotHours).toBe(2);
     expect(saved.settings.evil).toBeUndefined();
     expect(() => validateSettings({ ...s, general: { ...s.general, planStart: '2026-12-01' } })).toThrow(/Monday/);
+    // Projects without a Jira key are never read, so their JQL would be ignored.
+    expect(() => validateSettings({ ...s, projects: s.projects.map((p, i) => (i ? p : { ...p, jql: 'project = HR' })) })).toThrow(/P0: enter the Jira project key too/);
   });
 
   it('keeps the plan unchanged when any Jira page fails', async () => {
@@ -536,7 +539,7 @@ describe('service', () => {
   it('lets only Jira admins change what Delivery Hub Teams reads from Jira', async () => {
     const store = liveStore(), svc = createService({ store, jira: null, today: () => TODAY });
     const s = (await svc.handle('getSettings', ctx('max'), {})).settings;
-    const hr = { ...s, projects: s.projects.map((p, i) => (i ? p : { ...p, jql: 'project = HR' })) };
+    const hr = { ...s, projects: s.projects.map((p, i) => (i ? p : { ...p, jiraKey: 'HR', jql: 'project = HR' })) };
     expect((await svc.handle('saveSettings', ctx('max'), { settings: hr })).error).toMatch(/Only Jira administrators/);
     expect((await svc.handle('saveSettings', ctx('max'), { settings: { ...s, general: { ...s.general, loadProjects: 'HR' } } })).error).toMatch(/Only Jira administrators/);
     expect((await svc.handle('saveSettings', ctx('max', true), { settings: hr })).settings.projects[0].jql).toBe('project = HR');
@@ -742,6 +745,61 @@ describe('service', () => {
     expect(await svc.handle('issuePlan', { ...ctx('anyone'), issueId: '999' }, {})).toEqual({ planned: false });
     const r = await svc.handle('issuePlan', { ...ctx('anyone'), issueId: '100' }, {});
     expect(r).toMatchObject({ planned: true, status: 'Queued', owner: 'Ana Silva', project: 'P0', team: 'Team' });
+  });
+
+  it('gives app managers, by Jira user or group, the rights of a Jira administrator', async () => {
+    let groups = []; // the caller's Jira groups
+    const store = liveStore(), svc = createService({ store, jira: { myGroups: async () => groups }, today: () => TODAY });
+    const s = (await svc.handle('getSettings', ctx('max'), {})).settings;
+    const hr = { ...s, projects: s.projects.map((p, i) => (i ? p : { ...p, jiraKey: 'HR', jql: 'project = HR' })) };
+    // No app managers: someone on no team and a member are refused; a team manager may not make app managers.
+    expect((await svc.handle('saveSettings', ctx('zoe'), { settings: hr })).error).toMatch(/administrators/);
+    expect((await svc.handle('getSettings', ctx('ana'), {})).error).toMatch(/administrators/);
+    const list = { users: [{ accountId: 'zoe', name: 'Zoe' }], groups: ['leads'] };
+    const none = { users: [], groups: [] };
+    expect((await svc.handle('saveManagers', ctx('max'), { managers: list, base: none })).error).toMatch(/administrators/);
+    expect((await svc.handle('saveManagers', ctx('root', true), { managers: { users: 'zoe' }, base: none })).error).toMatch(/must be a list/);
+    expect((await svc.handle('saveManagers', ctx('root', true), { managers: list, base: none })).managers).toEqual(list);
+    // By account id: who is team manager, teams, and the managers list itself. What Jira reads stays with Jira admins (the app reads it with its own access).
+    const demote = st => ({ ...st, people: st.people.map(p => ({ ...p, access: p.accountId === 'max' ? 'member' : p.access })) });
+    expect((await svc.handle('saveSettings', ctx('zoe'), { settings: demote(hr) })).error).toMatch(/Only Jira administrators can change which Jira projects/);
+    const saved = await svc.handle('saveSettings', ctx('zoe'), { settings: demote(s) });
+    expect(saved).toMatchObject({ admin: true, jiraAdmin: false });
+    expect(saved.settings.people.find(p => p.accountId === 'max').access).toBe('member');
+    expect((await svc.handle('listTeams', ctx('zoe'), {})).managers).toEqual(list);
+    expect(await svc.handle('getWorkspace', ctx('zoe'), {})).toMatchObject({ notMember: true, isAdmin: true, admin: true }); // the no-team page offers settings
+    expect((await svc.handle('addTeam', ctx('zoe'), { name: 'Ops' })).teams).toHaveLength(2);
+    // By group: Ana is refused until she is in the group, then edits the list herself.
+    expect((await svc.handle('getSettings', ctx('ana'), {})).error).toMatch(/administrators/);
+    groups = ['leads'];
+    expect((await svc.handle('saveManagers', ctx('ana'), { managers: { users: [], groups: ['leads'] }, base: list })).managers.users).toEqual([]);
+    expect((await svc.handle('saveSettings', ctx('ana'), { settings: s })).error).toBeUndefined();
+    groups = [];
+    expect((await svc.handle('saveSettings', ctx('zoe'), { settings: s })).error).toMatch(/administrators/); // removed from the list
+    expect(await svc.handle('getSettings', ctx('root', true), {})).toMatchObject({ admin: true, jiraAdmin: true }); // Jira admins always keep their rights
+  });
+
+  it('refuses a change to the app managers made from an out-of-date list', async () => {
+    const store = liveStore(), svc = createService({ store, jira: null, today: () => TODAY });
+    const none = { users: [], groups: [] }, bob = { users: [{ accountId: 'bob', name: 'Bob' }], groups: [] };
+    await svc.handle('saveManagers', ctx('a', true), { managers: bob, base: none });
+    await svc.handle('saveManagers', ctx('b', true), { managers: none, base: bob }); // B removes Bob
+    // A's page still shows Bob: adding a group from it would bring him back.
+    expect((await svc.handle('saveManagers', ctx('a', true), { managers: { ...bob, groups: ['leads'] }, base: bob })).code).toBe('stale');
+    expect(await store.get('managers')).toEqual(none);
+  });
+
+  it('validates app managers', () => {
+    expect(validateManagers(undefined)).toEqual({ users: [], groups: [] });
+    expect(validateManagers({ users: [{ accountId: 'a-1:b', name: ' Ana ' }], groups: [' leads ', 'leads'] })).toEqual({ users: [{ accountId: 'a-1:b', name: 'Ana' }], groups: ['leads'] });
+    expect(() => validateManagers({ users: [{ accountId: 'x") OR 1=1', name: 'X' }] })).toThrow(/not valid/);
+    expect(() => validateManagers({ users: [{ accountId: 7, name: 'X' }] })).toThrow(/not valid/);
+    expect(() => validateManagers({ users: [{ accountId: 'a', name: '' }] })).toThrow(/required/);
+    expect(() => validateManagers({ users: [{ accountId: 'a', name: 'A' }, { accountId: 'a', name: 'B' }] })).toThrow(/only once/);
+    expect(() => validateManagers({ groups: 'leads' })).toThrow(/must be a list/);
+    expect(() => validateManagers({ groups: [''] })).toThrow(/required/);
+    expect(() => validateManagers({ groups: ['x'.repeat(101)] })).toThrow(/at most 100/);
+    expect(() => validateManagers({ groups: Array.from({ length: 51 }, (_, i) => 'g' + i) })).toThrow(/At most 50/);
   });
 
   it('keeps each team in its own storage and opens the team the caller is on', async () => {
@@ -1091,6 +1149,15 @@ describe('service', () => {
     const store = liveStore(), svc = createService({ store, jira: null, today: () => TODAY });
     await store.claim('team-id:t1'); // another admin is adding a team right now
     expect((await svc.handle('addTeam', ctx('max', true), { name: 'Ops' })).teams.map(t => t.id)).toEqual(['t0', 't2']);
+  });
+
+  it('keeps both teams when another admin\'s add overwrites the list', async () => {
+    const store = liveStore(), set = store.set;
+    let other = true; // another admin, who read the list before Ops was added, writes theirs right after
+    store.set = async (k, v) => { await set(k, v); if (k === 'teams' && other) { other = false; await set('teams', [{ id: 't0', name: 'Team' }, { id: 't9', name: 'Sales' }]); } };
+    const res = await createService({ store, jira: null, today: () => TODAY }).handle('addTeam', ctx('max', true), { name: 'Ops' });
+    expect(res.teams.map(t => t.id)).toEqual(['t0', 't9', 't1']);
+    expect((await store.get('teams')).map(t => t.id)).toEqual(['t0', 't9', 't1']);
   });
 });
 

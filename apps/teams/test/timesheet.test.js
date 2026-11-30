@@ -170,6 +170,15 @@ describe('SAP export routes', () => {
     expect((await service.handle('getSap', ctx('admin', true), { period: '2026-11-A' })).exported.changes).toEqual([]);
   });
 
+  it('removes a leaver from stored exports', async () => {
+    const { service, store } = setup();
+    await service.handle('exportSap', ctx('admin', true), { period: '2026-11-A' });
+    expect(Object.keys(store.m.get('sap-export:2026-11-A').cells.cy)).toContain('off:Vacation');
+    expect((await service.handle('forgetPerson', ctx('admin', true), { index: 2 })).error).toBeUndefined();
+    expect(store.m.get('sap-export:2026-11-A').cells.cy).toBeUndefined();
+    expect(store.m.get('sap-export:2026-11-A').cells.zed).toBeDefined(); // everyone else stays
+  });
+
   it('lets the export group in by Jira group, but only admins change the group', async () => {
     const svc = createService({ store: memStore({ sap: { rules: [], exportGroup: 'sap-export' }, settings: liveSettings(sampleSettings()) }), jira: { myGroups: async () => ['sap-export'], search: async () => ({ issues: [], isLast: true }), parseJql: async () => ({ queries: [] }) }, today: () => '2026-11-25' });
     expect((await svc.handle('saveSap', ctx('sapper'), { rules: [], exportGroup: 'other' })).exportGroup).toBe('sap-export');

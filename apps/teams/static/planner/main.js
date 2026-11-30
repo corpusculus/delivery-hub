@@ -12,7 +12,7 @@ const colors = [['#248275', '#d8eee8', '#184e46'], ['#7460a8', '#e9e3f5', '#493c
 
 // Workspace (set by useWorkspace)
 let settings, today, me, M, people, projects, systems, types, state, plan, likely;
-let teams = [], undo = null, scenario = null, sync = [], sourceFilter = 'all', releases = [], releaseFilter = 'all'; // scenario: unsaved what-if { list, summaries, next, slots }
+let teams = [], appAdmin = false, undo = null, scenario = null, sync = [], sourceFilter = 'all', releases = [], releaseFilter = 'all'; // scenario: unsaved what-if { list, summaries, next, slots }
 try { session.team ??= sessionStorage.getItem('relay.team') ?? undefined; } catch {} // ??=: the other side of this page (planner or settings) may have picked a team already
 let fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, effectiveWork, duration, spent, statusOf, eligible, finish, off;
 let spd, slotH, weekSlots, timeInJira = false, logsWarning = '', refreshFailed = null;
@@ -24,7 +24,7 @@ let horizon = 6, capMonth = 0, accuracyBy = 'type', period = null, pmCal = 'all'
 function useWorkspace(ws) {
   settings = ws.settings; today = ws.today; me = ws.me; state = ws.state;
   M = createModel(settings, today);
-  if (ws.teams) { teams = ws.teams; session.team = ws.team; }
+  if (ws.teams) { teams = ws.teams; session.team = ws.team; appAdmin = !!ws.admin; } // getWorkspace only
   undo = ws.undo ?? null; sync = ws.sync ?? []; releases = ws.releases ?? [];
   ({ people, projects, systems, types, fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, effectiveWork, duration, spent, statusOf, eligible, finish, off, spd, slotH, weekSlots } = M);
   if (!me.demo) { role = me.access; member = me.person; }
@@ -120,8 +120,9 @@ setInterval(() => { if (booted && document.visibilityState === 'visible' && inPl
 function gate(isAdmin) {
   document.querySelector('nav.tabs').hidden = document.querySelector('.hero').hidden = true;
   // The SAP person is often on no team; the export page itself checks access.
-  $('view').innerHTML = '<div class="gate"><h1>You are not on a team yet</h1><p class="sub">' + (isAdmin ? 'Open Delivery Hub Teams settings (Jira settings → Apps) to add yourself and your team.' : 'Ask a Jira administrator to add you in Delivery Hub Teams settings.') + '</p><p><button type="button" id="gateSap">Open the SAP export</button></p></div>';
+  $('view').innerHTML = '<div class="gate"><h1>You are not on a team yet</h1><p class="sub">' + (isAdmin ? 'Open Delivery Hub Teams settings to add yourself and your team.' : 'Ask a Jira administrator or app manager to add you in Delivery Hub Teams settings.') + '</p><p>' + (isAdmin ? '<button type="button" class="primary" id="gateSettings">Open settings</button> ' : '') + '<button type="button" id="gateSap">Open the SAP export</button></p></div>';
   $('gateSap').onclick = () => { location.hash = 'sap'; };
+  if (isAdmin) $('gateSettings').onclick = () => { location.hash = 'settings'; };
 }
 function fatal(msg) { $('view').innerHTML = '<div class="error-panel"><b>The plan could not be loaded.</b><br>' + esc(msg) + '</div>'; }
 
@@ -172,7 +173,7 @@ function render() {
   $('memberPreview').innerHTML = options(active(people).map(([p, i]) => [i, p.name]), member);
   $('identity').hidden = me.demo; $('identity').textContent = me.demo ? '' : me.name + ' · ' + { member: 'Team member', team: 'Team manager', pm: 'Project manager' }[role];
   $('refresh').hidden = me.demo || role !== 'team';
-  $('settingsLink').hidden = !isLocal && (me.demo || role !== 'team');
+  $('settingsLink').hidden = !isLocal && !appAdmin && (me.demo || role !== 'team'); // Jira admins and app managers: every team, demo too
   $('sapLink').hidden = role === 'member'; // team and project managers (the demo too: the page says it needs a live team); the SAP person also opens it from the no-team page
   $('reset').hidden = !(me.demo && role === 'team');
   $('footnote').textContent = me.demo ? 'Demo portfolio · Fictional data · Switch to live mode in Delivery Hub Teams settings' : 'Live plan · ' + (state.refreshedAt ? 'Jira refreshed ' + new Date(state.refreshedAt).toLocaleString('en-GB') : 'Not refreshed from Jira yet') + (refreshFailed ? ' · Automatic refresh failed, tried again hourly: ' + refreshFailed : '') + (state.unmapped.length && role === 'team' ? ' · ' + state.unmapped.length + ' Jira issues need mapping (see settings)' : '');

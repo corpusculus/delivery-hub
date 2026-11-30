@@ -80,7 +80,7 @@ const service = createService({ store, jira: userJira });
 const appService = createService({ store, jira: makeJira(() => api.asApp()) });
 
 const resolver = new Resolver();
-for (const name of ['getWorkspace', 'apply', 'undo', 'pushToJira', 'answerDate', 'getSettings', 'saveSettings', 'forgetPerson', 'refresh', 'measureLoads', 'importHistory', 'jiraProjects', 'jiraFields', 'jiraIssues', 'jiraWorkTypes', 'searchUsers', 'listTeams', 'addTeam', 'renameTeam', 'issuePlan', 'getSap', 'saveSap', 'exportSap', 'sapProjects'])
+for (const name of ['getWorkspace', 'apply', 'undo', 'pushToJira', 'answerDate', 'getSettings', 'saveSettings', 'forgetPerson', 'refresh', 'measureLoads', 'importHistory', 'jiraProjects', 'jiraFields', 'jiraIssues', 'jiraWorkTypes', 'searchUsers', 'listTeams', 'addTeam', 'saveManagers', 'renameTeam', 'issuePlan', 'getSap', 'saveSap', 'exportSap', 'sapProjects'])
   // The issue panel's issue comes from Forge's context, never from the browser.
   resolver.define(name, ({ payload, context }) => service.handle(name, { accountId: context.accountId, isAdmin: userJira.isAdmin, issueId: context.extension?.issue?.id }, payload));
 

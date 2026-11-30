@@ -112,6 +112,8 @@ export function validateSettings(input, prev) {
     const jiraKey = str(p.jiraKey, 20, label + ' Jira key', false).toUpperCase();
     if (jiraKey && !/^[A-Z][A-Z0-9_]{0,19}$/.test(jiraKey)) fail(label + ': Jira key is not valid.');
     const sizesIn = p.sizes || {};
+    // Only projects with a Jira key are read, so custom JQL alone would never be.
+    if (String(p.jql ?? '').trim() && !jiraKey) fail(label + ': enter the Jira project key too. Custom JQL is only read for projects with a Jira key.');
     return {
       name: str(p.name, 60, 'Project ' + (i + 1) + ' name'), jiraKey, components: str(p.components, 200, label + ' values to match', false), splitType: str(p.splitType, 60, label + ' work type to split', false), splitField: /^(customfield_\d{1,10})?$/.test(p.splitField ?? '') ? p.splitField ?? '' : fail(label + ': choose a Jira field to split by.'), jql: str(p.jql, 1000, label + ' JQL', false),
       due: isoDate(p.due, label + ' due date'), lead: idx(p.lead, people, label + ' lead', true), back: idx(p.back, people, label + ' backup', true),
@@ -141,4 +143,16 @@ export function validateSettings(input, prev) {
     return { name: str(x?.name, 40, 'Name of tool ' + (i + 1)), label, issue: issueKey(x?.issue, 'Sync issue of tool ' + (i + 1)), every: num(x?.every ?? 15, 1, 1440, 'Sync interval of tool ' + (i + 1), true) };
   });
   return { demo, general, systems, types, sizes, defaultSize, factors, holidays, people, projects, sources };
+}
+
+/** App managers: Jira users (account ids) and Jira groups (names) with a Jira administrator's rights in Delivery Hub Teams. */
+export function validateManagers(input) {
+  const m = input || {};
+  const users = arr(m.users ?? [], 50, 'App managers').map(u => ({
+    accountId: typeof u?.accountId === 'string' && /^[\w:-]{1,128}$/.test(u.accountId) ? u.accountId : fail('An app manager’s Jira account is not valid.'),
+    name: str(u.name, 60, 'App manager name')
+  }));
+  if (new Set(users.map(u => u.accountId)).size !== users.length) fail('Each Jira user can be added only once.');
+  const groups = [...new Set(arr(m.groups ?? [], 50, 'App manager groups').map(g => str(g, 100, 'Group name')))];
+  return { users, groups };
 }

@@ -6,9 +6,10 @@
 // 'refresh-failed' ({ at, error } of the last automatic refresh if it failed; {} once a refresh succeeds),
 // 'refreshed-at' (when Jira was last read; plans saved before it have the plan's refreshedAt, so a refresh that changes nothing saves no new revision).
 // Several teams: 'teams' lists them; the first team uses the keys above, team tN the same keys prefixed 'tN:'.
+// 'managers' (app-wide): app managers, Jira users and groups with a Jira administrator's rights in every team.
 import { createModel, normalize, emptyState, applyLogOp, leaveMode, absenceOf, absenceIssue, dateStatus, LEAVE_REASONS, UserError, DAY_MS } from './shared/model.js';
 import { sampleSettings, sampleState, liveSettings, sampleReleases, sampleSync } from './shared/defaults.js';
-import { validateSettings } from './shared/validate.js';
+import { validateSettings, validateManagers } from './shared/validate.js';
 import { mapIssues, historyFromIssues, mergeTasks, issueFields, projectOf, splitFields, matchValues, ignored } from './shared/jira-map.js';
 import { pastMonths, LOAD_MONTHS } from './shared/capacity.js';
 import { period, defaultPeriod, validateSap, ruleJql, buildTimesheets, snapshotOf, changesSince } from './shared/timesheet.js';
@@ -54,7 +55,7 @@ const HISTORY_MAX = 1500;
 const historyCutoff = (settings, day) => Date.parse(day) - settings.general.historyMonths * 30.44 * DAY_MS;
 const logChange = (plan, by, what) => { plan.changes = [{ at: new Date().toISOString(), by, what }, ...(plan.changes ?? [])].slice(0, 100); };
 
-function createTeamService({ store, jira, today }) {
+function createTeamService({ store, jira, today, forgetSap }) {
   // ---- demo timesheets (app storage) ----
   const readLogs = async months => (await Promise.all(months.map(m => store.get('logs:' + m)))).flatMap(list => list ?? []);
   /** Replace the given months (and any month the entries fall in) with these entries, and remember the months. */
@@ -108,10 +109,10 @@ function createTeamService({ store, jira, today }) {
 
   const settingsOf = async () => (await store.get('settings')) ?? sampleSettings();
   const refreshedAt = async state => (await store.get('refreshed-at')) ?? state.refreshedAt ?? null;
-  /** Jira admins configure every team; a live team's team manager configures their own, so they need not ask an admin. */
+  /** Jira admins and app managers configure every team; a live team's team manager configures their own, so they need not ask an admin. */
   async function configure(ctx, settings) {
     if (!settings.demo && identify(settings, ctx.accountId)?.access === 'team') return;
-    if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators and the team manager can change Delivery Hub Teams settings.');
+    if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators, app managers and the team manager can change Delivery Hub Teams settings.');
   }
 
   /** Who is calling. In demo mode the caller picks a preview role; in live mode it comes from settings. */
@@ -307,7 +308,7 @@ function createTeamService({ store, jira, today }) {
     if (model.schedule(state).get(taskId)?.who !== me.person) throw new UserError('You can only update your own assignments.');
   }
 
-  /** What Delivery Hub Teams reads from Jira: connected projects, their filters, other projects and the time issues. Only admins change it. */
+  /** What Delivery Hub Teams reads from Jira: connected projects, their filters, other projects and the time issues. Only Jira admins change it. */
   const jiraScope = s => JSON.stringify([s.projects.map((p, i) => [i, p.jiraKey || '', p.jql || '', !!p.archived]).filter(([, k, q]) => k || q), s.general.loadProjects || '', s.general.internalIssue || '', s.general.absenceIssues ?? {}, (s.sources ?? []).map(x => x.issue)]);
   const activeProjects = settings => settings.projects.map((p, i) => ({ ...p, i })).filter(p => p.jiraKey && !p.archived);
 
@@ -542,14 +543,14 @@ function createTeamService({ store, jira, today }) {
     async getSettings(ctx) {
       const { settings, state } = await load(ctx.today);
       await configure(ctx, settings);
-      return { settings, sync: settings.demo ? sampleSync() : (await store.get('sync')) ?? [], admin: await ctx.isAdmin(), completed: state.completed, unmapped: state.unmapped, unmappedTotal: state.unmappedTotal ?? state.unmapped.length, refreshedAt: await refreshedAt(state), today: ctx.today, jira: !!jira };
+      return { settings, sync: settings.demo ? sampleSync() : (await store.get('sync')) ?? [], admin: await ctx.isAdmin(), jiraAdmin: await ctx.isJiraAdmin(), completed: state.completed, unmapped: state.unmapped, unmappedTotal: state.unmappedTotal ?? state.unmapped.length, refreshedAt: await refreshedAt(state), today: ctx.today, jira: !!jira };
     },
 
     async saveSettings(ctx, { settings: input, switchMode }) {
       const { settings: prev, state } = await load(ctx.today);
       await configure(ctx, prev);
       if (switchMode) {
-        if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators can switch between demo and live data.');
+        if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators and app managers can switch between demo and live data.');
         const settings = prev.demo ? liveSettings(prev) : sampleSettings();
         // Going live starts with the admin who switched as team manager, so they can open the planner straight away.
         if (prev.demo && jira) settings.people = [{ name: (await jira.myself()).displayName, role: '', access: 'team', skills: settings.systems.map((_, i) => i), accountId: ctx.accountId, pmProjects: [], archived: false, days: [0, 1, 2, 3, 4], hoursPerDay: settings.general.workdayHours }];
@@ -563,9 +564,9 @@ function createTeamService({ store, jira, today }) {
         return api.getSettings(ctx);
       }
       const settings = validateSettings({ ...input, demo: prev.demo }, prev);
-      if (identify(settings, ctx.accountId)?.access !== 'team' && !(await ctx.isAdmin())) throw new UserError('Keep yourself as team manager, or ask a Jira administrator to make this change.');
-      // The background refresh searches as the app, which may see more than the team manager does.
-      if (jiraScope(settings) !== jiraScope(prev) && !(await ctx.isAdmin())) throw new UserError('Only Jira administrators can change which Jira projects, filters and issues Delivery Hub Teams reads.');
+      if (identify(settings, ctx.accountId)?.access !== 'team' && !(await ctx.isAdmin())) throw new UserError('Keep yourself as team manager, or ask a Jira administrator or app manager to make this change.');
+      // The background refresh searches as the app, which may see more than the team manager or an app manager does.
+      if (jiraScope(settings) !== jiraScope(prev) && !(await ctx.isJiraAdmin())) throw new UserError('Only Jira administrators can change which Jira projects, filters and issues Delivery Hub Teams reads.');
       const next = settle(state, settings, ctx.today);
       logChange(next, 'Admin', 'Settings saved');
       // The plan first: when another save wins, the settings stay as they were too.
@@ -579,7 +580,7 @@ function createTeamService({ store, jira, today }) {
       const { settings, state } = await load(ctx.today), i = Number(index);
       await configure(ctx, settings);
       if (!settings.people[i]) throw new UserError('Choose a person.');
-      const name = settings.people[i].name;
+      const { name, accountId } = settings.people[i];
       settings.people[i] = { name: 'Former member ' + (i + 1), role: '', access: 'member', skills: [], accountId: null, pmProjects: [], archived: true, days: [0, 1, 2, 3, 4], hoursPerDay: settings.general.workdayHours };
       // Change entries name them (and the reason for their time off), so those go too.
       const changes = state.changes.filter(c => c.by !== name && !String(c.what).includes(name));
@@ -588,6 +589,7 @@ function createTeamService({ store, jira, today }) {
       await savePlan(next, settings, ctx.today, state.rev);
       await store.set('settings', settings);
       await store.set('plan-undo', {}); // the copy kept for undo still holds their absences
+      if (accountId) await forgetSap(accountId);
       return api.getSettings(ctx);
     },
 
@@ -800,18 +802,29 @@ async function guard(name, fn) {
  */
 export function createService({ store, jira, today = utcToday }) {
   const scoped = id => (id === 't0' ? store : { get: k => store.get(id + ':' + k), set: (k, v) => store.set(id + ':' + k, v), claim: k => store.claim(id + ':' + k) });
-  const services = new Map(), team = id => services.get(id) ?? services.set(id, createTeamService({ store: scoped(id), jira, today })).get(id);
+  const services = new Map(), team = id => services.get(id) ?? services.set(id, createTeamService({ store: scoped(id), jira, today, forgetSap })).get(id);
   const teams = async () => (await store.get('teams')) ?? [{ id: 't0', name: 'Team' }];
-  const admin = async ctx => { if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators can change Delivery Hub Teams settings.'); };
+  const admin = async ctx => { if (!(await ctx.isAdmin())) throw new UserError('Only Jira administrators and app managers can change Delivery Hub Teams settings.'); };
+  const managers = async () => (await store.get('managers')) ?? { users: [], groups: [] };
+  /** App managers get a Jira admin's rights wherever ctx.isAdmin() is checked. Asked at most once per request. isJiraAdmin: Jira admins only. */
+  const withManagers = ctx => {
+    let asked;
+    const check = async () => {
+      if (await ctx.isAdmin()) return true;
+      const m = await managers();
+      return m.users.some(u => u.accountId === ctx.accountId) || (m.groups.length > 0 && !!jira && (await jira.myGroups()).some(g => m.groups.includes(g)));
+    };
+    return { ...ctx, isAdmin: () => (asked ??= check()), isJiraAdmin: ctx.isAdmin };
+  };
   const teamName = v => { const n = String(v ?? '').trim().slice(0, 60); if (!n) throw new UserError('Enter a team name.'); return n; };
 
   const routes = {
-    // Admins see every team; a team manager only the teams they manage.
+    // Admins see every team and the app managers; a team manager only the teams they manage.
     async listTeams(ctx) {
       const list = await teams();
-      if (await ctx.isAdmin()) return { teams: list };
+      if (await ctx.isAdmin()) return { teams: list, managers: await managers() };
       const mine = (await Promise.all(list.map(async t => (await team(t.id).manages(ctx.accountId)) && t))).filter(Boolean);
-      if (!mine.length) throw new UserError('Only Jira administrators and team managers can change Delivery Hub Teams settings.');
+      if (!mine.length) throw new UserError('Only Jira administrators, app managers and team managers can change Delivery Hub Teams settings.');
       return { teams: mine };
     },
     async addTeam(ctx, { name }) {
@@ -822,9 +835,21 @@ export function createService({ store, jira, today = utcToday }) {
       // ids are never reused (teams are not deleted); the create-only claim keeps two admins adding at once from getting the same one.
       let n = list.length;
       while (list.some(t => t.id === 't' + n) || !(await store.claim('team-id:t' + n))) n++;
-      const next = [...(await teams()), { id: 't' + n, name: title }];
-      await store.set('teams', next);
+      // Two admins adding at once: the later write drops the other's team, so check and add it again.
+      const entry = { id: 't' + n, name: title }, has = list => list.some(t => t.id === entry.id);
+      let next = await teams();
+      for (let i = 0; i < 3 && !has(next); i++) { await store.set('teams', [...next, entry]); next = await teams(); }
+      if (!has(next)) throw new UserError('Someone else changed the teams at the same moment. Try again.', 'stale');
       return { teams: next };
+    },
+    /** Jira admins and app managers: who else has their rights. */
+    async saveManagers(ctx, { managers: input, base }) {
+      await admin(ctx);
+      const next = validateManagers(input);
+      // base: the list the page started from, so a page left open cannot bring back someone another admin removed.
+      if (JSON.stringify(await managers()) !== JSON.stringify(base)) throw new UserError('Someone else changed the app managers. Check the list and try again.', 'stale');
+      await store.set('managers', next);
+      return { managers: next };
     },
     async renameTeam(ctx, { team: id, name }) {
       await admin(ctx);
@@ -844,7 +869,8 @@ export function createService({ store, jira, today = utcToday }) {
       const list = await teams(), seen = await Promise.all(list.map(async t => ({ ...t, as: await team(t.id).memberOf(ctx.accountId) })));
       const open = seen.filter(t => t.as), id = open.some(t => t.id === payload.team) ? payload.team : (open.find(t => t.as === 'member') ?? open[0] ?? list[0]).id;
       const ws = await team(id).handle('getWorkspace', ctx, payload);
-      return ws.error ? ws : { ...ws, team: id, teams: open.map(({ id, name }) => ({ id, name })) };
+      // admin: the planner offers settings to Jira admins and app managers, who may not be team managers.
+      return ws.error ? ws : { ...ws, team: id, teams: open.map(({ id, name }) => ({ id, name })), admin: await ctx.isAdmin().catch(() => false) };
     },
 
     // ---- SAP timesheet export: company-wide, across every live team (docs/plans/2026-11-29-sap-timesheet-export-design.md) ----
@@ -867,7 +893,7 @@ export function createService({ store, jira, today = utcToday }) {
         const { queries = [] } = await jira.parseJql(next.rules.map(ruleJql));
         queries.forEach((q, i) => { if (q.errors?.length) throw new UserError(next.rules[i].name + ': ' + q.errors[0]); });
       }
-      await store.set('sap', { ...sap, ...next });
+      await store.set('sap', { ...(await sapSettings()), ...next }); // read again: keeps the list of exports an export added meanwhile
       return { rules: next.rules, exportGroup: next.exportGroup };
     },
     /** Jira projects and their work types, to pick in the cost center rules. Exporters only. */
@@ -884,6 +910,9 @@ export function createService({ store, jira, today = utcToday }) {
       const p = period(payload.period), built = await sapBuild(sap, live, p, access);
       // shortcut: one storage key per period holds every person's cells; past ~300 people it nears the 240 KB limit, then split it by person.
       await store.set('sap-export:' + p.key, { at: new Date().toISOString(), by: ctx.accountId, cells: snapshotOf(built.sheets) });
+      // Listed so Remove personal data can find them; read again to keep a rule change saved meanwhile.
+      const now = await sapSettings();
+      if (!(now.exported ?? []).includes(p.key)) await store.set('sap', { ...now, exported: [...(now.exported ?? []), p.key] });
       return { period: p, ...built };
     }
   };
@@ -892,6 +921,13 @@ export function createService({ store, jira, today = utcToday }) {
   const SAP_ISSUES = 2000; // issues with time logged in one half-month period that one request reads
   const sapSettings = async () => (await store.get('sap')) ?? { rules: [], exportGroup: '' };
   const liveTeams = async () => (await Promise.all((await teams()).map(t => team(t.id).settingsOf()))).filter(s => !s.demo);
+  /** Remove personal data: the person's rows in every stored SAP export. */
+  async function forgetSap(accountId) {
+    for (const k of (await sapSettings()).exported ?? []) {
+      const x = await store.get('sap-export:' + k);
+      if (x?.cells?.[accountId] || x?.by === accountId) { delete x.cells[accountId]; await store.set('sap-export:' + k, { ...x, by: x.by === accountId ? null : x.by }); }
+    }
+  }
   const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, i * n + n));
 
   /**
@@ -979,6 +1015,7 @@ export function createService({ store, jira, today = utcToday }) {
   }
 
   async function handle(name, ctx, payload = {}) {
+    ctx = withManagers(ctx);
     if (Object.hasOwn(routes, name)) return guard(name, () => routes[name](ctx, payload ?? {}));
     const list = await teams().catch(() => null);
     if (!list) return { error: 'Something went wrong. Try again, or ask an admin to check the app logs.' };
