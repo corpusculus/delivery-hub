@@ -6,6 +6,8 @@ export const MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_ROWS = 50000;
 const glob = s => new RegExp('^' + s.split('*').map(x => x.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 'i');
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+/** The first header cells, for messages: a file with thousands of columns must not make an error that big. */
+export const headerList = header => { const h = header.filter(Boolean); return (h.slice(0, 20).map(c => clip(c, 60)).join(', ') || 'none') + (h.length > 20 ? ', …' : ''); };
 
 /** The header cells and the non-empty rows below them, within the size limits. Delimiter 'auto' reads it off the header row. */
 export function readTable(text, delimiter, headerRow = 1) {
@@ -37,7 +39,7 @@ export function readReport(text, profile, products, fallbackSystem = '') {
     const name = profile.columns[key] ?? '';
     cols[key] = name ? header.findIndex(h => h.toLowerCase() === name.toLowerCase()) : -1;
     if (cols[key] >= 0 || (!name && key === 'system')) continue;
-    if (required.includes(key)) fail('The column "' + (name || key) + '" (' + key + ') is not in row ' + profile.headerRow + ' of the file. Headers found: ' + (header.filter(Boolean).join(', ') || 'none') + '.');
+    if (required.includes(key)) fail('The column "' + (name || key) + '" (' + key + ') is not in row ' + profile.headerRow + ' of the file. Headers found: ' + headerList(header) + '.');
     if (name) warnings.push('The column "' + name + '" (' + key + ') is not in the file; it is left empty.');
   }
   if (cols.system < 0 && !clip(fallbackSystem, 100)) fail('Choose the system this report is for.');

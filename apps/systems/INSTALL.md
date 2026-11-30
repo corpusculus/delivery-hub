@@ -45,6 +45,7 @@ Go to **Jira settings → Apps → Delivery Hub Systems settings**:
 2. **Import profile:** check it against a real report with *Test with a file*.
 3. **System field:** the Jira field that links tickets to systems.
 4. **Editor groups:** who may import and edit. Everyone else can view.
+   **App managers** (people by account id, or groups) get the same rights as a Jira admin in this app, settings included; they open settings with *Settings* on the Delivery Hub Systems page. Empty = Jira admins only.
 5. **Web trigger token:** only if your reporting tool will send reports itself. The settings page has request templates and a sender guide.
 
 ## Updating

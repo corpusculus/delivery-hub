@@ -9,11 +9,11 @@ export async function call(name, payload = {}) {
   return res;
 }
 
-/** Opens a Delivery Hub Systems page in Jira: '' = systems, '/system/<id>' = a system, 'settings' = the admin page. */
+/** Opens a Delivery Hub Systems page in Jira: '' = systems, '/system/<id>' = a system, '/settings' = settings. */
 export async function openApp(path) {
-  if (isLocal) { location.href = path === 'settings' ? '/static/settings/' : '/static/inventory/#' + path; return; }
+  if (isLocal) { location.href = '/static/inventory/#' + path; return; }
   const { view, router } = await import('@forge/bridge');
   // localId: ari:cloud:ecosystem::extension/<app>/<environment>/static/<module>
   const [app, env] = (await view.getContext()).localId.split('/').slice(1, 3);
-  router.navigate(path === 'settings' ? `/jira/settings/apps/${app}/${env}` : `/jira/apps/${app}/${env}${path}`);
+  router.navigate(`/jira/apps/${app}/${env}${path}`);
 }

@@ -81,6 +81,7 @@ describe('releases', () => {
     expect([r.unknown, r.skipped]).toEqual([['Other'], 1]);
     expect(() => readReleases('Product,Version\nComponent A,1\n', PRODUCTS)).toThrow(/"released"/);
     expect(() => readReleases('Product,Version,Released\nOther,1,2026-01-01\n', PRODUCTS)).toThrow(/No row names a tracked product \(found: Other\)/);
+    expect(readReleases('Product,Version,Released\n' + Array.from({ length: 70 }, (_, i) => 'Component A,1.' + i + ',2026-01-01\n').join(''), PRODUCTS).products['Component A']).toHaveLength(60);
   });
   it('reads release dates as YYYY-MM-DD only, and names the rows it skips', () => {
     expect(() => readReleases('Product;Version;Released\nComponent A;5.2.0;15.01.2026\n', PRODUCTS)).toThrow(/YYYY-MM-DD.*Component A 5\.2\.0 \(15\.01\.2026\)/);
@@ -167,6 +168,16 @@ describe('validation', () => {
     expect(() => validateSettings({ ...defaultSettings(), behind: { cu: { mark: 'loud', days: 1 } } })).toThrow(/mark/);
     expect(() => validateSettings({ ...defaultSettings(), behind: { cu: { mark: 'alert', days: 1.5 } } })).toThrow(/days/);
   });
+  it('checks app managers: account ids and group names, at most 50 each', () => {
+    const s = validateSettings({ ...defaultSettings(), managers: [' 557058:f58131cb-b67d ', '557058:f58131cb-b67d', ''], managerGroups: ['leads'] });
+    expect([s.managers, s.managerGroups]).toEqual([['557058:f58131cb-b67d'], ['leads']]);
+    expect(validateSettings({ ...defaultSettings() }).managers).toEqual([]);
+    expect(() => validateSettings({ ...defaultSettings(), managers: ['Ana Novak'] })).toThrow(/not a Jira account id/);
+    expect(() => validateSettings({ ...defaultSettings(), managers: [{ id: 'x' }] })).toThrow(/not a Jira account id/);
+    expect(() => validateSettings({ ...defaultSettings(), managers: 'u1' })).toThrow(/must be a list/);
+    expect(() => validateSettings({ ...defaultSettings(), managers: Array.from({ length: 51 }, (_, i) => 'u' + i) })).toThrow(/At most 50/);
+    expect(() => validateSettings({ ...defaultSettings(), managerGroups: ['x'.repeat(101)] })).toThrow(/at most 100/);
+  });
   it('makes stable ids and reads Jira field values', () => {
     expect(slug('Alpha Prod (EU)')).toBe('alpha-prod-eu');
     expect(fieldValues({ value: 'Alpha' })).toEqual(['Alpha']);
@@ -194,6 +205,25 @@ describe('service', () => {
     expect((await call('getSettings', {}, as([], true))).settings.tokenHash).toBeUndefined();
     await store.set('settings', { ...(await store.get('settings')), viewerGroups: ['viewers'] });
     expect((await call('boot')).code).toBe('forbidden');
+  });
+
+  it('gives app managers, by account id or by group, the rights of a Jira admin', async () => {
+    const { call, as, store } = await setup();
+    const saved = () => store.get('settings');
+    const edit = (ctx, change) => call('getSettings', {}, ctx).then(r => r.settings && call('saveSettings', { settings: { ...r.settings, ...change } }, ctx));
+    expect(await edit(as([], true), { managers: ['u1'], managerGroups: ['leads'] })).toEqual({ ok: true });
+    expect((await call('getSettings')).managerNames).toEqual({ u1: 'Ana' });
+    // u1 by account id: saves settings and edits the managers list itself.
+    expect(await edit(as(), { staleDays: 7, managers: ['u2'] })).toEqual({ ok: true });
+    expect([(await saved()).staleDays, (await saved()).managers]).toEqual([7, ['u2']]);
+    // u1 by group only.
+    expect((await call('boot', {}, as(['leads']))).role).toBe('admin');
+    expect(await edit(as(['leads']), { managerGroups: [] })).toEqual({ ok: true });
+    // No longer a manager, not a Jira admin: refused, and nothing changes.
+    expect((await call('saveSettings', { settings: { ...(await saved()), staleDays: 1, managers: ['u1'] } }, as(['leads']))).code).toBe('forbidden');
+    expect((await call('getSettings', {}, as(['editors']))).error).toMatch(/app managers/);
+    expect([(await saved()).staleDays, (await saved()).managers, (await saved()).managerGroups]).toEqual([7, ['u2'], []]);
+    expect((await call('getSettings', {}, as([], true))).settings).toBeTruthy();
   });
 
   it('previews, creates, imports again and records the history', async () => {
@@ -308,6 +338,19 @@ describe('service', () => {
     expect(list.at(-1).at).toMatch(/^old/);
   });
 
+  it('keeps older imports when one refused import names a huge header', async () => {
+    const { call, store } = await setup({ groups: ['editors'] });
+    await store.set('imports', Array.from({ length: 50 }, (_, i) => ({ at: 'old' + i, systems: [], ok: true, result: '' })));
+    const huge = { csv: Array.from({ length: 30000 }, (_, i) => 'Column' + i).join(',') + '\n', system: 'Alpha', create: ['Alpha'], base: {} }; // about 330 KB
+    expect((await call('importReport', huge)).error).toMatch(/Headers found: Column0, .*Column19, …\.$/);
+    expect(await store.get('imports')).toHaveLength(51);
+    // An entry too large for the key (stored by an older version) is skipped, not counted against the older ones.
+    await store.set('imports', [{ at: 'huge', systems: [], ok: false, error: 'x'.repeat(300 * 1024) }, ...(await store.get('imports'))]);
+    await call('importReport', huge);
+    expect((await store.get('imports')).map(i => i.at)).not.toContain('huge');
+    expect(await store.get('imports')).toHaveLength(52);
+  });
+
   it('records the systems that saved when another one fails', async () => {
     const { call, store } = await setup({ groups: ['editors'] });
     await withProfile(store);
@@ -344,6 +387,7 @@ describe('service', () => {
   it('refuses a report with no servers instead of wiping the system', async () => {
     const { call } = await setup({ groups: ['editors'] });
     expect((await call('previewImport', { csv: 'Server,Product,Version\n', system: 'Alpha' })).error).toMatch(/no servers/);
+    expect((await call('previewImport', { csv: 'Server,Product,Version\nSRV-1,Component A renamed,4.2\n', system: 'Alpha' })).error).toMatch(/No software in the file matches a tracked product/);
   });
 });
 

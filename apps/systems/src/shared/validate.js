@@ -34,7 +34,7 @@ export function defaultSettings() {
   return {
     products: [],
     profiles: [{ name: 'Inventory tool', shape: 'long', delimiter: 'auto', headerRow: 1, columns: { system: '', server: 'Server', product: 'Product', version: 'Version', site: 'Site', os: 'OS' } }],
-    viewerGroups: [], editorGroups: [], systemField: '', staleDays: 30, tokenHash: '',
+    viewerGroups: [], editorGroups: [], managers: [], managerGroups: [], systemField: '', staleDays: 30, tokenHash: '',
     // A system is marked when a newer release of this kind has been out at least `days`.
     behind: { release: { mark: 'notice', days: 180 }, sp: { mark: 'warn', days: 90 }, hotfix: { mark: 'warn', days: 30 }, cu: { mark: 'alert', days: 7 } }
   };
@@ -54,7 +54,10 @@ export function validateProfile(p, i = 0) {
 /** Settings from the admin page. The web trigger token hash is never taken from input. */
 export function validateSettings(input, prev) {
   const s = input ?? {};
-  const groups = (v, label) => [...new Set(list(v ?? [], 20, label).map(g => str(g, 100, label)).filter(Boolean))];
+  const groups = (v, label, max = 20) => [...new Set(list(v ?? [], max, label).map(g => str(g, 100, label)).filter(Boolean))];
+  // Account ids look like 5b10ac8d82e05b22cc7d4ef5 or 557058:f58131cb-b67d-43c7-b30d-6b58d40bd077.
+  const managers = [...new Set(list(s.managers ?? [], 50, 'App managers').map(id => String(id ?? '').trim()).filter(Boolean))];
+  for (const id of managers) if (!/^[\w:-]{1,128}$/.test(id)) fail('App managers: "' + id.slice(0, 60) + '" is not a Jira account id.');
   const staleDays = Number(s.staleDays);
   if (!Number.isInteger(staleDays) || staleDays < 1 || staleDays > 365) fail('Stale after must be a whole number of days from 1 to 365.');
   const systemField = String(s.systemField ?? '').trim();
@@ -71,6 +74,7 @@ export function validateSettings(input, prev) {
     profiles: unique(list(s.profiles ?? [], 10, 'Import profiles').map(validateProfile), 'import profiles'),
     viewerGroups: groups(s.viewerGroups, 'Viewer groups'),
     editorGroups: groups(s.editorGroups, 'Editor groups'),
+    managers, managerGroups: groups(s.managerGroups, 'App manager groups', 50),
     systemField, staleDays, behind,
     tokenHash: prev?.tokenHash ?? ''
   };

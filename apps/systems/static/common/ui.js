@@ -26,7 +26,8 @@ export function downloadCsv(rows, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-export const day = iso => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
+/** A date; timeZone 'UTC' for date-only values (stored as midnight UTC), so they are not a day early west of UTC. */
+export const day = (iso, timeZone) => (iso ? new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric', timeZone }) : '—');
 export const ageDays = iso => (iso ? Math.floor((Date.now() - Date.parse(iso)) / 86400000) : Infinity);
 /** A file's text: UTF-8, or Windows-1252 when it is not valid UTF-8 (Excel's plain "CSV" on Windows). */
 export const decodeText = buf => { try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return new TextDecoder('windows-1252').decode(buf); } };

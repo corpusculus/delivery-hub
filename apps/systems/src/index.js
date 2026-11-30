@@ -20,6 +20,7 @@ async function request(as, path, init = {}) {
   }
 }
 const asUser = (path, init) => request(() => api.asUser(), path, init);
+const asApp = (path, init) => request(() => api.asApp(), path, init);
 
 const jira = {
   names: async ids => {
@@ -33,11 +34,12 @@ const jira = {
   // As the user: the panel shows only what the viewer may see of the ticket.
   issueField: async (key, field) => (await asUser(route`/rest/api/3/issue/${key}?fields=${field}`)).fields?.[field],
   fields: () => asUser(route`/rest/api/3/field`),
+  // As the app: Jira lets only its admins read field contexts, and app managers check them too (their role is checked first).
   fieldOptions: async field => {
     const out = [];
-    for (const ctx of (await asUser(route`/rest/api/3/field/${field}/context?maxResults=100`)).values ?? [])
+    for (const ctx of (await asApp(route`/rest/api/3/field/${field}/context?maxResults=100`)).values ?? [])
       for (let start = 0; ; start += 100) {
-        const page = await asUser(route`/rest/api/3/field/${field}/context/${ctx.id}/option?startAt=${start}&maxResults=100`);
+        const page = await asApp(route`/rest/api/3/field/${field}/context/${ctx.id}/option?startAt=${start}&maxResults=100`);
         out.push(...(page.values ?? []).filter(o => !o.disabled && !o.optionId).map(o => o.value));
         if (page.isLast !== false) break;
       }

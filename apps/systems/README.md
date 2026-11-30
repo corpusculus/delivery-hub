@@ -13,7 +13,7 @@ customer, environment, notes.
 | System page | Customer, environment, notes, last import; servers × products (servers behind the others are hatched); history of every import, newest first. Editors: Import report, Edit details, Archive. |
 | Import | File + profile → preview (rows read, changes, dropped software, warnings, new systems to confirm) → save. Refused imports are logged. |
 | Ticket panel (*System inventory*) | Reads the ticket's System field and shows each named system's versions and last import, or says the system is missing. |
-| **Delivery Hub Systems settings** (Jira admin) | Tracked products with match names (`*` wildcard), release rules (mark and days per kind of newer release) and *Upload release list*, import profiles (long/wide, column names, delimiter, header row) with a *Test with a file* button, System field and an options-vs-systems check, viewer/editor groups, stale-after days, web trigger URL + token, request templates (request + sample CSV per profile and for release lists, with Copy), recent imports. |
+| **Delivery Hub Systems settings** (Jira admins and app managers; app managers open it with *Settings* on the Delivery Hub Systems page) | Tracked products with match names (`*` wildcard), release rules (mark and days per kind of newer release) and *Upload release list*, import profiles (long/wide, column names, delimiter, header row) with a *Test with a file* button, System field and an options-vs-systems check, viewer/editor groups, app managers (account ids and groups, with a Jira admin's rights in this app), stale-after days, web trigger URL + token, request templates (request + sample CSV per profile and for release lists, with Copy), recent imports. |
 | Web trigger | `POST <url>?system=Alpha&profile=Inventory%20tool`, `Authorization: Bearer <token>`, body = CSV. Answers with fixed replies (`{"ok":true}`, 400 refused, 401, 405, 409, 500) so the app stays *Runs on Atlassian*; why a report was refused is in settings → Recent imports. Unknown systems are refused. With `?releases=1` the body is a release list instead (below). |
 
 ## Releases
@@ -62,7 +62,7 @@ It asks for your Atlassian email and an [API token](https://id.atlassian.com/man
 and run it there. Your app ID is remembered in `~/.census-forge.json`, so updates go to the same app. Moving to
 another computer? Copy that file along, or the script creates a second app.
 
-**Maintainer:** `npm run deploy` deploys the app ID in `manifest.yml` directly.
+**Maintainer:** `npm run deploy` deploys the app ID in `manifest.yml` to development, `npm run deploy:prod` runs the tests and deploys it to production.
 
 - **Only a browser?** Ask someone in your company with a terminal and Node.js (IT or a developer) to run `npm run setup`
   once, ideally under a company developer space. They can then share the install link from the developer console

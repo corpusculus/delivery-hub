@@ -17,7 +17,7 @@ const RANK = { viewer: 1, editor: 2, admin: 3 };
 const DENIED = {
   viewer: 'You are not in a group that may see the system inventory. Ask a Jira administrator.',
   editor: 'Only inventory editors can do this. Ask a Jira administrator to add you to an editor group.',
-  admin: 'Only Jira administrators can change Delivery Hub Systems settings.'
+  admin: 'Only Jira administrators and app managers can change Delivery Hub Systems settings.'
 };
 
 const sizeOf = v => new TextEncoder().encode(JSON.stringify(v)).length;
@@ -52,10 +52,11 @@ export function createService({ store, jira }) {
   const systemsOf = async () => ({ ...(await store.get('systems'))?.systems, ...Object.fromEntries((await store.list('summary:')).map(s => [s.id, s])) });
   const findSystem = (systems, name) => Object.values(systems).find(s => s.name.toLowerCase() === String(name).trim().toLowerCase());
 
-  /** The caller's role: Jira admins are admins; editor groups edit; viewer groups (or everyone, when none are set) view. */
+  /** The caller's role: Jira admins and app managers are admins; editor groups edit; viewer groups (or everyone, when none are set) view. */
   async function roleOf(ctx, settings) {
-    if (await ctx.isAdmin()) return 'admin';
-    const mine = settings.editorGroups.length || settings.viewerGroups.length ? new Set(await ctx.groups()) : new Set();
+    if (settings.managers.includes(ctx.accountId) || await ctx.isAdmin()) return 'admin';
+    const mine = settings.editorGroups.length || settings.viewerGroups.length || settings.managerGroups.length ? new Set(await ctx.groups()) : new Set();
+    if (settings.managerGroups.some(g => mine.has(g))) return 'admin';
     if (settings.editorGroups.some(g => mine.has(g))) return 'editor';
     return !settings.viewerGroups.length || settings.viewerGroups.some(g => mine.has(g)) ? 'viewer' : null;
   }
@@ -94,7 +95,13 @@ export function createService({ store, jira }) {
   async function recordImport(entry) {
     const systems = entry.systems.length > 10 ? [...entry.systems.slice(0, 10), '+' + (entry.systems.length - 10) + ' more'] : entry.systems;
     let size = 2;
-    const list = [{ ...entry, systems }, ...((await store.get('imports')) ?? [])].slice(0, IMPORTS_MAX).filter(e => (size += sizeOf(e) + 1) <= KEY_LIMIT);
+    const list = [{ ...entry, systems }, ...((await store.get('imports')) ?? [])].slice(0, IMPORTS_MAX).filter(e => {
+      // An entry that does not fit is skipped; counting it would drop every older one too.
+      const n = sizeOf(e) + 1;
+      if (size + n > KEY_LIMIT) return false;
+      size += n;
+      return true;
+    });
     await store.set('imports', list);
   }
 
@@ -106,6 +113,8 @@ export function createService({ store, jira }) {
     const profile = profileOf(settings, input.profile);
     const report = readReport(input.csv, profile, settings.products, input.system ? systemName(input.system) : '');
     if (!report.systems.length) fail('The file has no servers. Check the profile\'s header row and columns.');
+    // A renamed product in the reporting tool would otherwise clear every version.
+    if (report.droppedCount && !report.systems.some(s => s.servers.some(v => Object.keys(v.products).length))) fail('No software in the file matches a tracked product. Check the match names of the tracked products.');
     if (report.systems.length > SYSTEMS_PER_FILE) fail('The file names ' + report.systems.length + ' systems; at most ' + SYSTEMS_PER_FILE + ' are read at once.');
     const stored = await systemsOf();
     const systems = await Promise.all(report.systems.map(async s => {
@@ -145,7 +154,7 @@ export function createService({ store, jira }) {
     await saveSystem({ ...sys, ...attributes }, sys.rev);
   }
 
-  const refused = (by, source, input, e) => recordImport({ at: new Date().toISOString(), by, source, file: input.file ?? '', profile: input.profile ?? '', systems: input.system ? [String(input.system).slice(0, 100)] : [], ok: false, error: e.message }).catch(() => {});
+  const refused = (by, source, input, e) => recordImport({ at: new Date().toISOString(), by, source, file: String(input.file ?? '').slice(0, 200), profile: String(input.profile ?? '').slice(0, 100), systems: input.system ? [String(input.system).slice(0, 100)] : [], ok: false, error: String(e.message).slice(0, 1000) }).catch(() => {});
 
   // ---- releases ----
   /** Stores a release list. Products in the list replace their stored versions; the others keep theirs. */
@@ -241,7 +250,7 @@ export function createService({ store, jira }) {
       const { tokenHash, ...rest } = settings;
       const releases = (await store.get('releases')) ?? { products: {} };
       return {
-        settings: rest, empty: !Object.keys(await systemsOf()).length, hasToken: !!tokenHash, triggerUrl: jira ? await jira.triggerUrl().catch(() => '') : '', imports: await withNames((await store.get('imports')) ?? []),
+        settings: rest, managerNames: rest.managers.length && jira ? await jira.names(rest.managers).catch(() => ({})) : {}, empty: !Object.keys(await systemsOf()).length, hasToken: !!tokenHash, triggerUrl: jira ? await jira.triggerUrl().catch(() => '') : '', imports: await withNames((await store.get('imports')) ?? []),
         releases: { updated: releases.updated ?? null, products: Object.fromEntries(Object.entries(releases.products).map(([p, v]) => [p, { count: v.length, newest: v[0] ?? null }])) }
       };
     },

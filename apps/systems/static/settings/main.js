@@ -1,4 +1,4 @@
-// Delivery Hub Systems settings (Jira admins): tracked products, import profiles, the System field, access, the web trigger, recent imports.
+// Delivery Hub Systems settings (Jira admins and app managers): tracked products, import profiles, the System field, access, the web trigger, recent imports.
 import { call, openApp } from '../common/backend.js';
 import { $, esc, options, modal, closeModal, toast, day, readFile, LEVEL_NAMES } from '../common/ui.js';
 import { requestTemplates } from './templates.js';
@@ -25,7 +25,8 @@ function collect() {
     })),
     behind: Object.fromEntries([...document.querySelectorAll('[data-level]')].map(r => [r.dataset.level, { mark: val(r, 'mark'), days: Number(val(r, 'days')) }])),
     systemField: $('systemField').value, staleDays: Number($('staleDays').value),
-    viewerGroups: textList($('viewerGroups').value), editorGroups: textList($('editorGroups').value)
+    viewerGroups: textList($('viewerGroups').value), editorGroups: textList($('editorGroups').value),
+    managers: textList($('managers').value), managerGroups: textList($('managerGroups').value)
   };
 }
 
@@ -48,22 +49,24 @@ function render() {
   const imports = page.imports.slice(0, 50).map(i => '<tr><td class="stamp">' + day(i.at) + ' ' + new Date(i.at).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) + '</td><td>' + (i.source === 'webtrigger' ? 'Web trigger' : 'Upload by ' + esc(i.byName)) + '</td><td>' + esc(i.systems.join(', ') || '—') + '</td><td>' + (i.ok ? esc(i.result) : '<span class="error">' + esc(i.error) + '</span>') + '</td></tr>').join('');
 
   $('view').innerHTML =
-    '<section class="hero"><div><h1>Settings</h1><p>What Delivery Hub Systems tracks, how it reads reports, and who may see and import them. Only Jira administrators see this page.</p></div><div class="row"><button class="primary" id="save">Save settings</button></div></section>' +
+    '<section class="hero"><div><h1>Settings</h1><p>What Delivery Hub Systems tracks, how it reads reports, and who may see and import them. Only Jira administrators and app managers can open it.</p></div><div class="row"><button class="primary" id="save">Save settings</button></div></section>' +
     section('Tracked products', 'Only these are kept from a report; everything else is dropped and listed in the import preview. The order here is the column order everywhere.',
       (s.products.length ? '<table class="reg"><thead><tr><th>Product</th><th>Match names in the report (comma-separated, * = anything)</th><th></th></tr></thead><tbody>' + products + '</tbody></table>' : '<p class="empty">No tracked products: every import would drop all software.</p>'),
       '<button id="addProduct">Add product</button>') +
     section('Releases', 'Released versions per product, sent from JFrog to the web trigger with <code>?releases=1</code> or uploaded here. A system is marked when a release newer than its lowest installed version has been out at least the days below; the first part of the version that differs decides the kind. CU, SP and other text after the numbers count as updates after the release; alpha, beta and rc as before it.',
       '<div class="scroll"><table class="reg"><thead><tr><th>Kind of newer release</th><th>Example</th><th>Mark</th><th>After days</th></tr></thead><tbody>' + rules + '</tbody></table></div>' +
-      (stored.length ? '<p class="sub">Stored, updated ' + day(page.releases.updated) + ': ' + stored.map(([p, r]) => esc(p) + ' — ' + r.count + ' versions, newest <code class="v">' + esc(r.newest?.version) + '</code> ' + day(r.newest?.at)).join(' · ') + '</p>' : '<p class="empty">No release list yet: nothing is marked.</p>'),
+      (stored.length ? '<p class="sub">Stored, updated ' + day(page.releases.updated) + ': ' + stored.map(([p, r]) => esc(p) + ' — ' + r.count + ' versions, newest <code class="v">' + esc(r.newest?.version) + '</code> ' + day(r.newest?.at, 'UTC')).join(' · ') + '</p>' : '<p class="empty">No release list yet: nothing is marked.</p>'),
       '<button id="uploadReleases">Upload release list…</button>') +
     section('Import profiles', 'How a report’s columns are read. Long files have a row per server and product; wide files (like the old Excel sheets) a row per server with a column per product. Headers match without regard to case.',
       s.profiles.map(profile).join(''), '<button id="addProfile">Add profile</button>') +
     section('Jira', 'The ticket panel reads this field and shows the inventory of the system it names. Its values must equal system names.',
       '<div class="form"><label class="field">System field<select id="systemField">' + options([['', 'Not chosen'], ...fields.map(f => [f.id, f.name + ' (' + f.id + ')'])], s.systemField) + '</select></label>' +
       '<div class="field">Check<button id="check" type="button">Compare options with systems</button><span class="hint">Lists field options with no system, and systems with no option.</span></div></div><div id="checkResult"></div>') +
-    section('Access', 'Jira administrators can do everything. Group names as in Jira, comma-separated.',
+    section('Access', 'Jira administrators and app managers can do everything, including these settings. Group names as in Jira, comma-separated.',
       '<div class="form"><label class="field">Viewer groups<input id="viewerGroups" value="' + esc(listText(s.viewerGroups)) + '" placeholder="Everyone with Jira access"><span class="hint">Empty = everyone. Restrict it if server names are sensitive.</span></label>' +
       '<label class="field">Editor groups<input id="editorGroups" value="' + esc(listText(s.editorGroups)) + '" placeholder="inventory-editors"><span class="hint">Import reports, edit customer, environment and notes, archive.</span></label>' +
+      '<label class="field">App manager groups<input id="managerGroups" value="' + esc(listText(s.managerGroups)) + '" placeholder="Only Jira administrators"><span class="hint">Same rights as a Jira administrator in this app. They open settings from Delivery Hub Systems.</span></label>' +
+      '<label class="field">App managers (people)<input id="managers" value="' + esc(listText(s.managers)) + '" placeholder="Jira account ids, comma-separated"><span class="hint">The account id is the last part of the address of the person’s Jira profile.' + (s.managers.length ? ' Listed: ' + esc(s.managers.map(id => page.managerNames[id] ?? id).join(', ')) + '.' : '') + '</span></label>' +
       '<label class="field">Stale after (days)<input id="staleDays" type="number" min="1" max="365" value="' + s.staleDays + '"><span class="hint">Older imports are marked: the data may be out of date.</span></label></div>') +
     section('Automatic import', 'The reporting tool can send each report itself, and a JFrog job the release list (add <code>?releases=1</code>). Both need this URL and a token. Profile defaults to the first one.',
       '<div class="form"><label class="field full">Web trigger URL<input readonly value="' + esc(page.triggerUrl || 'Available once the app is deployed') + '"></label></div>' +
@@ -197,15 +200,19 @@ async function load() {
   } catch (e) { $('view').innerHTML = '<section class="hero"><div><h1>Settings</h1><p class="error">' + esc(e.message) + '</p></div></section>'; }
 }
 
-$('close').onclick = closeModal;
-$('appLink').onclick = () => openApp('');
-(async () => {
-  if (import.meta.env.DEV) {
-    const { localRole, setLocalRole, resetDemo } = await import('../common/local.js');
-    $('roleBox').hidden = $('resetDemo').hidden = false;
-    $('role').value = localRole();
-    $('role').onchange = e => { setLocalRole(e.target.value); load(); };
-    $('resetDemo').onclick = resetDemo;
-  }
-  load();
-})();
+// Inside the global page (/settings, for app managers) that page's frame and router drive load(); on its own (Jira admin page) this wires its frame.
+if ($('appLink')) {
+  $('close').onclick = closeModal;
+  $('appLink').onclick = () => openApp('');
+  (async () => {
+    if (import.meta.env.DEV) {
+      const { localRole, setLocalRole, resetDemo } = await import('../common/local.js');
+      $('roleBox').hidden = $('resetDemo').hidden = false;
+      $('role').value = localRole();
+      $('role').onchange = e => { setLocalRole(e.target.value); load(); };
+      $('resetDemo').onclick = resetDemo;
+    }
+    load();
+  })();
+}
+export { load };

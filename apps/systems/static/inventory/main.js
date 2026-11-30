@@ -1,6 +1,6 @@
 // Delivery Hub Systems global page: the systems register, one page per system, and report import.
-// Routes: '' = systems, '/system/<id>' = a system. In Jira the path lives in Jira's URL (Forge history), locally in the hash.
-import { call, isLocal, openApp } from '../common/backend.js';
+// Routes: '' = systems, '/system/<id>' = a system, '/settings' = settings (the Jira admin page is for Jira admins only, so app managers open them here). In Jira the path lives in Jira's URL (Forge history), locally in the hash.
+import { call, isLocal } from '../common/backend.js';
 import { $, esc, options, modal, closeModal, toast, downloadCsv, day, ageDays, readFile, versionCell, behindMark } from '../common/ui.js';
 import { compareVersions, versionRange } from '../../src/shared/version.js';
 import { MAX_BYTES } from '../../src/shared/import.js';
@@ -16,8 +16,10 @@ const fail = e => { $('view').innerHTML = '<section class="hero"><div><h1>Delive
 
 function route() {
   scrollTo(0, 0);
-  const m = path().match(/^\/system\/([\w-]+)/);
-  (m ? showSystem(m[1]) : showList()).catch(fail);
+  const m = path().match(/^\/system\/([\w-]+)/), settings = path() === '/settings';
+  $('systemsLink').hidden = !settings;
+  if (settings) $('settingsLink').hidden = true;
+  (settings ? import('../settings/main.js').then(s => s.load()) : m ? showSystem(m[1]) : showList()).catch(fail);
 }
 
 // ---------------- systems register ----------------
@@ -226,7 +228,8 @@ function renderPreview(p) {
 
 // ---------------- start ----------------
 $('close').onclick = closeModal;
-$('settingsLink').onclick = () => openApp('settings');
+$('settingsLink').onclick = () => go('/settings');
+$('systemsLink').onclick = () => go('');
 (async () => {
 if (import.meta.env.DEV) {
   const { localRole, setLocalRole, resetDemo } = await import('../common/local.js');

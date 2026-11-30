@@ -1,10 +1,10 @@
 // Release lists (from JFrog, by web trigger or upload) and the marks systems get for running behind them.
-import { productMatcher, readTable } from './import.js';
+import { productMatcher, readTable, headerList } from './import.js';
 import { compareVersions, changeLevel, isPreRelease } from './version.js';
 import { fail, clip, MARKS } from './validate.js';
 
-// Newest versions kept per product: enough history for a system years behind, small enough for one storage key.
-export const KEEP = 150;
+// Newest versions kept per product: marks only use releases newer than the installed one, and 40 products share one storage key.
+export const KEEP = 60;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 
 /**
@@ -15,7 +15,7 @@ export function readReleases(text, products) {
   const table = readTable(text, 'auto'), header = table.header.map(h => h.toLowerCase()), rows = table.rows;
   const [p, v, d] = ['product', 'version', 'released'].map(c => {
     const i = header.indexOf(c);
-    return i >= 0 ? i : fail('The column "' + c + '" is not in the first row. A release list has the columns Product, Version, Released. Found: ' + (header.filter(Boolean).join(', ') || 'none') + '.');
+    return i >= 0 ? i : fail('The column "' + c + '" is not in the first row. A release list has the columns Product, Version, Released. Found: ' + headerList(header) + '.');
   });
   const match = productMatcher(products), found = {}, unknown = new Set(), bad = [];
   let skipped = 0;
