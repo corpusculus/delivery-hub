@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build --config vite.config.mjs --mode inventory && vite build --config vite.config.mjs --mode settings && vite build --config vite.config.mjs --mode issue",
     "test": "vitest run",
-    "lint": "forge lint",
+    "lint": "npm run build && forge lint",
     "deploy": "npm run build && forge deploy -e production"
   },
   "dependencies": {

@@ -8,7 +8,7 @@
     "dev": "vite",
     "build": "vite build --mode planner && vite build --mode settings && vite build --mode portfolio && vite build --mode gadget && vite build --mode issue",
     "test": "vitest run",
-    "lint": "forge lint",
+    "lint": "npm run build && forge lint",
     "deploy": "npm run build && forge deploy",
     "setup": "node scripts/setup.mjs"
   },
