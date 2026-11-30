@@ -23,7 +23,23 @@ npm test                     # tests of all four apps
 npm run dev                  # Teams preview with demo data: http://localhost:5173/static/planner/
 ```
 
-Deploy and install: see each app's README (`npm run deploy`, or `npm run setup` for a company's own copy).
+Deploy: in an app's folder, `npm run deploy` goes to development and `npm run deploy:prod` runs the tests, then goes to production
+(both build first). Install on a company's own site: `npm run setup` (see each app's README).
+
+### Update everything you have installed
+
+Once the apps are registered (`forge register` put your app id in each `manifest.yml`) and installed on your site, one
+command updates all of them:
+
+```sh
+npm run update -- yoursite.atlassian.net                       # all four apps, production
+npm run update -- yoursite.atlassian.net teams time            # only these apps
+npm run update -- yoursite.atlassian.net --env development     # another environment
+```
+
+It pulls the latest code (keeping your app ids), installs packages, then for each app builds, deploys and upgrades the
+installation on your site. When an app asks for a new permission, the upgrade asks Jira for it; a site admin may have to
+approve it under **Apps → Manage apps**.
 Publish to other sites (installation link or Atlassian Marketplace): [docs/PUBLISHING.md](docs/PUBLISHING.md).
 
 Formerly: Systems = *Census* (`Assets`), Projects = *PM Planner* (`PMplanner`), Teams = *Team Planner Relay* (`Relay`), Time = *Time tracking (charged)* (`TimeTracking`).

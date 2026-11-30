@@ -5,6 +5,7 @@
   "scripts": {
     "postinstall": "npm ci --prefix apps/systems && npm ci --prefix apps/projects && npm ci --prefix apps/teams && npm ci --prefix apps/time",
     "test": "npm test --prefix apps/systems && npm test --prefix apps/projects && npm test --prefix apps/teams && npm test --prefix apps/time",
-    "dev": "npm run dev --prefix apps/teams"
+    "dev": "npm run dev --prefix apps/teams",
+    "update": "node scripts/update.mjs"
   }
 }

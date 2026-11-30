@@ -9,7 +9,8 @@
     "build": "vite build --config vite.config.mjs --mode inventory && vite build --config vite.config.mjs --mode settings && vite build --config vite.config.mjs --mode issue",
     "test": "vitest run",
     "lint": "npm run build && forge lint",
-    "deploy": "npm run build && forge deploy -e production"
+    "deploy": "npm run build && forge deploy -e development",
+    "deploy:prod": "npm test && npm run build && forge deploy -e production"
   },
   "dependencies": {
     "@forge/api": "^8.5.1",

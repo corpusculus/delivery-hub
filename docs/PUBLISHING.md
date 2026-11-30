@@ -28,7 +28,7 @@ forge deploy -e production
 forge install -e production --product jira --site <your-test-site>.atlassian.net
 ```
 
-Teams, Projects and Systems also have `npm run deploy` (build and deploy) and `npm run setup` (register, deploy and install in one go).
+Teams, Projects and Systems also have `npm run deploy` (build and deploy to development), `npm run deploy:prod` (test, build, deploy to production) and `npm run setup` (register, deploy and install in one go).
 Check the app works on the test site with a **non-admin** user too. Marketplace reviewers test on a fresh site.
 
 ## 2a. Share by installation link (no Marketplace)
@@ -95,6 +95,6 @@ support as https://github.com/corpusculus/delivery-hub/issues.
 | `read:jira-work` | all | read the issues, projects, versions and work logs the app plans or reports on |
 | `write:jira-work` | Teams, Projects, Time | set dates and issue properties, log work, add comments |
 | `read:jira-user` | all | show people's names and avatars, check who may see what |
-| `manage:jira-configuration` | Systems | read custom field contexts and their options (Jira asks for this scope to list them) |
+| `manage:jira-configuration` | Systems, Time | read custom field contexts and their options (Jira asks for this scope to list them); Time also reads and writes its field's context settings |
 | `storage:app` | all | keep the app's own settings and data in Forge storage |
 | `styles: unsafe-inline` | Teams, Projects, Systems | inline styles in the app's pages; no inline scripts |

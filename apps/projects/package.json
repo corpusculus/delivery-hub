@@ -9,7 +9,8 @@
     "build": "vite build --mode planner && vite build --mode settings && vite build --mode portfolio && vite build --mode gadget && vite build --mode issue",
     "test": "vitest run",
     "lint": "npm run build && forge lint",
-    "deploy": "npm run build && forge deploy",
+    "deploy": "npm run build && forge deploy -e development",
+    "deploy:prod": "npm test && npm run build && forge deploy -e production",
     "setup": "node scripts/setup.mjs"
   },
   "license": "MIT",

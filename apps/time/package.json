@@ -6,7 +6,8 @@
   "scripts": {
     "lint": "eslint src/**/* || npm run --silent hook-errors",
     "hook-errors": "echo '\\x1b[31mThe build failed because a Forge UI hook is being used incorrectly. Forge UI hooks follow the same rules as React Hooks but have their own API definitions. See the Forge documentation for details on how to use Forge UI hooks.\n' && exit 1",
-    "deploy": "npm ci && forge deploy",
+    "deploy": "npm ci && forge deploy -e development",
+    "deploy:prod": "npm ci && npm test && forge deploy -e production",
     "test": "node --test --experimental-test-module-mocks test/*.test.js"
   },
   "devDependencies": {
