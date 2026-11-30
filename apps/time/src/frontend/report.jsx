@@ -8,6 +8,7 @@ import { formatHours } from '../lib/duration.js';
 import { sumWorklogs, totalsBy, worklogsToCsv } from '../lib/worklog.js';
 import { call } from './call.js';
 import { download } from './download.js';
+import { Settings } from './Settings.jsx';
 
 const iso = (d) => d.toLocaleDateString('sv-SE'); // YYYY-MM-DD in the user's time zone
 const monthRange = (offset) => {
@@ -53,6 +54,7 @@ const Report = () => {
   const [worklogs, setWorklogs] = useState(null);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(0); // worklogs read so far, while a long report loads
 
   useEffect(() => {
     // shortcut: lists the first 100 projects the user can see; add search-as-you-type if a site has more.
@@ -74,9 +76,18 @@ const Report = () => {
   const run = async () => {
     setLoading(true);
     setError(null);
+    setLoaded(0);
     try {
-      const res = await call('getReport', { ...range, projectKeys: selected.map((o) => o.value) });
-      setWorklogs(res.worklogs);
+      // The backend answers a long range in parts: call again with its nextCursor until there is none.
+      const all = [];
+      let cursor;
+      do {
+        const res = await call('getReport', { ...range, projectKeys: selected.map((o) => o.value), cursor });
+        all.push(...res.worklogs);
+        setLoaded(all.length);
+        cursor = res.nextCursor;
+      } while (cursor);
+      setWorklogs(all);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -111,8 +122,9 @@ const Report = () => {
         </Field>
         <ButtonGroup label="Report actions">
           <LoadingButton appearance="primary" isLoading={loading} onClick={run}>Show report</LoadingButton>
-          <Button isDisabled={!worklogs?.length} onClick={exportCsv}>Export CSV</Button>
+          <Button isDisabled={loading || !worklogs?.length} onClick={exportCsv}>Export CSV</Button>
         </ButtonGroup>
+        {loading && loaded > 0 && <Text>{`Loading… ${loaded} worklogs so far`}</Text>}
       </Stack>
 
       {error && <SectionMessage appearance="warning"><Text>{error}</Text></SectionMessage>}
@@ -164,8 +176,35 @@ const Report = () => {
   );
 };
 
+// The page: the report, plus a Settings tab for Jira admins and app managers (the backend decides who sees it).
+const Page = () => {
+  const [settings, setSettings] = useState(null);
+
+  useEffect(() => {
+    call('getSettings').then(setSettings).catch((e) => console.error('Could not load settings', e));
+  }, []);
+
+  // Always the same tree, with the Settings tab added once allowed: swapping trees would remount the report and lose its filters.
+  return (
+    <Tabs id="page-tabs">
+      <TabList>
+        <Tab>Report</Tab>
+        {settings?.allowed && <Tab>Settings</Tab>}
+      </TabList>
+      <TabPanel>
+        <Box xcss={xcss({ width: '100%', paddingTop: 'space.200' })}><Report /></Box>
+      </TabPanel>
+      {settings?.allowed && (
+        <TabPanel>
+          <Box xcss={xcss({ width: '100%', paddingTop: 'space.200' })}><Settings settings={settings} /></Box>
+        </TabPanel>
+      )}
+    </Tabs>
+  );
+};
+
 ForgeReconciler.render(
   <React.StrictMode>
-    <Report />
+    <Page />
   </React.StrictMode>,
 );

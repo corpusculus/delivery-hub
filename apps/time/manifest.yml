@@ -76,6 +76,7 @@ permissions:
     - read:jira-work
     - write:jira-work
     - read:jira-user
+    - manage:jira-configuration # read and write the field's context configuration (the settings)
     - storage:app
 app:
   runtime:

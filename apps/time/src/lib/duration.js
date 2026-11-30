@@ -1,6 +1,16 @@
 // Jira-style durations: "2w 1d 3h 30m", decimals allowed ("1.5h"), a plain number means minutes.
 export const DEFAULT_CFG = { hoursPerDay: 8, daysPerWeek: 5 };
 
+// Allowed range of each field setting. The settings forms and the backend both check against it.
+const CFG_RANGE = { hoursPerDay: [1, 24], daysPerWeek: [1, 7] };
+
+/** Error message for a setting value out of range, or null when it is fine. Decimals are allowed: many teams work 7.5-hour days. */
+export function cfgError(key, value) {
+  const [min, max] = CFG_RANGE[key];
+  const n = Number(value);
+  return Number.isFinite(n) && n >= min && n <= max ? null : `Enter a number from ${min} to ${max}, e.g. 7.5`;
+}
+
 const unitSeconds = ({ hoursPerDay, daysPerWeek }) => ({
   w: daysPerWeek * hoursPerDay * 3600,
   d: hoursPerDay * 3600,

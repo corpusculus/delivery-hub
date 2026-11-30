@@ -45,12 +45,16 @@ const cell = (v) => {
   return /[";\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 const hours = (s) => (s / 3600).toFixed(2).replace('.', ',');
+const minutes = (s) => Math.round(s / 60);
 
 /** UTF-8 BOM + semicolons + comma decimals: opens correctly in Excel with European locales. */
+// Hours are rounded per row, so their sum can drift from the report (6 x 10m = 6 x 0,17 = 1,02 h). The whole-minute
+// columns sum exactly; they come last so files read by column position keep working.
 export function worklogsToCsv(rows) {
-  const header = ['Issue Key', 'Field', 'User', 'Account ID', 'Date', 'Worked (h)', 'Charged (h)', 'Comment'];
+  const header = ['Issue Key', 'Field', 'User', 'Account ID', 'Date', 'Worked (h)', 'Charged (h)', 'Comment', 'Worked (min)', 'Charged (min)'];
   const lines = rows.map((r) =>
-    [r.issueKey, r.fieldName, r.userName, r.accountId, r.started, hours(r.timeSpentSeconds), hours(r.chargedSeconds), r.comment]
+    [r.issueKey, r.fieldName, r.userName, r.accountId, r.started, hours(r.timeSpentSeconds), hours(r.chargedSeconds), r.comment,
+      minutes(r.timeSpentSeconds), minutes(r.chargedSeconds)]
       .map(cell)
       .join(';'),
   );

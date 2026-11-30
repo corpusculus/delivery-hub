@@ -45,9 +45,16 @@ test('csv: BOM, semicolons, comma decimals, formula and quote escaping', () => {
   }]);
   assert.equal(csv[0], '﻿');
   const [header, row] = csv.slice(1).split('\r\n');
-  assert.equal(header, 'Issue Key;Field;User;Account ID;Date;Worked (h);Charged (h);Comment');
-  assert.equal(row, `AB-1;Dev Time;Ana;x1;2026-11-27;1,50;1,00;"'=SUM(A1); ""hi"""`);
-  assert.ok(worklogsToCsv([{ comment: '\t=1+1', timeSpentSeconds: 0, chargedSeconds: 0 }]).endsWith(`;'\t=1+1`));
+  assert.equal(header, 'Issue Key;Field;User;Account ID;Date;Worked (h);Charged (h);Comment;Worked (min);Charged (min)');
+  assert.equal(row, `AB-1;Dev Time;Ana;x1;2026-11-27;1,50;1,00;"'=SUM(A1); ""hi""";90;60`);
+  assert.ok(worklogsToCsv([{ comment: '\t=1+1', timeSpentSeconds: 0, chargedSeconds: 0 }]).endsWith(`;'\t=1+1;0;0`));
+});
+
+test('csv: the whole-minute columns add up to the report total where rounded hours do not', () => {
+  const rows = Array.from({ length: 6 }, () => ({ timeSpentSeconds: 600, chargedSeconds: 600 })); // six 10-minute worklogs = 1h
+  const cells = worklogsToCsv(rows).split('\r\n').slice(1).map((line) => line.split(';'));
+  assert.equal(cells.reduce((sum, c) => sum + Number(c[8]), 0), 60);
+  assert.equal(cells.reduce((sum, c) => sum + Number(c[9]), 0), 60);
 });
 
 test('worklog form: charged defaults to time spent, remaining optional, errors are readable', async () => {

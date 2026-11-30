@@ -1,6 +1,6 @@
 # Privacy policy
 
-*Last updated: 2026-11-27*
+*Last updated: 2026-11-30*
 
 This policy covers the Jira Cloud app **Delivery Hub Time** (formerly *Time tracking (charged)*) ("the app").
 
@@ -13,6 +13,7 @@ This policy covers the Jira Cloud app **Delivery Hub Time** (formerly *Time trac
   - when the worklog was created.
 - **Field values**: the totals of each field (estimate, time spent, remaining, charged), stored by Jira as a custom field value on the issue.
 - **Field settings**: hours per day and days per week, stored by Jira with the field's configuration.
+- **App managers**: the Atlassian account IDs and Jira group names allowed to change the settings, in the app's Forge storage.
 
 The app does not store names, email addresses or avatars. It reads display names from Jira when it shows or exports worklogs.
 
