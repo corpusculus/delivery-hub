@@ -25,7 +25,7 @@ The issue's Activity section gets a **Worklogs (charged)** tab. It lists worked 
 ```
 npm install
 npm test                                     # unit tests
-forge deploy --non-interactive -e development
+npm run deploy -- --non-interactive -e development   # installs the locked packages first, then deploys
 forge install --non-interactive --site <site>.atlassian.net --product jira -e development
 ```
 

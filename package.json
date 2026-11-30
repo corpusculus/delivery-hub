@@ -3,7 +3,7 @@
   "private": true,
   "description": "Delivery Hub: four Jira Cloud apps (Systems, Projects, Teams, Time). Each app lives in apps/<name> with its own package.json.",
   "scripts": {
-    "postinstall": "npm install --prefix apps/systems && npm install --prefix apps/projects && npm install --prefix apps/teams && npm install --prefix apps/time",
+    "postinstall": "npm ci --prefix apps/systems && npm ci --prefix apps/projects && npm ci --prefix apps/teams && npm ci --prefix apps/time",
     "test": "npm test --prefix apps/systems && npm test --prefix apps/projects && npm test --prefix apps/teams && npm test --prefix apps/time",
     "dev": "npm run dev --prefix apps/teams"
   }

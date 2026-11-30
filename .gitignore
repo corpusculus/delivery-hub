@@ -1,3 +1,5 @@
 node_modules/
 dist/
 .DS_Store
+# the top level has no packages, so its lockfile is only noise
+/package-lock.json
