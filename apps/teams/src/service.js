@@ -101,7 +101,7 @@ function createTeamService({ store, jira, today, forgetSap }) {
   function settle(state, settings, day) {
     const next = normalize(state, settings), model = createModel(settings, day);
     const orphan = t => !t.started && !t.history?.length && !model.eligible(t).length;
-    next.unmapped = [...next.unmapped, ...next.tasks.filter(orphan).map(t => ({ key: t.key ?? '', summary: t.name, project: model.projects[t.p]?.name ?? '', reason: 'Nobody covers ' + settings.systems[t.s] + ' after the settings change.' }))];
+    next.unmapped = [...next.unmapped, ...next.tasks.filter(orphan).map(t => ({ key: t.key ?? '', summary: t.name, project: model.projects[t.p]?.name ?? '', reason: (model.projects[t.p]?.name ?? 'Its project') + ' has no lead or backup after the settings change.' }))];
     next.tasks = next.tasks.filter(t => !orphan(t));
     model.schedule(next);
     return next;
@@ -484,7 +484,12 @@ function createTeamService({ store, jira, today, forgetSap }) {
       if (!t) return { planned: false };
       const M = createModel(settings, ctx.today), plan = M.schedule(state), x = plan.get(t.id), p = M.projects[t.p], likely = { end: Math.min(M.likelySchedule(state).get(t.id).end, x.end) }; // the no-buffer run can place a task later
       const ds = dateStatus(t), iso = d => (d ? M.fmtIso(d) : '');
+      // The person planned for it, or the team manager, can answer the asked date right here (answerDate checks it again).
+      const me = identify(settings, ctx.accountId), mine = me?.access === 'team' || (me?.access === 'member' && x.who === me.person);
+      const answer = mine && liveTime(settings) && t.key && t.actual == null && settings.general.teamDateField
+        ? { taskId: t.id, asked: t.asked ?? '', suggest: Number.isFinite(x.end) ? M.cal.isoOfDay(Math.floor((x.end - 1) / M.spd)) : t.asked ?? ctx.today } : null;
       return {
+        answer,
         src: t.src ?? '', likely: M.fmt(likely.end - 1), latest: M.fmt(x.end - 1), asked: iso(t.asked), promised: iso(t.promised), dateStatus: ds, missesFinal: M.missesFinal(t, x),
         planned: true, status: M.statusOf(t), owner: M.who(x.who).name, window: M.span(x.start, x.end - 1),
         work: M.hrs(M.effectiveWork(t)), buffer: M.hrs(M.duration(t) - M.effectiveWork(t)), waiting: t.wait ? (t.wait.shared ? t.wait.reason : 'Waiting') : '',
@@ -660,6 +665,18 @@ function createTeamService({ store, jira, today, forgetSap }) {
       await configure(ctx, await settingsOf());
       if (!jira) return { fields: [] };
       return { fields: (await jira.fields()).filter(f => f.custom).map(f => ({ id: f.id, name: f.name })).sort((a, b) => a.name.localeCompare(b.name)) };
+    },
+
+    /** People assigned to recent work in these Jira projects (open, or resolved in the last 90 days), to add a team in one go. */
+    async jiraAssignees(ctx, { keys } = {}) {
+      await configure(ctx, await settingsOf());
+      if (!jira) return { users: [] };
+      const wanted = [...new Set((Array.isArray(keys) ? keys : []).map(String))].filter(k => /^[A-Z][A-Z0-9_]{0,19}$/.test(k)).slice(0, 50);
+      if (!wanted.length) throw new UserError('Connect a Jira project first.');
+      const jql = 'project in (' + wanted.map(k => '"' + k + '"').join(', ') + ') AND assignee is not EMPTY AND (statusCategory != Done OR resolved >= -90d) ORDER BY updated DESC';
+      const users = new Map();
+      for (const i of await searchAll(jql, ['assignee'], 1000)) { const u = i.fields?.assignee; if (u?.accountId && u.accountType === 'atlassian') users.set(u.accountId, u.displayName); }
+      return { users: [...users].map(([accountId, name]) => ({ accountId, name })).sort((a, b) => a.name.localeCompare(b.name)) };
     },
 
     async searchUsers(ctx, { query }) {
@@ -861,7 +878,7 @@ export function createService({ store, jira, today = utcToday }) {
     },
     /** The issue panel looks for the issue in every team's plan. */
     async issuePlan(ctx, payload) {
-      for (const t of await teams()) { const r = await team(t.id).handle('issuePlan', ctx, payload); if (r.planned) return { ...r, team: t.name }; }
+      for (const t of await teams()) { const r = await team(t.id).handle('issuePlan', ctx, payload); if (r.planned) return { ...r, team: t.name, teamId: t.id }; }
       return { planned: false };
     },
     /** Opens the requested team if the caller is on it, else their first team (live membership before demo teams). */

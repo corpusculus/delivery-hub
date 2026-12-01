@@ -158,7 +158,9 @@ export function createModel(settings, todayIso) {
   function eligible(t) {
     const p = projects[t.p];
     if (!p) return [];
-    const list = [...new Set([p.lead, p.back])].filter(w => w != null && people[w] && !people[w].archived && people[w].skills.includes(t.s));
+    const contacts = [...new Set([p.lead, p.back])].filter(w => w != null && people[w] && !people[w].archived);
+    // Nobody with the skill: the lead and backup still take it, so a team without skills set up yet gets a plan.
+    const skilled = contacts.filter(w => people[w].skills.includes(t.s)), list = skilled.length ? skilled : contacts;
     if (t.prefer != null && list.includes(t.prefer)) list.sort((a, b) => (b === t.prefer) - (a === t.prefer));
     return list;
   }

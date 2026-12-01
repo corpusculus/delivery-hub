@@ -56,7 +56,10 @@ export function assignWorkType(types, name, to) {
   });
 }
 
-/** Index of the first task type whose rules all match, or -1. A type without rules only applies to tasks added in Delivery Hub Teams. */
+/** The task type for issues no rule matches: the first type without rules ("Custom activity" by default), or -1. */
+export const fallbackType = types => types.findIndex(t => !t.archived && !list(t.issueTypes).length && !list(t.labels).length && !list(t.components).length && !(t.field && list(t.fieldValues).length));
+
+/** Index of the first task type whose rules all match, or -1. A type without rules takes Jira issues only as the fallback (see fallbackType). */
 export function matchType(fields, types) {
   const it = String(fields.issuetype?.name || '').toLowerCase();
   const labels = (fields.labels || []).map(l => l.toLowerCase());
@@ -76,8 +79,8 @@ function systemOf(fields, type, settings) {
   return byComponent >= 0 ? byComponent : settings.types[type].system;
 }
 
-const covers = (settings, p, s) => [settings.projects[p].lead, settings.projects[p].back]
-  .some(w => w != null && settings.people[w] && !settings.people[w].archived && settings.people[w].skills.includes(s));
+// The scheduler gives work nobody has the skill for to the lead and backup, so an issue only needs one of them.
+const staffed = (settings, p) => [settings.projects[p].lead, settings.projects[p].back].some(w => w != null && settings.people[w] && !settings.people[w].archived);
 
 /** issues: [{ p, issue }]. Returns { tasks, unmapped }. Tasks carry no rank; the caller merges them into the plan. */
 export function mapIssues(issues, settings, completed, todayIso) {
@@ -86,10 +89,10 @@ export function mapIssues(issues, settings, completed, todayIso) {
   for (const { p, issue } of issues) {
     const f = issue.fields || {}, base = { key: issue.key, summary: String(f.summary || '').slice(0, 120), project: settings.projects[p].name };
     if (ignored(settings, f.issuetype?.name)) continue;
-    const type = matchType(f, settings.types);
+    const matched = matchType(f, settings.types), type = matched >= 0 ? matched : fallbackType(settings.types);
     if (type < 0) { unmapped.push({ ...base, reason: 'No task type matches work type “' + (f.issuetype?.name || '?') + '”.' }); continue; }
+    if (!staffed(settings, p)) { unmapped.push({ ...base, reason: base.project + ' has no lead or backup.' }); continue; }
     const s = systemOf(f, type, settings);
-    if (!covers(settings, p, s)) { unmapped.push({ ...base, reason: 'Nobody on ' + base.project + ' covers ' + settings.systems[s] + '.' }); continue; }
     const factors = issueFactors(settings, f);
     const est = estimate(settings, { type, p, s, factors, originalEstimateSec: f.timeoriginalestimate, storyPoints: Number(f[g.storyPointsField]) || 0 }, completed, todayIso);
     const blockers = (f.issuelinks || []).filter(l => l.type?.name?.toLowerCase() === linkType && l.inwardIssue).map(l => 'jira-' + l.inwardIssue.id);

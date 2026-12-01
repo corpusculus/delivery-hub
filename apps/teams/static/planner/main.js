@@ -388,10 +388,11 @@ function datesBox(list) {
 function taskCard(t, x, actions, blocker) {
   const status = statusOf(t), owner = who(x.who), expected = effectiveWork(t), done = t.actual ?? spent(t);
   const workLeft = t.actual != null ? 0 : Math.max(0, expected - spent(t)), bufferLeft = t.actual != null ? 0 : Math.max(0, duration(t) - expected);
-  const total = Math.max(1, done + workLeft + bufferLeft), pct = n => (100 * n / total).toFixed(1) + '%';
+  const planner = role !== 'member'; // members see work done and left; buffers, estimate sources and coverage are the planners'
+  const total = Math.max(1, done + workLeft + (planner ? bufferLeft : 0)), pct = n => (100 * n / total).toFixed(1) + '%';
   // Days actually worked (x.at), so pauses over Fridays or time off are not counted.
   const days = Number.isFinite(x.start) ? new Set((x.at ?? Array.from({ length: x.end - x.start }, (_, k) => x.start + k)).map(s => Math.floor(s / spd))).size : 0;
-  const segments = [[done, 'spent', t.actual != null ? 'Actual' : 'Spent'], [workLeft, 'work', 'Work left'], [bufferLeft, 'buffer', 'Buffer left']];
+  const segments = [[done, 'spent', t.actual != null ? 'Actual' : 'Spent'], [workLeft, 'work', 'Work left'], ...(planner ? [[bufferLeft, 'buffer', 'Buffer left']] : [])];
   const avatar = w => '<span class="avatar">' + esc(who(w).initials) + '</span>';
   const deps = (t.deps ?? []).map(d => state.tasks.find(z => z.id === d)).filter(Boolean);
   const label = text => '<div class="td-label">' + text + '</div>';
@@ -405,9 +406,9 @@ function taskCard(t, x, actions, blocker) {
     label('Effort') +
     '<div class="effort-bar" role="img" aria-label="' + segments.map(([n, , l]) => l + ' ' + hrs(n)).join(', ') + '">' + segments.filter(([n]) => n > 0).map(([n, k]) => '<span class="seg seg-' + k + '" style="width:' + pct(n) + '"></span>').join('') + '</div>' +
     '<div class="effort-legend">' + segments.map(([n, k, l]) => '<span><i class="seg-' + k + '"></i>' + l + ' ' + hrs(n) + '</span>').join('') + '</div>' +
-    '<div class="td-stats">' + [['Estimated work', hrs(t.work)], ['Planned buffer', hrs(t.buffer)]].map(([l, v]) => '<div><small>' + l + '</small><b>' + v + '</b></div>').join('') + '</div>' +
+    (planner ? '<div class="td-stats">' + [['Estimated work', hrs(t.work)], ['Planned buffer', hrs(t.buffer)]].map(([l, v]) => '<div><small>' + l + '</small><b>' + v + '</b></div>').join('') + '</div>' +
     '<p class="source">Estimate: ' + esc(t.source || '—') + '</p>' +
-    label('Who can do it') + '<div class="chip-row">' + (eligible(t).map(w => '<span class="person-chip' + (w === x.who ? ' on' : '') + '">' + avatar(w) + esc(people[w].name) + '</span>').join('') || '<span class="sub">Nobody covers this system.</span>') + '</div>' +
+    label('Who can do it') + '<div class="chip-row">' + (eligible(t).map(w => '<span class="person-chip' + (w === x.who ? ' on' : '') + '">' + avatar(w) + esc(people[w].name) + '</span>').join('') || '<span class="sub">The project has no lead or backup.</span>') + '</div>' : '') +
     label('Depends on') + '<div class="chip-row">' + (deps.map(d => '<span class="dep-chip' + (d.actual != null ? ' ok' : '') + '">' + (d.actual != null ? '✓ ' : '○ ') + esc(d.name) + '</span>').join('') || '<span class="sub">Nothing — ready when its owner is free.</span>') + '</div>' +
     (t.assignee && !assigneeNote(t, x) ? '<p class="sub td-jira">Jira assignee: ' + esc(t.assignee.name) + '</p>' : '') +
     '<div class="task-actions">' + (role === 'team' ? '<button data-project="' + t.p + '">View project</button>' : '') + actions + '</div>' +
@@ -761,10 +762,12 @@ function memberHome() {
   let focusCard = '<p class="empty">No active or ready assignment. Review your upcoming work below.</p>';
   if (focus) {
     const x = plan.get(focus.id);
-    focusCard = '<div class="focus-content"><small>' + esc(projects[focus.p].name) + ' / ' + esc(systems[focus.s]) + '</small><h2>' + esc(focus.name) + '</h2><p>' + (focus.wait ? esc(focus.wait.reason) : span(x.start, x.end - 1) + ' · ' + hrs(effectiveWork(focus)) + ' expected work · ' + hrs(duration(focus) - effectiveWork(focus)) + ' buffer') + '</p><button data-task="' + focus.id + '">Open task →</button></div>';
+    focusCard = '<div class="focus-content"><small>' + esc(projects[focus.p].name) + ' / ' + esc(systems[focus.s]) + '</small><h2>' + esc(focus.name) + '</h2><p>' + (focus.wait ? esc(focus.wait.reason) : span(x.start, x.end - 1) + ' · about ' + hrs(effectiveWork(focus)) + ' of work') + '</p><button data-task="' + focus.id + '">Open task →</button></div>';
   }
   const rows = open.filter(t => t !== focus).map(t => [esc(projects[t.p].name), '<button class="link" data-task="' + t.id + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(systems[t.s]) + '</small>', span(plan.get(t.id).start, plan.get(t.id).end - 1), pill(statusOf(t))]);
-  return datesBox(datesToAgree(open)) + '<div class="dash-pair"><section class="focus-card' + (focus?.wait ? ' tone-waiting' : '') + '"><div class="focus-label">' + (focus?.started ? 'In progress' : focus?.wait ? 'Waiting' : 'Next assignment') + '</div>' + focusCard + '</section><section class="panel summary-card"><div class="section-head"><h2>My timesheet</h2><small>' + periodLabel() + '</small></div><div class="time-large">' + hours(sumTime(entries)) + '</div><div class="sub">Recorded in this period</div><button class="link" data-page="sheet">Open timesheet →</button></section></div>' + tableBox('My other assignments', ['Project', 'Task and system', 'Forecast', 'State'], rows, 'Your queue is clear.');
+  // Members keep working in Jira; this page only shows them their plan.
+  const hint = timeInJira ? '<p class="sub">Keep working in Jira as usual: time you log on an issue there shows up here, and each issue’s Team plan panel shows when it is planned' + (settings.general.teamDateField ? ' and lets you confirm its date' : '') + '.</p>' : '';
+  return hint + datesBox(datesToAgree(open)) + '<div class="dash-pair"><section class="focus-card' + (focus?.wait ? ' tone-waiting' : '') + '"><div class="focus-label">' + (focus?.started ? 'In progress' : focus?.wait ? 'Waiting' : 'Next assignment') + '</div>' + focusCard + '</section><section class="panel summary-card"><div class="section-head"><h2>My timesheet</h2><small>' + periodLabel() + '</small></div><div class="time-large">' + hours(sumTime(entries)) + '</div><div class="sub">Recorded in this period</div><button class="link" data-page="sheet">Open timesheet →</button></section></div>' + tableBox('My other assignments', ['Project', 'Task and system', 'Forecast', 'State'], rows, 'Your queue is clear.');
 }
 /** One entry per slot from `start`: 'work:<project>', 'buffer:<project>', protected, away, off or free. */
 const loadSlots = (start, count, person) => slotKinds(M, state, plan, person, start, count);

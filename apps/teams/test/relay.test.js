@@ -203,8 +203,17 @@ describe('jira mapping', () => {
       issue('3', { issuetype: { name: 'Bug' } }),
       issue('4', { components: [{ name: 'Controls' }] })
     ], s, [], TODAY);
-    expect(tasks.map(t => [t.id, t.s, t.deps, t.prefer])).toEqual([['jira-1', 1, [], 0], ['jira-2', 2, ['jira-1'], undefined]]);
-    expect(unmapped.map(u => u.key)).toEqual(['PIL-3', 'PIL-4']);
+    // The Bug matches no rule and is planned as the first type without rules; nobody has the Controls skill, so the lead takes PIL-4.
+    const custom = s.types.findIndex(t => t.name === 'Custom activity');
+    expect(tasks.map(t => [t.id, t.s, t.deps, t.prefer, t.type === custom])).toEqual([['jira-1', 1, [], 0, false], ['jira-2', 2, ['jira-1'], undefined, false], ['jira-3', 0, [], undefined, true], ['jira-4', 0, [], undefined, false]]);
+    expect(unmapped).toEqual([]);
+    const plan = createModel(s, TODAY).schedule({ ...emptyState(s), tasks: tasks.map((t, rank) => ({ ...t, rank })) });
+    expect(plan.get('jira-4').who).toBe(0);
+    // Needs mapping is left for issues with no type at all, and projects with no lead or backup.
+    s.types[custom].issueTypes = 'Story';
+    s.projects.push({ ...s.projects[0], name: 'Empty', lead: null });
+    const left = mapIssues([issue('3', { issuetype: { name: 'Bug' } }), { ...issue('5', { components: [{ name: 'Integration' }] }), p: 1 }], s, [], TODAY).unmapped;
+    expect(left.map(u => [u.key, u.reason])).toEqual([['PIL-3', 'No task type matches work type “Bug”.'], ['PIL-5', 'Empty has no lead or backup.']]);
   });
 
   it('reads the asked date (Jira due date) and the Team date; final when they match', () => {
@@ -740,11 +749,28 @@ describe('service', () => {
     expect(JSON.stringify(body)).not.toMatch(/leave|away/i); // no private detail in Jira
   });
 
+  it('finds the people assigned in the connected Jira projects, to add a team in one go', async () => {
+    const store = await jiraStore(), seen = [];
+    const user = (accountId, displayName, accountType = 'atlassian') => ({ fields: { assignee: { accountId, displayName, accountType } } });
+    const jira = { search: async q => { seen.push(q.jql); return { issues: [user('zoe', 'Zoe'), user('ana', 'Ana Silva'), user('zoe', 'Zoe'), user('bot', 'Automation', 'app'), { fields: {} }], isLast: true }; } };
+    const svc = createService({ store, jira, today: () => TODAY });
+    expect(await svc.handle('jiraAssignees', ctx('max'), { keys: ['PA', 'bad key'] })).toEqual({ users: [{ accountId: 'ana', name: 'Ana Silva' }, { accountId: 'zoe', name: 'Zoe' }] });
+    expect(seen[0]).toMatch(/^project in \("PA"\) AND assignee is not EMPTY/);
+    expect((await svc.handle('jiraAssignees', ctx('max'), { keys: [] })).error).toMatch(/Connect a Jira project/);
+    expect((await svc.handle('jiraAssignees', ctx('anyone'), { keys: ['PA'] })).error).toMatch(/Only Jira administrators/);
+  });
+
   it('shows the plan of an issue in its Jira panel', async () => {
     const store = await jiraStore(), svc = createService({ store, jira: {}, today: () => TODAY });
     expect(await svc.handle('issuePlan', { ...ctx('anyone'), issueId: '999' }, {})).toEqual({ planned: false });
     const r = await svc.handle('issuePlan', { ...ctx('anyone'), issueId: '100' }, {});
-    expect(r).toMatchObject({ planned: true, status: 'Queued', owner: 'Ana Silva', project: 'P0', team: 'Team' });
+    expect(r).toMatchObject({ planned: true, status: 'Queued', owner: 'Ana Silva', project: 'P0', team: 'Team', answer: null });
+    // With a Team date field, the person planned for it (or the team manager) can answer the date from the panel; others cannot.
+    await setGeneral(store, { teamDateField: 'customfield_10050' });
+    const panel = async who => (await svc.handle('issuePlan', { ...ctx(who), issueId: '100' }, {})).answer;
+    expect(await panel('ana')).toMatchObject({ taskId: 'jira-100', asked: '', suggest: expect.stringMatching(/^\d{4}-\d\d-\d\d$/) });
+    expect(await panel('max')).toMatchObject({ taskId: 'jira-100' });
+    expect(await panel('anyone')).toBeNull();
   });
 
   it('gives app managers, by Jira user or group, the rights of a Jira administrator', async () => {

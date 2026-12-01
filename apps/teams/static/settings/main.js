@@ -4,7 +4,7 @@ import { call, isLocal, session } from '../common/backend.js';
 import { $, esc, options, modal } from '../common/ui.js';
 import { rulesHtml } from '../common/rules.js';
 import { leaveMode, LEAVE_REASONS } from '../../src/shared/model.js';
-import { workTypeOf, assignWorkType, ignored } from '../../src/shared/jira-map.js';
+import { workTypeOf, assignWorkType, ignored, fallbackType } from '../../src/shared/jira-map.js';
 import { LOAD_MONTHS } from '../../src/shared/capacity.js';
 import './settings.css';
 
@@ -21,6 +21,7 @@ else {
     '<dialog id="modal" aria-labelledby="dialogTitle"><div class="modalhead"><h2 id="dialogTitle"></h2><button class="close" id="close" aria-label="Close dialog">×</button></div><div id="body" class="content"></div></dialog>';
 }
 
+let more = false, found = null; // found: Jira users offered by Add people from your Jira projects
 let teams = [], managers = { users: [], groups: [] }, saved, s, meta, dirty = false, tab = 'start', openCards = new Set(), jiraProjects = [], jiraFields = [], jiraWork = { list: [], failed: [] }, projectQuery = '', internal = { key: null, query: '', projects: null, issues: null }, search = { target: null, query: '', users: [] }, trial = { type: 0, p: 0, s: 0 };
 
 const status = (text, error = false) => { $('status').textContent = text; $('status').className = 'grow ' + (error ? 'late' : 'sub'); };
@@ -94,12 +95,12 @@ function render() {
   const team = s.people.filter(p => !p.archived), linked = team.filter(p => p.accountId).length, connected = s.projects.filter(p => p.jiraKey && !p.archived).length;
   const step = (done, title, detail, action) => '<div class="step' + (done ? ' complete' : '') + '"><span class="step-mark" aria-hidden="true">' + (done ? '✓' : '') + '</span><div class="step-text"><b>' + title + '</b><span class="hint">' + detail + '</span></div>' + action + '</div>';
   const go = (k, label) => '<button type="button" data-tab="' + k + '">' + label + ' →</button>';
-  const start = panel('Set up Delivery Hub Teams', s.demo ? 'You are looking at the fictional demo team. Start with Switch to live: adding your Jira users and connecting Jira projects become available after it. Until then People and Projects only hold the demo.' : 'Everything Delivery Hub Teams needs, in order. Estimation and Calendar have sensible defaults.',
+  const start = panel('Set up Delivery Hub Teams', s.demo ? 'You are looking at the fictional demo team. Start with Switch to live: adding your Jira users and connecting Jira projects become available after it. Until then People and Projects only hold the demo.' : 'Only your team, your projects and a refresh are needed. Everything else has defaults that work, under More settings.',
     step(!s.demo, 'Use live Jira data', s.demo ? 'Demo data is shown now.' : 'Delivery Hub Teams plans issues from your Jira projects.', (meta.admin ? '<button id="switchMode"' + (s.demo ? ' class="primary"' : '') + '>' + (s.demo ? 'Switch to live…' : 'Back to demo…') + '</button>' : '')) +
     // Demo data never ticks a step: it read as if setup were done and only Switch to live were left.
     step(!s.demo && team.length && linked === team.length, 'Add your team', s.demo ? 'After switching to live: add your Jira users, with roles, skills and working days.' : team.length + ' people, ' + linked + ' linked to Jira. Roles, skills and working days.', go('people', 'People')) +
     step(!s.demo && connected, 'Connect projects', s.demo ? 'After switching to live: connect your Jira projects, with lead, backup and project managers.' : connected + ' Jira projects connected. Lead, backup and project managers.', go('projects', 'Projects')) +
-    step(!s.demo && s.types.some(t => !t.archived && (t.issueTypes || t.components || t.labels || t.fieldValues)), 'Check task types', 'How Jira issues become tasks' + (s.demo ? '.' : ' · ' + (meta.unmappedTotal ?? 0) + ' issues need mapping.'), go('types', 'Task types')) +
+    step(!s.demo && s.types.some(t => !t.archived && (t.issueTypes || t.components || t.labels || t.fieldValues)), 'Check task types (optional)', 'How Jira issues become tasks. Issues no type matches are planned with the default type' + (s.demo ? '.' : ' · ' + (meta.unmappedTotal ?? 0) + ' issues need mapping.'), go('types', 'Task types')) +
     step(!s.demo && !!(g.internalIssue || g.absenceToJira), 'Time off and internal work (optional)', 'Where vacation, sick leave, training and internal work are logged in Jira, apart from customer work.', go('time', 'Time off')) +
     step(!s.demo && !!meta.refreshedAt, 'Refresh from Jira', meta.refreshedAt ? 'Last refreshed ' + new Date(meta.refreshedAt).toLocaleString('en-GB') + '. Then every 5 minutes automatically.' : s.demo ? 'Available after you switch to live Jira data.' : 'Reads the connected projects into the plan.', s.demo ? '' : '<button class="primary" id="refreshNow">↻ Refresh now</button>'));
 
@@ -157,14 +158,18 @@ function render() {
       '</div>', t.archived)).join('') +
     '<button data-add="type">＋ Add task type</button>' + tryIt());
 
-  const typeChoices = [[-1, 'Not planned (Needs mapping)'], ...s.types.map((t, i) => [i, t.name]).filter(([i]) => !s.types[i].archived), ['new', '＋ New task type'], ['ignore', 'Ignore: records, not work']];
-  const workTypes = s.demo ? '' : panel('Jira work types', 'The work types your connected Jira projects use, and the task type each is planned as. This fills in each task type’s Jira work types. Issues of a work type that is not planned show under Needs mapping; ignored ones (records kept in Jira, such as installer details) are left out entirely.',
+  // The fallback type is offered only as the default: giving it a work type would give it a rule, and it would stop being the fallback.
+  const fallback = fallbackType(s.types);
+  const typeChoices = [[-1, fallback < 0 ? 'Not planned (Needs mapping)' : 'Default: ' + s.types[fallback].name], ...s.types.map((t, i) => [i, t.name]).filter(([i]) => !s.types[i].archived && i !== fallback), ['new', '＋ New task type'], ['ignore', 'Ignore: records, not work']];
+  const workTypes = s.demo ? '' : panel('Jira work types', 'The work types your connected Jira projects use, and the task type each is planned as. This fills in each task type’s Jira work types. ' + (fallback < 0 ? 'Issues of a work type that is not planned show under Needs mapping' : 'Issues no task type matches are planned as ' + esc(s.types[fallback].name) + ', the first task type without rules') + '; ignored ones (records kept in Jira, such as installer details) are left out entirely.',
     (jiraWork.list.length ? table(['Jira work type', 'Used in', 'Planned as'], jiraWork.list.map(w => [esc(w.name), esc(w.projects.join(', ')), '<select data-worktype="' + esc(w.name) + '" aria-label="Plan ' + esc(w.name) + ' as">' + options(typeChoices, ignored(s, w.name) ? 'ignore' : workTypeOf(s.types, w.name)) + '</select>'])) : '<p class="hint">' + (meta.jira ? 'Connect a Jira project first, then read its work types.' : 'Available when Delivery Hub Teams runs inside Jira.') + '</p>') +
     (jiraWork.failed.length ? '<p class="hint">Jira did not show the work types of ' + esc(jiraWork.failed.join(', ')) + '. Check the project key and your access to it.</p>' : '') +
     (meta.jira ? '<button type="button" id="readWorkTypes">↻ Read work types from Jira</button>' : ''));
 
   const people = panel('People', s.demo ? 'The fictional demo team. Switch to live mode to add your Jira users and set who is who.' : 'Team members are Jira users. Role decides what they can see and change. Skills decide which systems they can cover.',
     (!s.demo ? '<div class="queue-tools"><span class="field-label">Add a Jira user</span>' + finder('new') + '</div>' : '<button data-add="person">＋ Add person</button>') +
+    (s.demo || !meta.jira ? '' : found ? '<div class="checks">' + (found.length ? found.map((u, k) => '<label><input type="checkbox" name="found" value="' + k + '" checked> ' + esc(u.name) + '</label>').join('') : '<p class="hint">Everyone assigned in your Jira projects is already on the team.</p>') + '</div><button type="button" class="primary" id="addFound"' + (found.length ? '' : ' hidden') + '>Add selected</button> <button type="button" id="cancelFound">Cancel</button>'
+      : '<button type="button" id="findAssignees">＋ Add people from your Jira projects</button> <span class="hint">Everyone assigned to open or recent issues in the connected projects, as team members.</span>') +
     s.people.map((p, i) => card('people:' + i, p.name, [ROLE[p.access], p.skills.map(k => s.systems[k]).join(', ') || 'no skills', !s.demo && (p.accountId ? 'linked to Jira' : 'not linked to Jira'), (p.days ?? [0, 1, 2, 3, 4]).length < 5 && WEEK.filter((_, k) => (p.days ?? []).includes(k)).join(', '), (p.hoursPerDay ?? s.general.workdayHours) < s.general.workdayHours && p.hoursPerDay + 'h a day', p.access === 'pm' && (p.pmProjects ?? []).length + ' projects', p.archived && 'archived'].filter(Boolean).join(' · '),
       text('people.' + i + '.name', p.name, 'aria-label="Name"') + bool('people.' + i + '.archived', p.archived, 'Archived') + (i < saved.people.length ? '<button type="button" data-forget="' + i + '">Remove personal data…</button>' : ''), '<div class="grid-form">' +
       field('Job title', text('people.' + i + '.role', p.role)) +
@@ -224,7 +229,7 @@ function render() {
     meta.unmapped.length ? (meta.unmappedTotal > meta.unmapped.length ? '<p class="hint">Showing ' + meta.unmapped.length + ' of ' + meta.unmappedTotal + '.</p>' : '') + table(['Issue', 'Project', 'Reason'], meta.unmapped.map(u => ['<b>' + esc(u.key) + '</b> ' + esc(u.summary), esc(u.project), esc(u.reason)])) : '<p class="empty">Nothing to map.</p>');
 
   const sections = { start: start + unmapped + jiraUpdates + (meta.admin ? teamPanel + managersPanel : ''), people, projects, types: workTypes + types + systems, estimation, calendar: general + capacityPanel, time: timePanel(lock, locked), tools: toolsPanel(lock, locked), rules: rulesHtml(s, !s.demo && meta.jira) };
-  $('settingsView').innerHTML = '<nav class="section-tabs" aria-label="Settings sections">' + TABS.map(([k, l]) => '<button type="button" class="tab' + (k === tab ? ' active' : '') + '" data-tab="' + k + '" aria-current="' + (k === tab ? 'page' : 'false') + '">' + l + '</button>').join('') + '</nav>' + sections[tab];
+  $('settingsView').innerHTML = '<nav class="section-tabs" aria-label="Settings sections">' + TABS.filter(([k], i) => i < 3 || more || k === tab).map(([k, l]) => '<button type="button" class="tab' + (k === tab ? ' active' : '') + '" data-tab="' + k + '" aria-current="' + (k === tab ? 'page' : 'false') + '">' + l + '</button>').join('') + '<button type="button" class="tab" id="moreTabs" aria-expanded="' + more + '">' + (more ? 'Fewer settings' : 'More settings…') + '</button></nav>' + sections[tab];
 }
 
 // ---- Time off & internal: time that is not charged to customers ----
@@ -482,6 +487,19 @@ document.addEventListener('click', async e => {
   if (b.dataset.unlink !== undefined) { s.people[Number(b.dataset.unlink)].accountId = null; markDirty(); render(); }
   if (b.id === 'managerGroupAdd') await saveManagers({ ...managers, groups: [...managers.groups, $('managerGroup').value] }, 'Group added.');
   if (b.dataset.rmManager) { const [k, i] = b.dataset.rmManager.split('.'); await saveManagers({ ...managers, [k]: managers[k].filter((_, j) => j !== Number(i)) }, 'Removed.'); }
+  if (b.id === 'moreTabs') { more = !more; render(); }
+  if (b.id === 'findAssignees') {
+    try {
+      const keys = s.projects.filter(p => p.jiraKey && !p.archived).map(p => p.jiraKey), { users } = await call('jiraAssignees', { keys });
+      found = users.filter(u => !s.people.some(p => p.accountId === u.accountId)); render();
+    } catch (err) { status(err.message, true); }
+  }
+  if (b.id === 'cancelFound') { found = null; render(); }
+  if (b.id === 'addFound') {
+    const picked = [...document.querySelectorAll('input[name=found]:checked')].map(c => found[Number(c.value)]);
+    for (const u of picked) s.people.push({ ...blank.person(), name: u.name, accountId: u.accountId });
+    found = null; markDirty(); render(); status('Added ' + picked.length + ' people as team members. Save to keep them.');
+  }
   if (b.id === 'readWorkTypes') { try { await loadWorkTypes(); render(); status('Read ' + jiraWork.list.length + ' work types from Jira.'); } catch (err) { status(err.message, true); } }
   if (b.id === 'projectFind') {
     projectQuery = $('projectQuery').value.trim();
@@ -505,7 +523,7 @@ $('close').onclick = () => $('modal').close();
 $('teamPick').onchange = async () => {
   if (embedded && location.hash !== '#settings') return; // the planner is showing: the shared picker is its to handle
   if (dirty) { $('teamPick').value = session.team; return status('Save or discard your changes first.', true); }
-  session.team = $('teamPick').value; openCards.clear(); await load();
+  session.team = $('teamPick').value; openCards.clear(); found = null; await load();
 };
 $('plannerLink').onclick = () => {
   if (!embedded) return void (location.href = '../planner/');
