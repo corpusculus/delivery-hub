@@ -2,9 +2,13 @@
 // Import returns a neutral "outline" ({ tasks with ref/level, links by ref }) that io/outline.js turns into plan commands.
 import { outline, LINK_TYPES } from '../scheduler/schedule.js';
 import { DAY_MS } from '../scheduler/calendar.js';
+import { workOf } from '../scheduler/effort.js';
 
 const MS_LINK = { 0: 'FF', 1: 'FS', 2: 'SF', 3: 'SS' }, TO_MS = { FF: 0, FS: 1, SF: 2, SS: 3 };
 const ELAPSED = new Set([4, 6, 8, 10, 12, 20]);
+// MS Project constraint codes 0-7 in the plan's names, and its task types 0-2.
+const CONSTRAINT_CODES = ['ASAP', 'ALAP', 'MSO', 'MFO', 'SNET', 'SNLT', 'FNET', 'FNLT'], TASK_TYPE = { 0: 'fixed-units', 1: 'fixed-duration', 2: 'fixed-work' };
+const JIRA_KEY = /^[A-Z][A-Z0-9_]+-\d+$/;
 const CONSTRAINTS = ['As soon as possible', 'As late as possible', 'Must start on', 'Must finish on', 'Start no earlier than', 'Start no later than', 'Finish no earlier than', 'Finish no later than'];
 
 /** ISO 8601 duration as used by MS Project ("PT40H0M0S", "P2DT4H0M0S") → minutes; days count as `dayMinutes`. */
@@ -16,13 +20,15 @@ export function durationMinutes(text, dayMinutes = 480) {
 }
 const pt = minutes => 'PT' + Math.floor(minutes / 60) + 'H' + (minutes % 60) + 'M0S';
 
-export function parseMspdi(xml) {
+/** `directory`: the resource directory ([{ id, name }]) that the file's people are matched to by name. */
+export function parseMspdi(xml, { directory = [] } = {}) {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length || doc.documentElement.localName !== 'Project') throw new Error('This is not a Microsoft Project XML file. In Project, use File → Save As → XML.');
   const kids = (el, name) => [...(el?.children ?? [])].filter(c => c.localName === name);
   const kid = (el, name) => kids(el, name)[0];
   const text = (el, name) => kid(el, name)?.textContent?.trim() ?? '';
   const root = doc.documentElement, skipped = new Map(), skip = what => skipped.set(what, (skipped.get(what) ?? 0) + 1);
+  skip.n = (n, what) => skipped.set(what, (skipped.get(what) ?? 0) + n);
   const dayMinutes = Number(text(root, 'MinutesPerDay')) || 480;
 
   // ---- calendar: the project's base calendar, weekday hours and non-working exceptions ----
@@ -48,13 +54,14 @@ export function parseMspdi(xml) {
     for (const ex of kids(kid(cal, 'Exceptions'), 'Exception')) {
       const tp = kid(ex, 'TimePeriod');
       if (text(ex, 'DayWorking') !== '1' && tp) addRange(text(tp, 'FromDate'), text(tp, 'ToDate'));
-      else skip('working-time exceptions (extra working days)');
+      else skip('extra working days (calendar exceptions): the calendar has a working week and holidays only');
     }
     if (week.some(m => m > 0)) calendar = { week, dayStart: dayStart < 1440 ? dayStart : 480, dayMinutes, holidays: [...new Set(holidays)].sort() };
   }
 
   // ---- tasks ----
-  const tasks = [], links = [];
+  const tasks = [], links = [], baseline = [], money = v => Math.round(Number(v || 0)) / 100; // MSPDI keeps currency in hundredths
+  let notes = 0, custom = 0, actuals = 0;
   for (const t of kids(kid(root, 'Tasks'), 'Task')) {
     const level = Number(text(t, 'OutlineLevel')), uid = text(t, 'UID');
     if (!uid || level === 0 || text(t, 'IsNull') === '1') continue; // project summary row, blank rows
@@ -63,24 +70,65 @@ export function parseMspdi(xml) {
       ref: uid, level: Math.max(1, level), name: text(t, 'Name') || 'Task ' + uid,
       duration: durationMinutes(text(t, 'Duration'), dayMinutes), milestone: text(t, 'Milestone') === '1',
       mode: text(t, 'Manual') === '1' ? 'manual' : 'auto', start: text(t, 'Start').slice(0, 10) || undefined,
-      deadline: text(t, 'Deadline').slice(0, 10) || undefined, progress: Math.max(0, Math.min(100, Number(text(t, 'PercentComplete')) || 0))
+      deadline: text(t, 'Deadline').slice(0, 10) || undefined, progress: Math.max(0, Math.min(100, Number(text(t, 'PercentComplete')) || 0)),
+      taskType: TASK_TYPE[text(t, 'Type')] ?? 'fixed-units', effortDriven: text(t, 'EffortDriven') === '1'
     };
-    if (ctype === 4 || ctype === 2) { task.snet = cdate; if (ctype === 2) skip('"Must start on" constraints (imported as start no earlier than)'); }
-    else if (ctype) skip('"' + CONSTRAINTS[ctype] + '" constraints');
-    if (kids(t, 'Baseline').length) skip('task baselines (save a new baseline after importing)');
+    if (JIRA_KEY.test(text(t, 'Hyperlink'))) task.key = text(t, 'Hyperlink'); // the export writes each task's Jira key here
+    if (ctype === 4) task.snet = cdate;
+    else if (ctype > 0 && ctype < CONSTRAINT_CODES.length) {
+      if (ctype === 1 || cdate) task.constraint = { type: CONSTRAINT_CODES[ctype], ...(ctype === 1 ? {} : { date: cdate }) };
+      else skip('"' + CONSTRAINTS[ctype] + '" constraints without a date: the file gives no date to hold the task to');
+    }
+    const work = durationMinutes(text(t, 'Work'), dayMinutes), priority = Number(text(t, 'Priority'));
+    if (work > 0) task.work = work;
+    if (Number.isInteger(priority) && priority !== 500 && priority >= 0 && priority <= 1000) task.priority = priority;
+    if (money(text(t, 'FixedCost')) > 0) task.costs = [{ name: 'Fixed cost', amount: money(text(t, 'FixedCost')), kind: 'fixed' }];
+    const b = kids(t, 'Baseline').find(x => (text(x, 'Number') || '0') === '0');
+    if (b && text(b, 'Start') && text(b, 'Finish')) baseline.push({ ref: uid, start: text(b, 'Start').slice(0, 10), finish: text(b, 'Finish').slice(0, 10), duration: durationMinutes(text(b, 'Duration'), dayMinutes), cost: money(text(b, 'Cost')) });
+    if (kids(t, 'Baseline').some(x => (text(x, 'Number') || '0') !== '0')) skip('baselines 1 to 10: the plan takes the main baseline (Baseline) only');
+    if (text(t, 'Notes')) notes++;
+    if (kids(t, 'ExtendedAttribute').length) custom++;
+    if (durationMinutes(text(t, 'ActualWork'), dayMinutes) > 0 || money(text(t, 'ActualCost')) > 0) actuals++;
     tasks.push(task);
     for (const p of kids(t, 'PredecessorLink')) {
       const fmt = Number(text(p, 'LagFormat'));
-      if (fmt === 19 || fmt === 20) { skip('percentage lags (imported without lag)'); }
-      else if (ELAPSED.has(fmt)) skip('elapsed lags (imported as working time)');
+      if (fmt === 19 || fmt === 20) { skip('percentage lags: the plan has lags in working time only, so these links have no lag'); }
+      else if (ELAPSED.has(fmt)) skip('elapsed lags: the plan has lags in working time only, so they count working time');
       links.push({ from: text(p, 'PredecessorUID'), to: uid, type: MS_LINK[Number(text(p, 'Type') || 1)] ?? 'FS', lag: fmt === 19 || fmt === 20 ? 0 : Math.round(Number(text(p, 'LinkLag') || 0) / 10) });
     }
   }
-  if (kids(kid(root, 'Resources'), 'Resource').length) skip('resources and assignments (not planned yet)');
+  if (notes) skip.n(notes, 'task notes: the plan has no notes field; copy them into the Jira issues after saving');
+  if (custom) skip.n(custom, 'tasks with custom fields: they have no place in the plan');
+  if (actuals) skip.n(actuals, 'tasks with actual work or cost: actuals here come from Jira worklogs (% complete is imported)');
+
+  // ---- resources: people are matched by name to the resource directory; cost and material resources become task costs ----
+  const summary = new Set(tasks.filter((t, i) => tasks[i + 1]?.level > t.level).map(t => t.ref)), byRef = new Map(tasks.map(t => [t.ref, t]));
+  const people = new Map(directory.map(r => [String(r.name).trim().toLowerCase(), r.id])), res = new Map();
+  for (const r of kids(kid(root, 'Resources'), 'Resource')) res.set(text(r, 'UID'), { name: text(r, 'Name'), type: text(r, 'Type') || '1', rate: Number(text(r, 'StandardRate')) || 0 });
+  const unmatched = new Map();
+  let rated = 0;
+  for (const a of kids(kid(root, 'Assignments'), 'Assignment')) {
+    const t = byRef.get(text(a, 'TaskUID')), r = res.get(text(a, 'ResourceUID'));
+    if (!t || !r) continue; // the "unassigned" placeholder (-65535) and assignments to rows that were left out
+    if (summary.has(t.ref)) { skip('assignments on summary tasks: a summary gets its work and cost from its subtasks'); continue; }
+    if (r.type !== '1') { // 0 material, 2 cost
+      (t.costs ??= []).push({ name: r.name || 'Cost', amount: money(text(a, 'Cost')), kind: r.type === '0' ? 'material' : 'fixed' });
+      continue;
+    }
+    const id = people.get(r.name.trim().toLowerCase());
+    if (!id) { const name = r.name || 'Resource ' + text(a, 'ResourceUID'); unmatched.set(name, (unmatched.get(name) ?? 0) + 1); t.unmatched = true; continue; }
+    if (r.rate) rated++;
+    const list = (t.assignments ??= []);
+    if (list.some(x => x.resource === id)) continue;
+    list.push({ resource: id, units: Math.max(0, Math.min(1000, Math.round((Number(text(a, 'Units') || 1)) * 100))), role: list.length ? 'contributor' : 'primary' });
+  }
+  for (const [name, n] of unmatched) skip.n(n, 'assignments of "' + name + '": nobody with that name is in the resource directory; add them there, then assign');
+  if (rated) skip('resource rates from the file: labor cost uses the rates in the resource directory');
+  for (const t of tasks) if (summary.has(t.ref) && t.costs) { delete t.costs; skip('fixed costs on summary tasks: a summary gets its cost from its subtasks'); }
   const refs = new Set(tasks.map(t => t.ref));
   return {
     name: text(root, 'Title') || text(root, 'Name'), projectStart: text(root, 'StartDate').slice(0, 10) || undefined, calendar, tasks,
-    links: links.filter(l => refs.has(l.from) && l.from !== l.to),
+    links: links.filter(l => refs.has(l.from) && l.from !== l.to), baseline,
     skipped: [...skipped].map(([what, n]) => n + ' × ' + what)
   };
 }
@@ -88,8 +136,8 @@ export function parseMspdi(xml) {
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 const tag = (name, v) => (v === undefined || v === null || v === '' ? '' : '<' + name + '>' + esc(v) + '</' + name + '>');
 
-/** MSPDI document for a scheduled plan. `name` is the project title. */
-export function toMspdi(plan, result, name = 'Project plan') {
+/** MSPDI document for a scheduled plan. `name` is the project title; `directory` names the people assigned. */
+export function toMspdi(plan, result, name = 'Project plan', directory = []) {
   const { cal } = result, rows = outline(plan.tasks.filter(t => !t.excluded && !t.external)), uid = new Map(rows.map((r, i) => [r.task.id, i + 1]));
   const hm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0') + ':00';
   const at = (w, end) => { const t = cal.timeOf(w, end); return t.date + 'T' + hm(Math.min(t.minute, 1439)); };
@@ -97,18 +145,31 @@ export function toMspdi(plan, result, name = 'Project plan') {
   const weekDays = c.week.map((m, i) => '<WeekDay><DayType>' + (i + 1) + '</DayType><DayWorking>' + (m ? 1 : 0) + '</DayWorking>' +
     (m ? '<WorkingTimes><WorkingTime><FromTime>' + hm(c.dayStart) + '</FromTime><ToTime>' + hm(Math.min(c.dayStart + m, 1439)) + '</ToTime></WorkingTime></WorkingTimes>' : '') + '</WeekDay>').join('');
   const exceptions = c.holidays.map(d => '<Exception><TimePeriod><FromDate>' + d + 'T00:00:00</FromDate><ToDate>' + d + 'T23:59:00</ToDate></TimePeriod><Occurrences>1</Occurrences><Name>Holiday</Name><Type>1</Type><DayWorking>0</DayWorking></Exception>').join('');
+  const people = new Map(), assignments = [];
+  const constraintXml = t => {
+    if (t.mode === 'manual') return tag('ConstraintType', 0);
+    const c = t.constraint?.type && t.constraint.type !== 'ASAP' ? t.constraint : t.snet ? { type: 'SNET', date: t.snet } : null;
+    return tag('ConstraintType', c ? CONSTRAINT_CODES.indexOf(c.type) : 0) + (c?.date ? tag('ConstraintDate', c.date + 'T00:00:00') : '');
+  };
   const tasks = rows.map((r, i) => {
     const t = r.task, s = result.byId.get(t.id);
     if (!s) return '';
+    const work = r.summary ? 0 : t.work ?? workOf(t), fixed = r.summary ? 0 : (t.costs ?? []).reduce((a, c) => a + (c.amount ?? 0), 0);
+    if (!r.summary) for (const a of t.assignments ?? []) {
+      if (!people.has(a.resource)) people.set(a.resource, people.size + 1);
+      assignments.push(tag('UID', assignments.length + 1) + tag('TaskUID', i + 1) + tag('ResourceUID', people.get(a.resource)) + tag('Units', (a.units ?? 100) / 100));
+    }
     const preds = plan.links.filter(l => l.to === t.id && uid.has(l.from)).map(l => '<PredecessorLink><PredecessorUID>' + uid.get(l.from) + '</PredecessorUID><Type>' + TO_MS[LINK_TYPES.includes(l.type) ? l.type : 'FS'] + '</Type><LinkLag>' + l.lag * 10 + '</LinkLag><LagFormat>7</LagFormat></PredecessorLink>').join('');
-    return '<Task>' + tag('UID', i + 1) + tag('ID', i + 1) + tag('Name', t.name) + tag('WBS', r.wbs) + tag('OutlineNumber', r.wbs) + tag('OutlineLevel', r.depth + 1) +
-      tag('Start', at(s.start, false)) + tag('Finish', at(s.finish, s.finish > s.start)) + tag('Duration', pt(s.finish - s.start)) + '<DurationFormat>7</DurationFormat>' +
-      tag('Milestone', t.milestone ? 1 : 0) + tag('Summary', r.summary ? 1 : 0) + tag('Manual', t.mode === 'manual' ? 1 : 0) +
-      tag('PercentComplete', t.done ? 100 : t.progress ?? 0) + (t.snet && t.mode !== 'manual' ? tag('ConstraintType', 4) + tag('ConstraintDate', t.snet + 'T00:00:00') : tag('ConstraintType', 0)) +
+    return '<Task>' + tag('UID', i + 1) + tag('ID', i + 1) + tag('Name', t.name) + tag('Type', { 'fixed-duration': 1, 'fixed-work': 2 }[t.taskType] ?? 0) + tag('WBS', r.wbs) + tag('OutlineNumber', r.wbs) + tag('OutlineLevel', r.depth + 1) + tag('Priority', t.priority ?? 500) +
+      tag('Start', at(s.start, false)) + tag('Finish', at(s.finish, s.finish > s.start)) + tag('Duration', pt(s.finish - s.start)) + '<DurationFormat>7</DurationFormat>' + (work ? tag('Work', pt(work)) : '') +
+      tag('EffortDriven', t.effortDriven ? 1 : 0) + tag('Milestone', t.milestone ? 1 : 0) + tag('Summary', r.summary ? 1 : 0) + tag('Manual', t.mode === 'manual' ? 1 : 0) +
+      (fixed ? tag('FixedCost', Math.round(fixed * 100)) : '') + tag('PercentComplete', t.done ? 100 : t.progress ?? 0) + constraintXml(t) +
       (t.deadline ? tag('Deadline', t.deadline + 'T' + hm(Math.min(c.dayStart + c.dayMinutes, 1439))) : '') + (t.key ? tag('Hyperlink', t.key) : '') + preds + '</Task>';
   }).join('');
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Project xmlns="http://schemas.microsoft.com/project">' + tag('Name', name) + tag('Title', name) +
     tag('StartDate', plan.projectStart + 'T' + hm(c.dayStart)) + tag('MinutesPerDay', c.dayMinutes) + tag('MinutesPerWeek', c.week.reduce((a, b) => a + b, 0)) + '<CalendarUID>1</CalendarUID>' +
     '<Calendars><Calendar><UID>1</UID><Name>Standard</Name><IsBaseCalendar>1</IsBaseCalendar><WeekDays>' + weekDays + '</WeekDays><Exceptions>' + exceptions + '</Exceptions></Calendar></Calendars>' +
-    '<Tasks>' + tasks + '</Tasks></Project>\n';
+    '<Tasks>' + tasks + '</Tasks>' +
+    '<Resources>' + [...people].map(([id, uid]) => '<Resource>' + tag('UID', uid) + tag('ID', uid) + tag('Name', directory.find(r => r.id === id)?.name ?? id) + tag('Type', 1) + '</Resource>').join('') + '</Resources>' +
+    '<Assignments>' + assignments.map(a => '<Assignment>' + a + '</Assignment>').join('') + '</Assignments></Project>\n';
 }

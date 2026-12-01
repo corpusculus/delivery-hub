@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseMspdi, toMspdi, durationMinutes } from '../src/io/mspdi.js';
 import { toCsv, parseCsv, parseRecords } from '../src/io/csv.js';
-import { importCommand, backupOf, restoreCommand } from '../src/io/outline.js';
+import { importCommand, updateCommand, backupOf, restoreCommand } from '../src/io/outline.js';
 import { apply } from '../src/scheduler/commands.js';
 import { schedule, outline } from '../src/scheduler/schedule.js';
 import { toPlan } from '../src/jira-map.js';
@@ -59,7 +59,8 @@ describe('MS Project XML', () => {
     expect(p.tasks[3]).toMatchObject({ milestone: true, deadline: '2026-12-18' });
     expect(p.links).toEqual([{ from: '2', to: '3', type: 'SS', lag: 480 }, { from: '3', to: '4', type: 'FS', lag: 0 }, { from: '1', to: '4', type: 'FS', lag: 0 }]);
     expect(p.calendar).toEqual({ week: [0, 480, 540, 0, 0, 0, 0], dayStart: 480, dayMinutes: 480, holidays: ['2026-12-24', '2026-12-25'] });
-    expect(p.skipped).toEqual(['1 × "Finish no later than" constraints', '1 × resources and assignments (not planned yet)']);
+    expect(p.tasks[3].constraint).toBeUndefined();
+    expect(p.skipped).toEqual(['1 × "Finish no later than" constraints without a date: the file gives no date to hold the task to']);
   });
 
   it('imports into the plan as new tasks, dropping links to summaries', () => {
@@ -77,6 +78,84 @@ describe('MS Project XML', () => {
     const back = apply(empty(plan), importCommand(parseMspdi(xml), empty(plan)).cmd).plan;
     expect(shape(back)).toEqual(shape(plan));
     expect(parseMspdi(xml).calendar).toEqual(plan.calendar);
+  });
+
+  it('imports constraints, task types, work, priority, costs, people and the baseline, and says why the rest is left out', () => {
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project"><Title>P</Title><MinutesPerDay>480</MinutesPerDay><Tasks>
+<Task><UID>1</UID><Name>Phase</Name><OutlineLevel>1</OutlineLevel><FixedCost>5000</FixedCost></Task>
+<Task><UID>2</UID><Name>Build</Name><OutlineLevel>2</OutlineLevel><Type>2</Type><EffortDriven>1</EffortDriven><Priority>800</Priority><Duration>PT16H0M0S</Duration><Work>PT24H0M0S</Work>
+<FixedCost>150000</FixedCost><ConstraintType>7</ConstraintType><ConstraintDate>2026-12-20T17:00:00</ConstraintDate><Notes>n</Notes>
+<Baseline><Number>0</Number><Start>2026-12-01T08:00:00</Start><Finish>2026-12-02T17:00:00</Finish><Duration>PT16H0M0S</Duration><Cost>200000</Cost></Baseline><Baseline><Number>1</Number></Baseline></Task>
+<Task><UID>3</UID><Name>Wait</Name><OutlineLevel>2</OutlineLevel><ConstraintType>1</ConstraintType><ConstraintDate>2026-12-01T08:00:00</ConstraintDate></Task></Tasks>
+<Resources><Resource><UID>1</UID><Name>ana kovač</Name><Type>1</Type><StandardRate>50</StandardRate></Resource><Resource><UID>2</UID><Name>Contractor</Name><Type>1</Type></Resource>
+<Resource><UID>3</UID><Name>Cable</Name><Type>0</Type></Resource><Resource><UID>4</UID><Name>Travel</Name><Type>2</Type></Resource></Resources><Assignments>
+<Assignment><TaskUID>2</TaskUID><ResourceUID>1</ResourceUID><Units>1.5</Units></Assignment><Assignment><TaskUID>2</TaskUID><ResourceUID>2</ResourceUID><Units>1</Units></Assignment>
+<Assignment><TaskUID>2</TaskUID><ResourceUID>3</ResourceUID><Cost>30000</Cost></Assignment><Assignment><TaskUID>2</TaskUID><ResourceUID>4</ResourceUID><Cost>10000</Cost></Assignment>
+<Assignment><TaskUID>1</TaskUID><ResourceUID>1</ResourceUID><Units>1</Units></Assignment><Assignment><TaskUID>2</TaskUID><ResourceUID>-65535</ResourceUID></Assignment></Assignments></Project>`;
+    const p = parseMspdi(xml, { directory: [{ id: 'r-ana', name: 'Ana Kovač' }] }), [phase, build, wait] = p.tasks;
+    expect(build).toMatchObject({ taskType: 'fixed-work', effortDriven: true, priority: 800, work: 1440, constraint: { type: 'FNLT', date: '2026-12-20' },
+      assignments: [{ resource: 'r-ana', units: 150, role: 'primary' }],
+      costs: [{ name: 'Fixed cost', amount: 1500, kind: 'fixed' }, { name: 'Cable', amount: 300, kind: 'material' }, { name: 'Travel', amount: 100, kind: 'fixed' }] });
+    expect(wait.constraint).toEqual({ type: 'ALAP' });
+    expect(phase.costs).toBeUndefined(); expect(phase.assignments).toBeUndefined();
+    expect(p.baseline).toEqual([{ ref: '2', start: '2026-12-01', finish: '2026-12-02', duration: 960, cost: 2000 }]);
+    expect(p.skipped).toEqual(expect.arrayContaining([
+      expect.stringMatching(/^1 × baselines 1 to 10/), expect.stringMatching(/^1 × task notes/), expect.stringMatching(/^1 × assignments of "Contractor": nobody/),
+      expect.stringMatching(/^1 × assignments on summary tasks/), expect.stringMatching(/^1 × fixed costs on summary tasks/), expect.stringMatching(/resource rates/)]));
+    // Everything the plan accepts goes through its own validation.
+    const plan = { projectStart: '2026-11-30', calendar: demoSettings().calendar, tasks: [], links: [] };
+    const { cmd, ids } = importCommand(p, plan), next = apply(plan, cmd).plan;
+    expect(next.tasks.find(t => t.id === ids.get('2'))).toMatchObject({ work: 1440, assignments: [{ resource: 'r-ana', units: 150 }] });
+    // And comes back out of the export.
+    const again = parseMspdi(toMspdi(next, schedule(next), 'P', [{ id: 'r-ana', name: 'Ana Kovač' }]), { directory: [{ id: 'r-ana', name: 'Ana Kovač' }] }).tasks;
+    expect(again[1]).toMatchObject({ taskType: 'fixed-work', priority: 800, work: 1440, constraint: { type: 'FNLT', date: '2026-12-20' }, assignments: [{ resource: 'r-ana', units: 150 }], costs: [{ amount: 1900 }] });
+    expect(again[2].constraint).toEqual({ type: 'ALAP' });
+  });
+
+  it('updates the plan from its own export: unchanged file, no edits', () => {
+    const plan = demoPlan(), u = updateCommand(parseMspdi(toMspdi(plan, schedule(plan), 'ADMS')), plan);
+    expect(u.cmd.cmds).toEqual([]);
+    expect(u.added).toBe(0); expect(u.missing).toEqual([]);
+    expect(u.unchanged).toBe(plan.tasks.filter(t => !t.excluded && !t.external).length);
+  });
+
+  it('updates fields, moves, links and adds tasks by Jira key; leaves the rest alone', () => {
+    const plan = demoPlan(), r = schedule(plan), doc = new DOMParser().parseFromString(toMspdi(plan, r, 'ADMS'), 'application/xml');
+    const rows = [...doc.getElementsByTagName('Task')], get = (t, n) => t.getElementsByTagName(n)[0];
+    const leaves = rows.filter(t => get(t, 'Summary').textContent === '0' && get(t, 'Milestone').textContent === '0');
+    const [a, b] = leaves, keyOf = t => get(t, 'Hyperlink').textContent, task = k => plan.tasks.find(t => t.key === k);
+    get(a, 'Name').textContent = 'Renamed';
+    get(a, 'Duration').textContent = 'PT80H0M0S';
+    for (const p of [...b.getElementsByTagName('PredecessorLink')]) p.remove(); // b loses its links
+    const gone = rows.at(-1); gone.remove(); // a task deleted in Project stays in the plan
+    const fresh = a.cloneNode(true); get(fresh, 'Hyperlink').remove(); get(fresh, 'Name').textContent = 'Brand new'; get(fresh, 'UID').textContent = '9999';
+    for (const p of [...fresh.getElementsByTagName('PredecessorLink')]) p.remove();
+    a.after(fresh);
+    const before = plan.links.filter(l => l.to === task(keyOf(b)).id).length;
+    const u = updateCommand(parseMspdi(new XMLSerializer().serializeToString(doc)), plan), next = apply(plan, u.cmd).plan;
+    expect(task(keyOf(a)).id).toBe(next.tasks.find(t => t.name === 'Renamed').id);
+    expect(next.tasks.find(t => t.name === 'Renamed').duration).toBe(4800);
+    expect(next.links.filter(l => l.to === task(keyOf(b)).id)).toEqual([]);
+    expect(u.links.removed).toBe(before);
+    const added = next.tasks.find(t => t.name === 'Brand new');
+    expect(added.id).toMatch(/^new:/); expect(added.parent).toBe(task(keyOf(a)).parent ?? null);
+    expect(u).toMatchObject({ added: 1, updated: 1, missing: [expect.stringContaining(get(gone, 'Name').textContent)] });
+    expect(next.tasks.find(t => t.key === keyOf(gone))).toEqual(plan.tasks.find(t => t.key === keyOf(gone)));
+  });
+
+  it('moves a task under another parent and never matches keys the plan does not have', () => {
+    const plan = { projectStart: '2026-11-30', calendar: demoSettings().calendar, links: [{ from: '2', to: '3', type: 'FS', lag: 0 }], tasks: [
+      { id: '1', key: 'P-1', name: 'Phase', parent: null, order: 1, duration: 0 }, { id: '2', key: 'P-2', name: 'Step', parent: '1', order: 1, duration: 480 },
+      { id: '3', key: 'P-3', name: 'Loose', parent: null, order: 2, duration: 480 }] };
+    const parsed = { tasks: [
+      { ref: 'a', level: 1, name: 'Phase', key: 'P-1' }, { ref: 'b', level: 2, name: 'Step', key: 'P-2', duration: 480 }, { ref: 'c', level: 2, name: 'Loose', key: 'P-3', duration: 480 },
+      { ref: 'x', level: 1, name: 'Other project', key: 'Q-7', duration: 480 }], links: [{ from: 'b', to: 'c', type: 'FS', lag: 0 }], skipped: [] };
+    const u = updateCommand(parsed, plan), next = apply(plan, u.cmd).plan;
+    expect(next.tasks.find(t => t.id === '3')).toMatchObject({ parent: '1', order: 2 });
+    expect(next.links).toEqual([{ from: '2', to: '3', type: 'FS', lag: 0 }]);
+    expect(next.tasks).toHaveLength(3);
+    expect(u.notes[0]).toMatch(/^1 × tasks with a Jira key that is not in this plan/);
+    expect(u).toMatchObject({ moved: 1, added: 0 });
   });
 
   it('refuses files that are not MS Project XML', () => {

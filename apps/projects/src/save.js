@@ -13,7 +13,7 @@ const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (
  * `options` are the schedule options the user saw (absences), so Jira gets exactly the dates on screen.
  */
 export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, options = {} }) {
-  const begin = await call('beginSave', { rev }), failed = [];
+  const begin = await call('beginSave', { rev }), failed = [], ids = {};
   /** Run one chunk; false when the call itself failed (its items stay pending). */
   const attempt = async (what, fn) => { try { await fn(); return true; } catch (e) { failed.push({ what, error: e.message }); return false; } };
   let c = changes(loaded, plan, schedule(plan, options));
@@ -26,6 +26,7 @@ export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, 
     await attempt(items.length + ' new issues', async () => {
       const res = await call('createIssues', { rev: begin.rev, items });
       plan = renameTasks(plan, res.ids);
+      Object.assign(ids, res.ids);
       for (const f of res.failed) failed.push({ what: items.find(i => i.tmp === f.tmp)?.name ?? 'New task', error: f.error });
     });
     step(items.length);
@@ -57,5 +58,5 @@ export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, 
     if (!ok) stillInJira.push(...remove.map(r => loadedLink(r.jiraId)));
     step(part.length);
   }
-  return { rev: begin.rev, plan, loaded: { ...plan, links: [...plan.links, ...stillInJira.filter(Boolean)] }, failed };
+  return { rev: begin.rev, plan, ids, loaded: { ...plan, links: [...plan.links, ...stillInJira.filter(Boolean)] }, failed };
 }

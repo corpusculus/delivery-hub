@@ -13,7 +13,7 @@ import { changes, changeCount } from '../../src/jira-map.js';
 import { parseMspdi, toMspdi } from '../../src/io/mspdi.js';
 import { parseCsv, toCsv, tableOf, parseTable, parseRecords } from '../../src/io/csv.js';
 import { toXlsx, readXlsx } from '../../src/io/xlsx.js';
-import { importCommand, backupOf, restoreCommand } from '../../src/io/outline.js';
+import { importCommand, updateCommand, backupOf, restoreCommand } from '../../src/io/outline.js';
 import { demoOutline } from '../../src/demo.js';
 import { payloadFromTable, checkHours, mergeHours, MAX_RECORDS } from '../../src/ingest.js';
 import { createChart, COLUMNS, GROUPS, parsePredecessors, formatDays, linkText } from './gantt.js';
@@ -166,9 +166,12 @@ function removeLabel() {
 }
 
 /** Run one command; a refused edit is explained and the chart snaps back. */
+/** Apply an edit; false when it was refused (the plan is unchanged). */
 function run(cmd) {
-  try { S.hist.run(cmd); } catch (e) { toast(e.message, 'error'); }
+  let ok = true;
+  try { S.hist.run(cmd); } catch (e) { toast(e.message, 'error'); ok = false; }
   refresh();
+  return ok;
 }
 
 function drawStatus(progress) {
@@ -412,6 +415,7 @@ async function save() {
     const audit = auditOf(S.pending);
     const out = await saveAll({ call, rev: S.rev, loaded: S.loaded, plan: plan(), options: { absences: S.absences }, onProgress: (done, total) => drawStatus('Saving to Jira… ' + done + ' / ' + total) });
     S.rev = out.rev; S.loaded = out.loaded; S.hist.reset(out.plan);
+    await saveImportedBaseline(out.ids);
     call('appendAudit', audit).catch(e => console.error('appendAudit', e)); // the save itself went through
     publishLoad();
     if (S.publishing) { call('decideScenario', { id: S.publishing, decision: 'published' }).then(r => (S.scenarios = r.scenarios)).catch(() => {}); S.publishing = null; }
@@ -537,6 +541,20 @@ async function saveBaseline() {
     toast('Baseline saved.');
   } catch (e) { toast(e.message, 'error'); }
 }
+/** An imported file's baseline refers to new tasks; it is stored once all of them are Jira issues. */
+async function saveImportedBaseline(ids) {
+  const b = S.importBaseline;
+  if (!b) return;
+  b.rows = b.rows.map(([id, ...r]) => [ids[id] ?? id, ...r]);
+  if (b.rows.some(r => r[0].startsWith('new:') && task(r[0]))) return; // some still unsaved: wait for the next save
+  S.importBaseline = null;
+  const rows = b.rows.filter(r => !r[0].startsWith('new:')); // tasks undone before saving
+  if (!rows.length) return;
+  try {
+    const { baseline } = await call('saveBaseline', { name: b.name, rows });
+    S.baselines.push(baseline); drawBaselines();
+  } catch (e) { toast('The file\'s baseline was not saved: ' + e.message, 'error'); }
+}
 async function deleteBaseline() {
   const b = S.baselines.find(x => x.id === S.baselineId);
   if (!b || (await dialog('Delete baseline', '<p>Delete "' + esc(b.name) + '"? This cannot be undone.</p>', [['cancel', 'Cancel'], ['ok', 'Delete', true]])) !== 'ok') return;
@@ -547,7 +565,7 @@ async function deleteBaseline() {
 
 const fileBase = () => (plan().tasks.find(t => t.key)?.key.split('-')[0] ?? 'plan') + '-' + today();
 function exportAs(kind) {
-  if (kind === 'xml') download(fileBase() + '.xml', toMspdi(plan(), S.result, fileBase()), 'application/xml');
+  if (kind === 'xml') download(fileBase() + '.xml', toMspdi(plan(), S.result, fileBase(), S.resources ?? []), 'application/xml');
   if (kind === 'csv') download(fileBase() + '.csv', toCsv(plan(), S.result), 'text/csv');
   if (kind === 'xlsx') download(fileBase() + '.xlsx', toXlsx(tableOf(plan(), S.result), app.projectKey()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   if (kind === 'json') download(fileBase() + '.json', JSON.stringify(backupOf(plan(), S.settings), null, 1), 'application/json');
@@ -699,13 +717,18 @@ async function importFrom(kind) {
       if ((await dialog('Restore backup', '<p>Restores dates, durations, links and the outline of <b>' + matched + '</b> issues' + (missing ? '; ' + missing + ' issues in the backup are not in this plan and are skipped' : '') + '. You can undo it, and nothing reaches Jira until you save.</p>', [['cancel', 'Cancel'], ['ok', 'Restore', true]])) === 'ok') run(cmd);
       return;
     }
-    const parsed = kind === 'xml' ? parseMspdi(text) : kind === 'xlsx' ? parseTable(await readXlsx(text), per()) : parseCsv(text, per());
-    const { cmd, count, links, dropped } = importCommand(parsed, plan());
-    const cal = parsed.calendar;
+    if (kind === 'xml' && S.scenario) return toast('Leave the scenario first: an MS Project file updates the live plan.', 'error');
+    const parsed = kind === 'xml' ? parseMspdi(text, { directory: S.resources ?? [] }) : kind === 'xlsx' ? parseTable(await readXlsx(text), per()) : parseCsv(text, per());
+    const keys = new Set(plan().tasks.filter(t => t.key && !t.external).map(t => t.key));
+    if (kind === 'xml' && parsed.tasks.some(t => keys.has(t.key))) return await updateFromFile(parsed);
+    const { cmd, count, links, dropped, ids } = importCommand(parsed, plan());
+    const cal = parsed.calendar, base = parsed.baseline ?? [], assigned = parsed.tasks.filter(t => t.assignments?.length).length;
     const c = await dialog('Import ' + ({ xml: 'Microsoft Project plan', xlsx: 'Excel sheet', csv: 'CSV' })[kind],
       '<p><b>' + count + '</b> tasks and <b>' + links + '</b> dependencies' + (parsed.name ? ' from "' + esc(parsed.name) + '"' : '') + '. They are added at the end of the plan and become Jira issues when you save.</p>' +
-      (dropped ? '<p class="muted">' + dropped + ' links to summary tasks are left out; link the tasks inside them instead.</p>' : '') +
-      (parsed.skipped.length ? '<p>Not imported:</p><ul>' + parsed.skipped.map(s => '<li>' + esc(s) + '</li>').join('') + '</ul>' : '') +
+      (assigned ? '<p><b>' + assigned + '</b> tasks get people from the resource directory.</p>' : '') +
+      (base.length ? '<p>The file\'s baseline (' + base.length + ' tasks) is saved as baseline "' + esc(parsed.name || 'MS Project') + '" once the tasks are saved to Jira.</p>' : '') +
+      (dropped ? '<p class="muted">' + dropped + ' links to summary tasks are left out: summaries here take their dates from their subtasks and cannot have links. Link the tasks inside them instead.</p>' : '') +
+      (parsed.skipped.length ? '<p>Not imported, and why:</p><ul>' + parsed.skipped.map(s => '<li>' + esc(s) + '</li>').join('') + '</ul>' : '') +
       (cal && S.canAdmin ? '<label class="check"><input type="checkbox" id="useCal"> Also use the file\'s calendar (' + cal.week.filter(Boolean).length + ' working days a week, ' + cal.holidays.length + ' holidays)' + (parsed.projectStart ? ' and start date ' + esc(parsed.projectStart) : '') + ' for this project</label>' : ''),
       [['cancel', 'Cancel'], ['ok', 'Import ' + count + ' tasks', true]]);
     if (c !== 'ok') return;
@@ -714,9 +737,30 @@ async function importFrom(kind) {
       S.settings = settings;
       S.hist.reset({ ...plan(), calendar: settings.calendar, projectStart: settings.projectStart });
     }
-    run(cmd);
+    if (!run(cmd)) return;
+    if (base.length) S.importBaseline = { name: String(parsed.name || 'MS Project').slice(0, 80), rows: base.filter(b => ids.has(b.ref)).map(b => [ids.get(b.ref), b.start, b.finish, b.duration, b.cost]) };
     toast('Imported ' + count + ' tasks. Review them, then Save to create the Jira issues.');
   } catch (e) { toast(e.message, 'error'); }
+}
+
+/** An MS Project file whose tasks carry this plan's Jira keys: update those issues, add the rest. */
+async function updateFromFile(parsed) {
+  const u = updateCommand(parsed, plan()), list = items => '<ul>' + items.slice(0, 50).map(s => '<li>' + esc(s) + '</li>').join('') + (items.length > 50 ? '<li>…and ' + (items.length - 50) + ' more</li>' : '') + '</ul>';
+  const skipped = [...parsed.skipped, ...u.notes], { links: l } = u;
+  if (!u.cmd.cmds.length) return dialog('Update from MS Project', '<p>Nothing to change: the plan already matches the file.</p>' + (skipped.length ? '<p>Left out of the file, and why:</p>' + list(skipped) : ''));
+  const c = await dialog('Update from MS Project',
+    '<p>This file was exported from this plan, so its tasks update their Jira issues.</p><ul>' +
+    '<li><b>' + u.updated + '</b> tasks changed, ' + u.unchanged + ' unchanged' + (u.moved ? ', <b>' + u.moved + '</b> moved in the outline' : '') + '</li>' +
+    '<li><b>' + u.added + '</b> new tasks (no Jira key in the file)</li>' +
+    '<li>Dependencies: ' + l.added + ' added, ' + l.changed + ' changed, ' + l.removed + ' removed</li></ul>' +
+    (u.missing.length ? '<p><b>' + u.missing.length + '</b> tasks in the plan are not in the file. They are left as they are:</p>' + list(u.missing) : '') +
+    (skipped.length ? '<p>Not imported, and why:</p>' + list(skipped) : '') +
+    '<p class="muted">You can undo this, and nothing reaches Jira until you save.</p>',
+    [['cancel', 'Cancel'], ['ok', 'Update the plan', true]]);
+  if (c !== 'ok' || !run(u.cmd)) return;
+  const base = parsed.baseline ?? [], name = String(parsed.name || 'MS Project').slice(0, 80);
+  if (base.length && !S.baselines.some(b => b.name === name)) S.importBaseline = { name, rows: base.filter(b => u.ids.has(b.ref)).map(b => [u.ids.get(b.ref), b.start, b.finish, b.duration, b.cost]) };
+  toast('Plan updated from the file. Review it, then Save to write the changes to Jira.');
 }
 
 async function chooseColumns() {

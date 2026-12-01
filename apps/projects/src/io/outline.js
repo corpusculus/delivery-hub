@@ -1,10 +1,11 @@
 // Imported outlines (MS Project XML, CSV) → one undoable batch command adding new tasks; JSON backup → restore command.
 import { FIELDS } from '../scheduler/commands.js';
+import { workOf } from '../scheduler/effort.js';
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
  * `parsed` = { tasks: [{ ref, level, name, duration, milestone, mode, start, snet, deadline, progress }], links: [{ from, to, type, lag }] } (refs are the file's ids).
- * New tasks go to the end of the plan, keeping the file's hierarchy. Returns { cmd, count }.
+ * New tasks go to the end of the plan, keeping the file's hierarchy. Returns { cmd, count, links, dropped, ids: Map(ref → new task id) }.
  */
 export function importCommand(parsed, plan, place = null) {
   // Top-level tasks go at the end of the plan, or between two orders under a parent (pasting below a selected task).
@@ -34,7 +35,106 @@ export function importCommand(parsed, plan, place = null) {
     if (!from || !to || parents.has(from) || parents.has(to)) { dropped++; continue; }
     cmds.push({ kind: 'link', from, to, type: l.type, lag: l.lag });
   }
-  return { cmd: { kind: 'batch', cmds }, count: parsed.tasks.length, links: parsed.links.length - dropped, dropped };
+  return { cmd: { kind: 'batch', cmds }, count: parsed.tasks.length, links: parsed.links.length - dropped, dropped, ids: idOf };
+}
+
+/**
+ * Update the plan from a file whose tasks carry Jira keys (an MS Project file exported from here and edited).
+ * Tasks with a key in this plan are updated (fields, place in the outline, links between file tasks); tasks without a key are added.
+ * Plan tasks missing from the file are left alone and listed. Keys are the only match: names repeat too often.
+ * Returns { cmd, ids, updated, unchanged, added, moved, links: { added, changed, removed }, missing: [names], notes: [text] }.
+ */
+export function updateCommand(parsed, plan) {
+  const byKey = new Map(plan.tasks.filter(t => t.key && !t.external).map(t => [t.key, t])), byId = new Map(plan.tasks.map(t => [t.id, t]));
+  const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ids = new Map(), notes = [], used = new Set();
+  // ---- which task each file row is, and where it belongs ----
+  const rows = [], stack = [];
+  let unknown = 0;
+  parsed.tasks.forEach((t, i) => {
+    const match = t.key && !used.has(t.key) ? byKey.get(t.key) : null;
+    if (t.key && !match && !used.has(t.key)) { unknown++; return; } // a key that is not in this plan: never guess
+    if (match) used.add(t.key); // a second row with the same key was copied in Project: a new task
+    const id = match?.id ?? 'new:' + stamp + ':' + i;
+    ids.set(t.ref, id);
+    stack.length = Math.max(0, Math.min(stack.length, t.level - 1));
+    rows.push({ t, id, old: match ?? null, parent: stack.at(-1) ?? null });
+    stack.push(id);
+  });
+  if (unknown) notes.push(unknown + ' × tasks with a Jira key that is not in this plan (another project, or outside the plan\'s filter): skipped so no issue is duplicated; their subtasks move up a level');
+  const inFile = new Set(rows.map(r => r.id));
+  // Final parents: the file's for its tasks, the current one for the rest. A task with children is a summary.
+  const summaries = new Set([...rows.map(r => r.parent), ...plan.tasks.filter(t => !inFile.has(t.id)).map(t => t.parent)].filter(Boolean));
+
+  // ---- orders: within each parent, the file's sequence, reusing the slots its tasks already hold there ----
+  const order = new Map(), groups = Map.groupBy(rows, r => r.parent ?? '');
+  for (const [p, list] of groups) {
+    const parent = p || null, kids = plan.tasks.filter(t => (t.parent ?? null) === parent);
+    const slots = list.filter(r => r.old && (r.old.parent ?? null) === parent).map(r => r.old.order ?? 0).sort((a, b) => a - b);
+    let next = Math.max(0, ...kids.map(t => t.order ?? 0), ...slots) + 1;
+    while (slots.length < list.length) slots.push(next++);
+    list.forEach((r, k) => order.set(r.id, slots[k]));
+  }
+
+  // ---- links: unlink first (a task becoming a summary must lose its links), then structure, fields, new links ----
+  const want = new Map();
+  for (const l of parsed.links) {
+    const from = ids.get(l.from), to = ids.get(l.to);
+    if (from && to && !summaries.has(from) && !summaries.has(to)) want.set(from + '>' + to, { from, to, type: l.type, lag: l.lag });
+  }
+  const cmds = [], links = { added: 0, changed: 0, removed: 0 };
+  for (const l of plan.links) {
+    const k = l.from + '>' + l.to, both = inFile.has(l.from) && inFile.has(l.to);
+    if ((both && !want.has(k)) || summaries.has(l.from) || summaries.has(l.to)) { cmds.push({ kind: 'unlink', from: l.from, to: l.to }); links.removed++; }
+  }
+  let added = 0, moved = 0, updated = 0, unchanged = 0;
+  for (const r of rows) { // file order: a parent is placed before its children
+    const { t, id, old, parent } = r;
+    if (!old) {
+      const task = { id, name: String(t.name || 'Task').slice(0, 255), parent, order: order.get(id), duration: Math.max(0, Math.round(t.milestone ? 0 : t.duration || 0)), milestone: !!t.milestone, mode: t.mode === 'manual' && ISO.test(t.start ?? '') ? 'manual' : 'auto', progress: t.progress || 0 };
+      if (task.mode === 'manual') task.start = t.start;
+      for (const f of ['snet', 'deadline']) if (ISO.test(t[f] ?? '')) task[f] = t[f];
+      for (const f of ['constraint', 'assignments', 'costs', 'taskType', 'effortDriven', 'work', 'priority']) if (t[f] !== undefined) task[f] = structuredClone(t[f]);
+      cmds.push({ kind: 'add', task }); added++;
+      continue;
+    }
+    if ((old.parent ?? null) !== parent || (old.order ?? 0) !== order.get(id)) { cmds.push({ kind: 'move', id, parent, order: order.get(id) }); if ((old.parent ?? null) !== parent) moved++; }
+    const patch = fieldPatch(old, t, summaries.has(id), notes);
+    if (Object.keys(patch).length) { cmds.push({ kind: 'patch', id, patch }); updated++; } else unchanged++;
+  }
+  for (const l of want.values()) {
+    const have = plan.links.find(x => x.from === l.from && x.to === l.to && !summaries.has(x.from) && !summaries.has(x.to));
+    if (have && have.type === l.type && (have.lag ?? 0) === l.lag) continue;
+    cmds.push({ kind: 'link', ...l }); have ? links.changed++ : links.added++;
+  }
+  const missing = plan.tasks.filter(t => !inFile.has(t.id) && !t.excluded && !t.external).map(t => (t.key ? t.key + ' ' : '') + t.name);
+  return { cmd: { kind: 'batch', cmds }, ids, updated, unchanged, added, moved, links, missing, notes: [...new Set(notes)] };
+}
+
+/** The fields of plan task `old` that the file row `t` changes. Summaries take dates, work and cost from their subtasks. */
+function fieldPatch(old, t, summary, notes) {
+  const patch = {}, same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const set = (f, v, now = old[f]) => { if (!same(v, now)) patch[f] = v ?? null; };
+  set('name', String(t.name || old.name).slice(0, 255));
+  if (!old.done) set('progress', t.progress || 0, old.progress || 0); // done comes from the Jira status
+  set('deadline', ISO.test(t.deadline ?? '') ? t.deadline : null);
+  set('priority', t.priority ?? 500, old.priority ?? 500);
+  const constraint = c => (c.constraint?.type && c.constraint.type !== 'ASAP' ? c.constraint : c.snet ? { type: 'SNET', date: c.snet } : null);
+  if (!same(constraint(t), constraint(old))) { patch.snet = t.snet ?? null; patch.constraint = t.constraint ?? null; }
+  if (summary) return patch;
+  set('milestone', !!t.milestone, !!old.milestone);
+  if (!old.splits?.length) set('duration', Math.max(0, Math.round(t.milestone ? 0 : t.duration || 0))); // the file's duration of a split task includes its pauses
+  const mode = t.mode === 'manual' && ISO.test(t.start ?? '') ? 'manual' : 'auto';
+  set('mode', mode, old.mode ?? 'auto');
+  if (mode === 'manual') set('start', t.start);
+  set('taskType', t.taskType ?? 'fixed-units', old.taskType ?? 'fixed-units');
+  set('effortDriven', !!t.effortDriven, !!old.effortDriven);
+  if (t.unmatched) notes.push('people on tasks with someone not in the resource directory: those tasks keep the people they have in the plan');
+  else set('assignments', t.assignments ?? [], old.assignments ?? []);
+  set('work', t.work ?? 0, old.work ?? workOf(old));
+  // The export sums a task's cost items into one fixed cost: the items stay unless the total changed.
+  const total = list => Math.round((list ?? []).reduce((a, c) => a + (c.amount ?? 0), 0) * 100);
+  if (total(t.costs) !== total(old.costs)) { patch.costs = t.costs ?? []; notes.push('tasks whose cost changed: their cost items are replaced by the file\'s'); }
+  return patch;
 }
 
 export const BACKUP_FORMAT = 'pm-planner-backup';
