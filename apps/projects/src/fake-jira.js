@@ -86,6 +86,12 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
       issue.fields.timespent = issue.worklogs.reduce((s, x) => s + x.timeSpentSeconds, 0);
       changed();
     },
+    issueDescription: async id => structuredClone({ description: byId(id).fields.description ?? null, project: { id: projectOf(byId(id)) } }),
+    comments: async (id, n) => structuredClone([...(byId(id).comments ?? [])].reverse().slice(0, n)),
+    async addComment(id, body) {
+      (byId(id).comments ??= []).push({ id: String(data.next++), author: { displayName: 'You' }, created: new Date().toISOString(), body: structuredClone(body) });
+      changed();
+    },
     users: async query => DEMO_USERS.filter(u => u.displayName.toLowerCase().includes(String(query).toLowerCase())),
     projects: async (query = '') => projects.filter(p => (p.name + p.key).toLowerCase().includes(query.toLowerCase())),
     isSiteAdmin: async () => true,

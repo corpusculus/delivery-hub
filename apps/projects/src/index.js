@@ -71,6 +71,10 @@ function makeJira(as = () => api.asUser()) {
       return res.status === 400 ? { issues: [], errors: res.body?.errors ?? [] } : res.body;
     },
     addLink: body => request(route`/rest/api/3/issueLink`, send('POST', body)),
+    issueDescription: async id => (await request(route`/rest/api/3/issue/${id}?fields=description,project`)).fields ?? {},
+    /** The newest `n` comments, newest first. */
+    comments: async (id, n) => (await request(route`/rest/api/3/issue/${id}/comment?orderBy=-created&maxResults=${n}`)).comments ?? [],
+    addComment: (id, body) => request(route`/rest/api/3/issue/${id}/comment`, send('POST', { body })),
     deleteLink: id => request(route`/rest/api/3/issueLink/${id}`, { method: 'DELETE' }),
     fields: () => request(route`/rest/api/3/field`),
     linkTypes: async () => (await request(route`/rest/api/3/issueLinkType`)).issueLinkTypes ?? [],

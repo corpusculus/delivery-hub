@@ -123,3 +123,5 @@ body:not([data-tab=gantt]) .status .keys{display:none}
 .overbook .limit{position:absolute;top:-3px;bottom:-3px;width:2px;margin-left:-1px;background:var(--ink);border-radius:1px}
 .overbook .ob-legend .limit{position:static;display:inline-block;width:2px;height:12px;margin:0}
 @media (max-width:720px){.overbook li{grid-template-columns:1fr}}
+.drawer .note{border-left:3px solid var(--line,#ddd);padding:4px 8px;margin:6px 0;white-space:normal;overflow-wrap:anywhere}
+.drawer textarea{width:100%;box-sizing:border-box;margin:6px 0}

@@ -26,6 +26,7 @@ async function load() {
       (sync ? 'Last run ' + esc(sync.at.slice(0, 16).replace('T', ' ')) + (sync.error ? ': ' + esc(sync.error) : ': ' + sync.updated + ' issues updated' + (sync.failed?.length ? ', ' + sync.failed.length + ' refused' : '')) + '. ' : '') +
       'New issues, new links and finished work move planned dates without anyone opening the planner. The planner owns Start and Due date of planned issues.') +
     field('Require approval', '<label><input type="checkbox" name="requireApproval"' + (s.requireApproval ? ' checked' : '') + '> Changes by people who are not project admins become change requests</label>') +
+    field('Tell people about new dates', '<label><input type="checkbox" name="notifyDateChanges"' + (s.notifyDateChanges ? ' checked' : '') + '> After a save, comment on each issue whose planned dates moved, so Jira emails its watchers</label>') +
     field('Project priority', '<input type="number" min="0" max="1000" name="priority" value="' + (s.priority ?? 500) + '">', 'Used when leveling resources across projects (higher keeps its dates).') +
     field('Budget', '<input type="number" min="0" name="budget" value="' + (s.budget ?? '') + '">') +
     field('Cost code', '<input type="text" name="costCode" value="' + esc(s.costCode ?? '') + '">', 'Written on every row of the financial export (e.g. your ERP project or cost-centre code).') +
@@ -44,7 +45,7 @@ async function load() {
     const next = {
       projectStart: f.get('projectStart'), jql: f.get('jql'), linkType: f.get('linkType'), startField: f.get('startField') || null,
       taskType: f.get('taskType') || null, milestoneType: f.get('milestoneType') || null,
-      autoSync: f.get('autoSync') === 'on', showPage: f.get('showPage') === 'on', scheduleFrom: f.get('scheduleFrom'), projectFinish: f.get('projectFinish') || null, requireApproval: f.get('requireApproval') === 'on', priority: Number(f.get('priority')) || 0,
+      autoSync: f.get('autoSync') === 'on', showPage: f.get('showPage') === 'on', scheduleFrom: f.get('scheduleFrom'), projectFinish: f.get('projectFinish') || null, requireApproval: f.get('requireApproval') === 'on', notifyDateChanges: f.get('notifyDateChanges') === 'on', priority: Number(f.get('priority')) || 0,
       budget: f.get('budget') === '' ? null : Number(f.get('budget')), costCode: f.get('costCode'),
       healthRules: String(f.get('healthRules')).trim() ? String(f.get('healthRules')).trim().split('\n').map(line => { const [metric, op, value, status, ...label] = line.trim().split(/\s+/); return { metric, op, value: Number(value), status, label: label.join(' ') || metric + ' ' + op + ' ' + value }; }) : null,
       calendar: { week: DAYS.map((_, i) => min(f.get('week' + i))), dayStart: h * 60 + (m || 0), dayMinutes: min(f.get('dayMinutes')), holidays: String(f.get('holidays')).split(/\s+/).filter(Boolean) }

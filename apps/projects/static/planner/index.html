@@ -36,9 +36,13 @@
     <button id="remove" title="Remove a new task, or exclude a Jira issue from the plan (Delete)">Exclude</button>
     <button id="details" title="Task details (double-click a row)">Details</button>
   </div>
+  <div class="group">
+    <button id="updateProgress" title="Set % complete to what the plan says should be done by a date">Update progress…</button>
+  </div>
   <div class="group grow">
     <input id="filterText" type="search" placeholder="Filter by name, key, assignee or status…" aria-label="Filter tasks" autocomplete="off">
-    <select id="quick" aria-label="Show"><option value="">All tasks</option><option value="critical">Critical</option><option value="warn">With warnings</option><option value="late">Overdue or late</option><option value="milestone">Milestones</option><option value="open">Not done</option><option value="excluded">Excluded issues</option></select>
+    <select id="quick" aria-label="Show"><option value="">All tasks</option><option value="critical">Critical</option><option value="warn">With warnings</option><option value="late">Overdue or late</option><option value="soon">Next 2 weeks (starting, running or due)</option><option value="milestone">Milestones</option><option value="open">Not done</option><option value="excluded">Excluded issues</option></select>
+    <select id="person" aria-label="Person" title="Tasks of one person (Jira assignee or assigned resource)"><option value="">Everyone</option></select>
   </div>
   <div class="group">
     <select id="zoom" aria-label="Zoom" title="Zoom"><option value="day">Days</option><option value="week" selected>Weeks</option><option value="month">Months</option><option value="quarter">Quarters</option><option value="year">Years</option></select>

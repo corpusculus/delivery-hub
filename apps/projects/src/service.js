@@ -52,8 +52,20 @@ export function validateSettings(input, prev) {
   const rules = s.healthRules ?? null;
   if (rules !== null && !(Array.isArray(rules) && rules.length <= 30 && rules.every(r => r && /^\w+$/.test(r.metric) && ['<', '<=', '>', '>='].includes(r.op) && Number.isFinite(r.value) && ['amber', 'red'].includes(r.status) && String(r.label ?? '').length <= 100))) fail('Each health rule needs a metric, a comparison, a value and amber or red.');
   return { projectStart: s.projectStart, calendar: { week: cal.week, dayStart: cal.dayStart, dayMinutes: cal.dayMinutes, holidays: [...new Set(cal.holidays)].sort() }, jql: s.jql.trim(), linkType: s.linkType, startField: s.startField ?? null, taskType: s.taskType ?? null, milestoneType: s.milestoneType ?? null,
-    scheduleFrom, projectFinish, priority, budget, requireApproval: s.requireApproval === true, healthRules: rules, costCode: String(s.costCode ?? '').slice(0, 60), autoSync: s.autoSync === true, showPage: s.showPage === true };
+    scheduleFrom, projectFinish, priority, budget, requireApproval: s.requireApproval === true, healthRules: rules, costCode: String(s.costCode ?? '').slice(0, 60), autoSync: s.autoSync === true, showPage: s.showPage === true, notifyDateChanges: s.notifyDateChanges === true };
 }
+
+/** Plain text of an Atlassian document (description, comment): paragraphs and list items on their own lines. */
+export function adfText(node) {
+  if (!node) return '';
+  if (typeof node === 'string') return node;
+  if (node.type === 'text') return node.text ?? '';
+  if (node.type === 'hardBreak') return '\n';
+  if (node.type === 'mention') return node.attrs?.text ?? '@someone';
+  const inner = (node.content ?? []).map(adfText).join('');
+  return ['paragraph', 'heading', 'listItem', 'codeBlock', 'blockquote', 'tableRow'].includes(node.type) ? inner.replace(/\n+$/, '') + '\n' : inner;
+}
+const adfOf = text => ({ type: 'doc', version: 1, content: String(text).split(/\n/).map(line => ({ type: 'paragraph', content: line ? [{ type: 'text', text: line }] : [] })) });
 
 const RAID_KINDS = Object.fromEntries(Object.entries(RAID_LABELS).map(([label, kind]) => [kind, label]));
 const sized = (v, what) => { if (bytes(v) > MAX_DOC) throw new UserError(what + ' is too large to store.'); return v; };
@@ -113,6 +125,15 @@ export function createService({ store, jira, appJira = jira }) {
   async function needSaveRight(ctx) {
     if (ctx.accountId !== 'app' && (await settingsOf(ctx)).requireApproval && !(await ctx.canAdmin())) throw new UserError('This project requires approval: submit your changes for approval, and a project admin publishes them.');
   }
+  /** Refuses ids that are not issues of this project (the browser could send any id). */
+  async function needPlanIssues(ctx, ids) {
+    if (!ids.length || !ids.every(id => /^\d+$/.test(String(id)))) throw new UserError('Not a Jira issue.');
+    for (let i = 0; i < ids.length; i += 100) {
+      const found = await jira.issuesById(ids.slice(i, i + 100).map(String), ['project']);
+      const ok = new Set(found.filter(x => String(x.fields?.project?.id) === String(ctx.projectId)).map(x => String(x.id)));
+      if (ids.slice(i, i + 100).some(id => !ok.has(String(id)))) throw new UserError('That issue is not in this project, or you cannot see it.');
+    }
+  }
   async function needAdmin(ctx) {
     if (!(await ctx.canAdmin())) throw new UserError('Only administrators of this Jira project can change its planner settings.');
   }
@@ -161,6 +182,33 @@ export function createService({ store, jira, appJira = jira }) {
      * Issue panel: one issue as the plan last saved it (Jira dates, planning property, dependency keys), without reading the whole plan.
      * The issue comes from Forge's context; Jira's search (as the user) checks it may be seen and is in this plan's scope.
      */
+    /** A planned issue's description and newest comments, for the task details. */
+    async getNotes(ctx, { id }) {
+      await needPlanIssues(ctx, [id]);
+      const [fields, comments] = await Promise.all([jira.issueDescription(id), jira.comments(id, 5)]);
+      return { description: adfText(fields.description).trim(), comments: comments.map(c => ({ author: c.author?.displayName ?? '', created: c.created, text: adfText(c.body).trim() })) };
+    },
+    async addComment(ctx, { id, text }) {
+      text = String(text ?? '').trim();
+      if (!text || text.length > 5000) throw new UserError('Write a comment of up to 5,000 characters.');
+      await needPlanIssues(ctx, [id]);
+      await jira.addComment(id, adfOf(text));
+      return { ok: true };
+    },
+    /** After a save: a comment on each issue whose planned dates moved, so Jira tells its watchers. Only when the project turned it on. */
+    async noticeDateChanges(ctx, { items }) {
+      if (!(await settingsOf(ctx)).notifyDateChanges) return { sent: 0, failed: [] };
+      if (!Array.isArray(items) || items.length > MAX_ISSUES) throw new UserError('Too many issues.');
+      for (const it of items) for (const d of [it.from?.start, it.from?.due, it.to?.start, it.to?.due]) if (d != null && !isIso(d)) throw new UserError('Dates must be YYYY-MM-DD.');
+      await needPlanIssues(ctx, items.map(it => it.id));
+      const part = (what, a, b) => (a !== b ? what + ' ' + (a ?? 'none') + ' → ' + (b ?? 'none') : null);
+      const results = await pool(items, 5, it => {
+        const changes = [part('start', it.from?.start, it.to?.start), part('finish', it.from?.due, it.to?.due)].filter(Boolean);
+        return changes.length ? jira.addComment(it.id, adfOf('Planned dates changed in the project plan: ' + changes.join(', ') + '.')) : null;
+      });
+      return { sent: results.filter(r => r.ok).length, failed: results.map((r, i) => (r.ok ? null : { id: items[i].id, error: r.error })).filter(Boolean) };
+    },
+
     async getIssue(ctx) {
       if (!/^\d+$/.test(String(ctx.issueId ?? ''))) throw new UserError('Open this from a Jira issue.');
       const settings = await settingsOf(ctx);

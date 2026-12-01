@@ -2,6 +2,7 @@
 // Each chunk is one resolver call as the signed-in user; whatever Jira refuses is returned and stays a pending change.
 import { changes, renameTasks, markSaved } from './jira-map.js';
 import { schedule } from './scheduler/schedule.js';
+import { apply } from './scheduler/commands.js';
 
 /** Most items per write call; the resolvers refuse larger chunks. */
 export const CHUNK = { create: 50, update: 25, link: 50 };
@@ -59,4 +60,32 @@ export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, 
     step(part.length);
   }
   return { rev: begin.rev, plan, ids, loaded: { ...plan, links: [...plan.links, ...stillInJira.filter(Boolean)] }, failed };
+}
+
+/** Task ids an edit touches (its task, a new parent, both ends of a link). */
+export function touchedIds(cmd, out = new Set()) {
+  if (cmd.kind === 'batch') for (const c of cmd.cmds) touchedIds(c, out);
+  for (const id of [cmd.id, cmd.task?.id, cmd.task?.parent, cmd.parent, cmd.from, cmd.to]) if (id != null) out.add(String(id));
+  return out;
+}
+
+/**
+ * Someone else saved first: replay my edits (`log`, made on `loaded`) on their newer plan `fresh`.
+ * Refused when the log does not reproduce `current` (edits it cannot see), when we both changed a task, or when an edit no longer applies.
+ * Returns { ok: true, plan } or { ok: false, conflicts: [ids], error? }.
+ */
+export function rebaseEdits({ loaded, fresh, current, log }) {
+  const json = p => JSON.stringify({ tasks: [...p.tasks].sort((a, b) => (a.id < b.id ? -1 : 1)), links: p.links.map(l => [l.from, l.to, l.type, l.lag]).sort() });
+  let replayed = loaded;
+  try { for (const c of log) replayed = apply(replayed, c).plan; } catch { return { ok: false, conflicts: [], error: 'history' }; }
+  if (json(replayed) !== json(current)) return { ok: false, conflicts: [], error: 'history' };
+  const theirs = new Set(), was = new Map(loaded.tasks.map(t => [t.id, JSON.stringify(t)])), now = new Map(fresh.tasks.map(t => [t.id, JSON.stringify(t)]));
+  for (const id of new Set([...was.keys(), ...now.keys()])) if (was.get(id) !== now.get(id)) theirs.add(id);
+  const linkKey = l => l.from + '>' + l.to + ':' + l.type + ':' + l.lag, before = new Set(loaded.links.map(linkKey)), after = new Set(fresh.links.map(linkKey));
+  for (const l of [...loaded.links.filter(l => !after.has(linkKey(l))), ...fresh.links.filter(l => !before.has(linkKey(l)))]) theirs.add(l.from).add(l.to);
+  const conflicts = [...touchedIds({ kind: 'batch', cmds: log })].filter(id => theirs.has(id));
+  if (conflicts.length) return { ok: false, conflicts };
+  let plan = fresh;
+  try { for (const c of log) plan = apply(plan, c).plan; } catch (e) { return { ok: false, conflicts: [], error: e.message }; }
+  return { ok: true, plan };
 }

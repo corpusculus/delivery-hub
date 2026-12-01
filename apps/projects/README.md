@@ -108,7 +108,9 @@ Every Jira read and write runs as the signed-in user, so Jira's permissions and 
 - Grid: copy a task (with its subtasks and links) with Ctrl/Cmd+C and paste it below another task, or paste rows from Excel
   (a header row like the export's, or name / duration / start columns). Drag rows to reorder or re-parent them.
 - Edits stay in the browser until **Save**. Save writes only the changed issues, in chunks, and lists anything Jira refused. Undo history is cleared after a save.
-- If someone else saved after you loaded, your save is refused (export a JSON backup, reload, restore).
+- If someone else saved after you loaded, your edits are put on top of their plan when you changed different tasks, and you review and save again.
+  When you both changed a task, the save is refused and lists those tasks (export a JSON backup, reload, restore).
+- With **Tell people about new dates** on (project settings), a save comments on each issue whose planned dates moved, so Jira emails its watchers.
 - Resource calendars are the project calendar minus each person's absences; per-person working weeks are not modelled. Load is per day.
 - People are shared between projects. A plan's resource view and leveling give each person only what other projects leave free:
   their planned hours there, or their approved booking there if it is larger. An approved booking for this project sets that
