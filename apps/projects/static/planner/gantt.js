@@ -140,11 +140,13 @@ export function createChart(el, on) {
       if (!picked.size && sel && sel !== id) picked.add(sel);
       picked.has(id) ? picked.delete(id) : picked.add(id);
       anchor = id;
-    } else { picked.clear(); anchor = id; }
-    gantt.refreshData();
+    } else { const had = picked.size; picked.clear(); anchor = id; if (!had) return true; }
+    markPicked();
     on.pick?.(picked.size);
     return true;
   });
+  // The rows' class only: a full redraw here would close the cell editor this same click opens. Redraws keep it through the row templates.
+  const markPicked = () => el.querySelectorAll('.gantt_row[data-task-id], .gantt_task_row[data-task-id]').forEach(r => r.classList.toggle('picked', picked.has(r.dataset.taskId)));
   gantt.attachEvent('onTaskOpened', id => { cur.open.set(String(id), true); return true; });
   gantt.attachEvent('onTaskClosed', id => { cur.open.set(String(id), false); return true; });
   gantt.attachEvent('onBeforeTaskDrag', (id, mode) => { const r = rowOf(id); return !!r && !r.summary && !taskOf(id).external && !(mode === 'resize' && taskOf(id).milestone); });
@@ -179,7 +181,19 @@ export function createChart(el, on) {
     if (gantt.getSelectedId() != s.id && gantt.isTaskExists(s.id)) gantt.selectTask(s.id);
     const r = rowOf(s.id); return !String(s.id).startsWith('g:') && !taskOf(s.id)?.external && (!!r || s.columnName === 'text');
   });
+  // Fast entry: Enter in a cell of a task not yet in Jira saves it and opens the next new task below (Tab moves along the row, Esc stops).
+  let enterOnNew = false;
+  // On window, capturing: the Gantt saves on Enter in its own earlier listener.
+  addEventListener('keydown', e => {
+    const live = gantt.ext.inlineEditors; // the object init() makes, not the one there before
+    if (!live.isVisible?.() || !el.contains(e.target)) return;
+    const st = live.getState(), id = String(st?.id ?? ''), fresh = id.startsWith('new:');
+    if (e.key === 'Enter') enterOnNew = fresh;
+    // Esc on a new task never named (the row Enter just opened): it goes away instead of staying as "New task".
+    if (e.key === 'Escape' && fresh && st?.columnName === 'text' && taskOf(id)?.name === 'New task') setTimeout(() => cmd({ kind: 'remove', id }), 0);
+  }, true);
   editors.attachEvent('onBeforeSave', s => {
+    if (enterOnNew) { enterOnNew = false; setTimeout(() => on.addNext?.(String(s.id)), 0); }
     const task = taskOf(s.id), r = rowOf(s.id), cal = cur.result.cal, v = s.newValue;
     try {
       switch (s.columnName) {
@@ -345,7 +359,7 @@ export function createChart(el, on) {
       if (ids.length) return ids;
       return gantt.getSelectedId() == null ? [] : [String(gantt.getSelectedId())];
     },
-    clearPicked() { picked.clear(); gantt.refreshData(); on.pick?.(0); },
+    clearPicked() { picked.clear(); markPicked(); on.pick?.(0); },
     select(id) { if (gantt.isTaskExists(id)) { gantt.selectTask(id); gantt.showTask(id); } },
     // After the toolbar click has finished, or the button keeps focus and the editor closes at once.
     editName(id) { if (gantt.isTaskExists(id)) { gantt.showTask(id); setTimeout(() => gantt.ext.inlineEditors.startEdit(id, 'text'), 50); } },

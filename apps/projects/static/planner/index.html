@@ -25,9 +25,12 @@
   </div>
 </header>
 <div class="toolbar" id="toolbar" role="toolbar" aria-label="Gantt tools">
-  <details class="menu"><summary class="button" title="Add below the selected task (Insert adds a task)" data-icon="plus">Add</summary>
-    <div class="menu-pop"><button id="addTask">Task</button><button id="addMilestone">◆ Milestone</button><button id="addRecurring" title="Weekly or monthly meetings, reports…">↻ Recurring task…</button></div>
-  </details>
+  <div class="group">
+    <button id="addTask" data-icon="plus" title="Add a task below the selected one (Insert). While typing a new task, Enter adds the next one; Tab moves to the next cell, Esc stops.">Task</button>
+    <details class="menu"><summary class="button" title="Add a milestone or a recurring task" aria-label="Add a milestone or a recurring task"></summary>
+      <div class="menu-pop"><button id="addMilestone">◆ Milestone</button><button id="addRecurring" title="Weekly or monthly meetings, reports…">↻ Recurring task…</button></div>
+    </details>
+  </div>
   <div class="group" id="rowTools" aria-label="Selected task">
     <button id="outdent" class="icon" data-icon="outdent" title="Outdent (Alt+Shift+←)" aria-label="Outdent"></button>
     <button id="indent" class="icon" data-icon="indent" title="Indent (Alt+Shift+→)" aria-label="Indent"></button>

@@ -108,6 +108,8 @@ Jira admins and app managers set these roles on the portfolio page (Directory & 
 ## Known limits
 
 - Every task is a Jira issue. Removing a task in the planner excludes the issue from the plan; it does not delete it.
+- Fast entry: **＋ Task** (or Insert) adds a task below the selected one with its name ready to type. Enter saves it and opens the next new task,
+  Tab moves to the next cell (name → duration…), Esc stops and drops an empty new row. Click a cell to edit it; double-click a row or bar for its details.
 - Grid: copy a task (with its subtasks and links) with Ctrl/Cmd+C and paste it below another task, or paste rows from Excel
   (a header row like the export's, or name / duration / start columns). Drag rows to reorder or re-parent them.
 - Edits stay in the browser until **Save**. Save writes only the changed issues, in chunks, and lists anything Jira refused. Undo history is cleared after a save.

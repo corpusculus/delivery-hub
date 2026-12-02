@@ -35,6 +35,7 @@ const chart = createChart($('gantt'), {
   error: msg => toast(msg, 'error'),
   select: id => { removeLabel(); if (S.drawer) { S.drawer = id; drawDrawer(); } },
   details: id => openDrawer(id),
+  addNext: () => addTask(false),
   editLink,
   setPredecessors,
   /** A row dragged in the grid: under `parent` (null = top), between the neighbours it was dropped between. */
