@@ -19,6 +19,7 @@ const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v));
 const ACCOUNT = /^[\w:-]{1,128}$/;
 export const SYNC_QUIET = 10 * 60000;
+const MAX_AUDIT_PARTS = 20;
 const MAX_ISSUES = 5000, MAX_BASELINES = 11, BASELINE_CHUNK = 2000, MAX_CLOSED = 100;
 
 /** Run async jobs on items, a few at a time; returns results in order ({ ok, value } | { ok: false, error }). */
@@ -112,6 +113,7 @@ export function createService({ store, jira, appJira = jira }) {
     const list = (await store.get('load:projects')) ?? [];
     if (!list.includes(String(ctx.projectId))) await store.set('load:projects', [...list, String(ctx.projectId)]);
   }
+  const auditPart = (ctx, day, n) => key(ctx, 'audit:' + day + (n > 1 ? ':' + n : ''));
   /** Write the scenario list. Published and rejected ones are history: only the newest MAX_CLOSED are kept (with their changes), so the list fits one storage value. */
   async function setScenarios(ctx, list) {
     const closed = list.filter(x => x.status === 'published' || x.status === 'rejected').sort((a, b) => ((a.decidedAt ?? a.at) < (b.decidedAt ?? b.at) ? -1 : 1));
@@ -487,13 +489,18 @@ export function createService({ store, jira, appJira = jira }) {
 
     // ---- change history: who changed which planned values, one storage value per day ('audit:YYYY-MM-DD'; older ones per month,
     // 'audit:YYYY-MM'). 'audit-months' lists both kinds, oldest first. ----
-    async appendAudit(ctx, { summary, changes }) {
-      const day = new Date().toISOString().slice(0, 10), k = key(ctx, 'audit:' + day), list = (await store.get(k)) ?? [];
+    /**
+     * One entry of the change history, under today. A day is one or more stored parts (audit:<day>, then audit:<day>:2…, the count in
+     * audit-parts:<day>): a full part continues in the next, so a busy day keeps every entry. One writer at a time per plan.
+     */
+    appendAudit: (ctx, { summary, changes }) => org.alone(key(ctx, 'audit'), async () => {
+      const day = new Date().toISOString().slice(0, 10), parts = (await store.get(key(ctx, 'audit-parts:' + day))) ?? 1;
       const entry = { at: new Date().toISOString(), by: ctx.accountId, summary: String(summary ?? '').slice(0, 300),
         changes: (Array.isArray(changes) ? changes : []).slice(0, 60).map(c => ({ key: String(c.key ?? '').slice(0, 30), field: String(c.field ?? '').slice(0, 30), from: String(c.from ?? '').slice(0, 60), to: String(c.to ?? '').slice(0, 60) })) };
-      let next = [entry, ...list];
-      while (bytes(next) > MAX_DOC) next = next.slice(0, -1);
-      await store.set(k, next);
+      const next = [entry, ...((await store.get(auditPart(ctx, day, parts))) ?? [])];
+      if (bytes(next) <= MAX_DOC) await store.set(auditPart(ctx, day, parts), next);
+      else if (parts < MAX_AUDIT_PARTS) { await store.set(auditPart(ctx, day, parts + 1), [entry]); await store.set(key(ctx, 'audit-parts:' + day), parts + 1); }
+      else { let cut = next; while (bytes(cut) > MAX_DOC) cut = cut.slice(0, -1); await store.set(auditPart(ctx, day, parts), cut); } // shortcut: past MAX_AUDIT_PARTS a day drops its oldest entries in the last part
       // Read back after writing: a day added by another call at the same moment is kept, not overwritten.
       for (let tries = 0; tries < 3; tries++) {
         const days = (await store.get(key(ctx, 'audit-months'))) ?? [];
@@ -501,13 +508,15 @@ export function createService({ store, jira, appJira = jira }) {
         await store.set(key(ctx, 'audit-months'), [...days, day].sort());
       }
       return {};
-    },
+    }),
     async getAudit(ctx, { month }) {
       const months = (await store.get(key(ctx, 'audit-months'))) ?? [], m = month ?? months.at(-1);
-      return { months, month: m ?? null, entries: m ? (await store.get(key(ctx, 'audit:' + m))) ?? [] : [] };
+      if (!m) return { months, month: null, entries: [] };
+      // Newest part first: each part lists its entries newest first.
+      const parts = (await store.get(key(ctx, 'audit-parts:' + m))) ?? 1, read = await Promise.all(Array.from({ length: parts }, (_, i) => store.get(auditPart(ctx, m, parts - i))));
+      return { months, month: m, entries: read.flatMap(x => x ?? []) };
     },
 
-    /** Worklogs of the plan's issues (as the user): [{ issueId, accountId, date, minutes }]. */
     /** One page (up to 100 issues) of the project's worklogs; the planner asks again with `nextPageToken` until there is none, so no call runs long. */
     async getActuals(ctx, { pageToken } = {}) {
       if (pageToken != null && (typeof pageToken !== 'string' || pageToken.length > 2000)) throw new UserError('Not a page of worklogs.');
