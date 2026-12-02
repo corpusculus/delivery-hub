@@ -14,7 +14,7 @@ import { bulkCommand } from '../../src/bulk.js';
 import { parseMspdi, toMspdi } from '../../src/io/mspdi.js';
 import { parseCsv, toCsv, tableOf, parseTable, parseRecords } from '../../src/io/csv.js';
 import { toXlsx, readXlsx } from '../../src/io/xlsx.js';
-import { importCommand, updateCommand, backupOf, restoreCommand, mapPeople, autoMap } from '../../src/io/outline.js';
+import { importCommand, updateCommand, backupOf, restoreCommand, mapPeople, autoMap, reviewedUpdate, suggestedIssueKeys } from '../../src/io/outline.js';
 import { demoOutline } from '../../src/demo.js';
 import { payloadFromTable, checkHours, mergeHours, MAX_RECORDS } from '../../src/ingest.js';
 import { createChart, COLUMNS, GROUPS, parsePredecessors, formatDays, linkText } from './gantt.js';
@@ -794,9 +794,22 @@ async function importFrom(kind) {
     }
     if (kind === 'xml' && S.scenario) return toast('Leave the scenario first: an MS Project file updates the live plan.', 'error');
     let parsed = kind === 'xml' ? parseMspdi(text) : kind === 'xlsx' ? parseTable(await readXlsx(text), per()) : parseCsv(text, per());
+    // A plan that already has issues: the file may be one imported (or exported) before. Adding it again would duplicate its issues.
+    let mode = 'new';
+    if (kind === 'xml' && plan().tasks.some(t => t.key && !t.external)) {
+      mode = await dialog('Import Microsoft Project plan', '<p>Does this file update this plan\'s Jira issues, or add new tasks?</p><ul>' +
+        '<li><b>Update existing issues</b>: you confirm which issue each task is; same names and keys from an export are filled in. Use it for a file imported before.</li>' +
+        '<li><b>Add as new tasks</b>: every task becomes a new Jira issue. Importing the same file twice this way duplicates its issues.</li></ul>',
+        [['cancel', 'Cancel'], ['new', 'Add as new tasks'], ['update', 'Update existing issues', true]]);
+      if (mode !== 'new' && mode !== 'update') return;
+    }
     if (parsed.people?.length && !(parsed = await matchPeople(parsed))) return;
-    const keys = new Set(plan().tasks.filter(t => t.key && !t.external).map(t => t.key));
-    if (kind === 'xml' && parsed.tasks.some(t => keys.has(t.key))) return await updateFromFile(parsed);
+    if (mode === 'update') {
+      const reviewed = await reviewImportedIssues(parsed);
+      if (!reviewed) return;
+      if (!reviewed.tasks.length) return toast('No task was matched to an issue; nothing changed.', 'error');
+      return await updateFromFile(reviewed);
+    }
     const { cmd, count, links, dropped, ids } = importCommand(parsed, plan());
     const cal = parsed.calendar, base = parsed.baseline ?? [], assigned = parsed.tasks.filter(t => t.assignments?.some(a => !a.resource.startsWith('file:'))).length, open = parsed.tasks.filter(t => t.assignments?.some(a => a.resource.startsWith('file:'))).length;
     const c = await dialog('Import ' + ({ xml: 'Microsoft Project plan', xlsx: 'Excel sheet', csv: 'CSV' })[kind],
@@ -873,15 +886,38 @@ async function editSelected() {
   if (run(cmd)) toast(count + ' tasks changed. Undo takes it back in one step.');
 }
 
-/** An MS Project file whose tasks carry this plan's Jira keys: update those issues, add the rest. */
+/**
+ * Which existing issue each task of the file is: one row per task, prefilled where the key or an unambiguous name says so.
+ * Returns the outline of the confirmed tasks (keyed), or null when cancelled.
+ */
+async function reviewImportedIssues(parsed) {
+  const existing = plan().tasks.filter(t => t.key && !t.external), names = new Map(existing.map(t => [t.key, t.name])), pending = plan().tasks.filter(t => t.id.startsWith('new:')).length;
+  let keys = suggestedIssueKeys(parsed, plan()), error = '';
+  for (;;) {
+    const rows = parsed.tasks.map((t, i) => '<tr><td style="padding-left:' + (t.level - 1) + 'em">' + esc(t.name) + '</td><td><input id="matchIssue' + i + '" list="jiraIssueKeys" value="' + esc(keys[i]) + '" placeholder="Jira key, or blank to skip" aria-label="Jira issue for ' + esc(t.name) + '" style="width:9em"></td><td class="muted" id="matchName' + i + '"></td></tr>').join('');
+    const shown = dialog('Update existing issues', '<p>Confirm the Jira issue of each task, or change it. Blank rows are skipped, and so are the tasks under them. Nothing new is created.</p>' +
+      (pending ? '<p class="warn">The plan already has ' + pending + ' unsaved new tasks. Saving creates them too: check they are not the same tasks.</p>' : '') +
+      (error ? '<p class="warn">' + esc(error) + '</p>' : '') +
+      '<datalist id="jiraIssueKeys">' + existing.map(t => '<option value="' + esc(t.key) + '">' + esc(t.name) + '</option>').join('') + '</datalist>' +
+      '<table class="list">' + rows + '</table>', [['cancel', 'Cancel'], ['ok', 'Review changes', true]]);
+    parsed.tasks.forEach((_, i) => {
+      const input = $('matchIssue' + i), show = () => { const k = input.value.trim().toUpperCase(); $('matchName' + i).textContent = k ? names.get(k) ?? 'not in this plan' : 'skipped'; };
+      input.addEventListener('input', show); show();
+    });
+    if ((await shown) !== 'ok') return null;
+    keys = parsed.tasks.map((_, i) => $('matchIssue' + i).value);
+    try { return reviewedUpdate(parsed, plan(), keys); } catch (e) { error = e.message; }
+  }
+}
+
+/** An MS Project file whose tasks are this plan's issues (confirmed, or keyed by an export): update those issues. */
 async function updateFromFile(parsed) {
-  const u = updateCommand(parsed, plan()), list = items => '<ul>' + items.slice(0, 50).map(s => '<li>' + esc(s) + '</li>').join('') + (items.length > 50 ? '<li>…and ' + (items.length - 50) + ' more</li>' : '') + '</ul>';
+  const u = updateCommand(parsed, plan(), { allowCreate: false }), list = items => '<ul>' + items.slice(0, 50).map(s => '<li>' + esc(s) + '</li>').join('') + (items.length > 50 ? '<li>…and ' + (items.length - 50) + ' more</li>' : '') + '</ul>';
   const skipped = [...parsed.skipped, ...u.notes], { links: l } = u;
   if (!u.cmd.cmds.length) return dialog('Update from MS Project', '<p>Nothing to change: the plan already matches the file.</p>' + (skipped.length ? '<p>Left out of the file, and why:</p>' + list(skipped) : ''));
   const c = await dialog('Update from MS Project',
-    '<p>This file was exported from this plan, so its tasks update their Jira issues.</p><ul>' +
+    '<p>The confirmed tasks update their Jira issues.</p><ul>' +
     '<li><b>' + u.updated + '</b> tasks changed, ' + u.unchanged + ' unchanged' + (u.moved ? ', <b>' + u.moved + '</b> moved in the outline' : '') + '</li>' +
-    '<li><b>' + u.added + '</b> new tasks (no Jira key in the file)</li>' +
     '<li>Dependencies: ' + l.added + ' added, ' + l.changed + ' changed, ' + l.removed + ' removed</li></ul>' +
     (u.missing.length ? '<p><b>' + u.missing.length + '</b> tasks in the plan are not in the file. They are left as they are:</p>' + list(u.missing) : '') +
     (skipped.length ? '<p>Not imported, and why:</p>' + list(skipped) : '') +

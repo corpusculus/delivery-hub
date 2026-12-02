@@ -44,7 +44,7 @@ export function importCommand(parsed, plan, place = null) {
  * Plan tasks missing from the file are left alone and listed. Keys are the only match: names repeat too often.
  * Returns { cmd, ids, updated, unchanged, added, moved, links: { added, changed, removed }, missing: [names], notes: [text] }.
  */
-export function updateCommand(parsed, plan) {
+export function updateCommand(parsed, plan, { allowCreate = true } = {}) {
   const byKey = new Map(plan.tasks.filter(t => t.key && !t.external).map(t => [t.key, t])), byId = new Map(plan.tasks.map(t => [t.id, t]));
   const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ids = new Map(), notes = [], used = new Set();
   // ---- which task each file row is, and where it belongs ----
@@ -52,6 +52,7 @@ export function updateCommand(parsed, plan) {
   let unknown = 0;
   parsed.tasks.forEach((t, i) => {
     const match = t.key && !used.has(t.key) ? byKey.get(t.key) : null;
+    if (!match && !allowCreate) throw new Error('A reviewed issue is no longer in the plan or was chosen twice. Review the matches again.');
     if (t.key && !match && !used.has(t.key)) { unknown++; return; } // a key that is not in this plan: never guess
     if (match) used.add(t.key); // a second row with the same key was copied in Project: a new task
     const id = match?.id ?? 'new:' + stamp + ':' + i;
@@ -84,7 +85,7 @@ export function updateCommand(parsed, plan) {
   const cmds = [], links = { added: 0, changed: 0, removed: 0 };
   for (const l of plan.links) {
     const k = l.from + '>' + l.to, both = inFile.has(l.from) && inFile.has(l.to);
-    if ((both && !want.has(k)) || summaries.has(l.from) || summaries.has(l.to)) { cmds.push({ kind: 'unlink', from: l.from, to: l.to }); links.removed++; }
+    if ((both && !want.has(k)) || ((inFile.has(l.from) || inFile.has(l.to)) && (summaries.has(l.from) || summaries.has(l.to)))) { cmds.push({ kind: 'unlink', from: l.from, to: l.to }); links.removed++; }
   }
   let added = 0, moved = 0, updated = 0, unchanged = 0;
   for (const r of rows) { // file order: a parent is placed before its children
@@ -156,6 +157,40 @@ export function mapPeople(parsed, map) {
     return { ...t, assignments: out.map((a, i) => ({ ...a, role: i ? 'contributor' : 'primary' })) };
   });
   return { ...parsed, tasks };
+}
+
+/**
+ * Re-importing a file into issues that already exist: the Jira key the user confirmed for each file row (`keys`, '' = skip).
+ * Only confirmed rows stay, and a row whose parent was skipped is skipped too, so nothing moves under a guess.
+ * Returns the outline with those tasks keyed, ready for updateCommand(…, { allowCreate: false }).
+ */
+export function reviewedUpdate(parsed, plan, keys) {
+  const available = new Set(plan.tasks.filter(t => t.key && !t.external).map(t => t.key));
+  const used = new Set(), stack = [], tasks = [], kept = new Set();
+  for (const [i, t] of parsed.tasks.entries()) {
+    stack.length = Math.max(0, Math.min(stack.length, t.level - 1));
+    const key = String(keys[i] ?? '').trim().toUpperCase();
+    if (key && !available.has(key)) throw new Error('Jira issue ' + key + ' is not in this plan.');
+    if (key && used.has(key)) throw new Error('Jira issue ' + key + ' is chosen more than once.');
+    if (key) used.add(key);
+    const keep = !!key && stack.every(Boolean);
+    stack.push(keep);
+    if (keep) { tasks.push({ ...t, key }); kept.add(t.ref); }
+  }
+  const left = parsed.tasks.length - tasks.length;
+  return { ...parsed, tasks, links: parsed.links.filter(l => kept.has(l.from) && kept.has(l.to)),
+    skipped: [...parsed.skipped, ...(left ? [left + ' × tasks without a confirmed issue (or under a parent without one): not updated'] : [])] };
+}
+
+/** The Jira key to suggest for each file row: its own key when it is in the plan, else the one issue with exactly its name (names used once on both sides). */
+export function suggestedIssueKeys(parsed, plan) {
+  const existing = plan.tasks.filter(t => t.key && !t.external), keys = new Set(existing.map(t => t.key)), norm = s => String(s ?? '').trim().toLowerCase();
+  const names = Map.groupBy(existing, t => norm(t.name)), inFile = Map.groupBy(parsed.tasks, t => norm(t.name));
+  return parsed.tasks.map(t => {
+    if (t.key) return keys.has(t.key) ? t.key : '';
+    const same = names.get(norm(t.name)) ?? [];
+    return same.length === 1 && inFile.get(norm(t.name)).length === 1 ? same[0].key : '';
+  });
 }
 
 /**

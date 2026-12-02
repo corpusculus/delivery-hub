@@ -126,3 +126,4 @@ body:not([data-tab=gantt]) .status .keys{display:none}
 @media (max-width:720px){.overbook li{grid-template-columns:1fr}}
 .drawer .note{border-left:3px solid var(--line,#ddd);padding:4px 8px;margin:6px 0;white-space:normal;overflow-wrap:anywhere}
 .drawer textarea{width:100%;box-sizing:border-box;margin:6px 0}
+#dialog .warn{background:#fbf6e8;color:var(--amber);border-radius:6px;padding:4px 8px}

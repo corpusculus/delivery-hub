@@ -138,6 +138,7 @@ permissions:
   scopes:
     - read:jira-work
     - write:jira-work
+    - write:project.property:jira
     - read:jira-user
     - storage:app
   content:

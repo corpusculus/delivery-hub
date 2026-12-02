@@ -112,6 +112,9 @@ Every Jira read and write runs as the signed-in user, so Jira's permissions and 
   project's earlier choices and same names). Unmatched names stay on their tasks as placeholders ("Developer 1 (not matched)").
   The person with the biggest share of a task becomes its Jira **Assignee**; the others stay in the plan as contributors.
   Notes, custom fields (by their names in the file), everyone on the task, actual work, cost and actual cost go into the new issue's description.
+- **Importing a file again**: when the plan already has issues, the import asks whether the file *updates existing issues* or *adds new tasks*.
+  Updating shows each task with its suggested issue (its key from an export, or the one issue with exactly its name); you confirm or change
+  them, blank rows and the tasks under them are skipped, and nothing new is created. Adding the same file twice as new tasks duplicates its issues.
 - **Edit selected…**: Ctrl/Cmd-click rows (Shift-click a range), then change people (add, replace, remove; replace can cover the whole plan),
   duration, start no earlier than, mode, % complete or the parent task, as one undoable edit.
 - **Assignee**: a save sets it on new issues, and on existing issues only when the plan's primary person changed since the last save,

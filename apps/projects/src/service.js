@@ -675,6 +675,8 @@ export function createService({ store, jira, appJira = jira }) {
       needProject(ctx);
       return await api[name](ctx, payload);
     } catch (e) {
+      // Forge turns this into the "Allow access" prompt for a user who has not given the app consent yet.
+      if (e?.name === 'NEEDS_AUTHENTICATION_ERR') throw e;
       if (e instanceof UserError) return { error: e.message, code: e.code };
       console.error(name, e);
       return { error: 'Something went wrong. Nothing was changed by the failed step; try again.' };

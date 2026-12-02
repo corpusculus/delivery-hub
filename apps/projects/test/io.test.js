@@ -2,7 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import { parseMspdi, toMspdi, durationMinutes } from '../src/io/mspdi.js';
 import { toCsv, parseCsv, parseRecords } from '../src/io/csv.js';
-import { importCommand, updateCommand, backupOf, restoreCommand, mapPeople, autoMap } from '../src/io/outline.js';
+import { importCommand, updateCommand, backupOf, restoreCommand, mapPeople, autoMap, reviewedUpdate, suggestedIssueKeys } from '../src/io/outline.js';
 import { apply } from '../src/scheduler/commands.js';
 import { schedule, outline } from '../src/scheduler/schedule.js';
 import { toPlan } from '../src/jira-map.js';
@@ -130,6 +130,30 @@ describe('MS Project XML', () => {
     const parsed = { tasks: [{ ref: '1', assignments: [{ resource: 'file:Developer 1', units: 50, role: 'primary' }, { resource: 'file:u2', units: 50, role: 'contributor' }, { resource: 'file:Tester', units: 100, role: 'contributor' }] }] };
     expect(mapPeople(parsed, { 'Developer 1': 'u2', u2: 'u2', Tester: null }).tasks[0].assignments)
       .toEqual([{ resource: 'u2', units: 100, role: 'primary' }, { resource: 'file:Tester', units: 100, role: 'contributor' }]);
+  });
+
+  it('re-imports the original file (no keys) into the issues the user confirms, suggesting only unambiguous names', () => {
+    const plan = demoPlan(), doc = new DOMParser().parseFromString(toMspdi(plan, schedule(plan), 'ADMS'), 'application/xml');
+    for (const h of [...doc.getElementsByTagName('Hyperlink')]) h.remove();
+    const parsed = parseMspdi(new XMLSerializer().serializeToString(doc)), keys = suggestedIssueKeys(parsed, plan);
+    // Names used twice (the demo has two tasks of one name) are left for the user to choose.
+    const same = t => plan.tasks.filter(p => p.key && p.name === t.name);
+    expect(keys).toEqual(parsed.tasks.map(t => (same(t).length === 1 ? same(t)[0].key : '')));
+    expect(keys.filter(k => !k)).toHaveLength(2);
+    // Every row confirmed: the plan already matches the file, nothing is added.
+    const confirmed = parsed.tasks.map((t, i) => keys[i] || plan.tasks.filter(p => p.key && p.name === t.name)[parsed.tasks.slice(0, i).filter(x => x.name === t.name).length].key);
+    const all = updateCommand(matched(reviewedUpdate(parsed, plan, confirmed), plan), plan, { allowCreate: false });
+    expect(all).toMatchObject({ added: 0, updated: 0 });
+    // The first phase left blank: it and its subtasks are not touched.
+    const blank = [...confirmed]; blank[0] = '';
+    const kids = parsed.tasks.slice(1).findIndex(t => t.level <= parsed.tasks[0].level) + 1, part = reviewedUpdate(parsed, plan, blank);
+    expect(part.tasks).toHaveLength(parsed.tasks.length - kids);
+    expect(part.skipped.at(-1)).toMatch(new RegExp('^' + kids + ' × tasks without a confirmed issue'));
+    expect(() => reviewedUpdate(parsed, plan, confirmed.map(() => confirmed[1]))).toThrow(/more than once/);
+    expect(() => reviewedUpdate(parsed, plan, ['XYZ-1'])).toThrow(/not in this plan/);
+    // A name used twice in the plan (or the file) is never guessed.
+    const twice = { ...plan, tasks: [...plan.tasks, { ...plan.tasks.find(t => t.name === parsed.tasks[1].name), id: '99999', key: 'ADMS-999' }] };
+    expect(suggestedIssueKeys(parsed, twice)[1]).toBe('');
   });
 
   it('keeps custom fields under their names, actuals and cost in the description', () => {

@@ -3,10 +3,12 @@
 ## Permissions the app asks for
 
 - `read:jira-work`, `write:jira-work`: read the project's issues; write Start date, Due date, summary, the `pmplanner` issue property and issue links when a user saves a plan.
-- `read:jira-user`: show assignees.
+- `write:project.property:jira`: enable or hide the Project plan tab by writing the project's `pmplanner-page` property.
+- `read:jira-user`: show assignees and the people who can be assigned issues in the project.
 - `storage:app`: the project calendar, settings and baselines, kept in Forge storage (no data leaves Atlassian).
 
 All Jira calls run as the signed-in user: people only see issues they can browse and only change issues they can edit.
+After deploying a version that adds a scope, a Jira site admin must upgrade the installed app and approve its updated permissions.
 
 ## Before the first save
 

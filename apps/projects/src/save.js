@@ -5,8 +5,8 @@ import { schedule } from './scheduler/schedule.js';
 import { apply } from './scheduler/commands.js';
 
 /** Most items per write call; the resolvers refuse larger chunks. */
-// Creates are small: each carries a description and an assignee, and Forge stops a call after about 25 seconds.
-export const CHUNK = { create: 10, update: 25, link: 50 };
+// Small chunks: Forge stops a call after about 25 seconds; a create carries a description and an assignee, an update may be retried without notifications.
+export const CHUNK = { create: 10, update: 10, link: 25 };
 const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, (i + 1) * n));
 
 /**
