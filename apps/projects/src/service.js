@@ -669,7 +669,8 @@ export function createService({ store, jira, appJira = jira }) {
     if (!Array.isArray(ids) || ids.length > 40 || !ids.every(id => /^\d+$/.test(String(id)))) throw new UserError('Choose up to 40 projects.');
     const out = [];
     for (const id of ids) {
-      const pctx = { ...ctx, projectId: String(id) };
+      // The portfolio shows costs by site-wide role only; the page's own canAdmin is about no project, so it must not be asked for this one.
+      const pctx = { ...ctx, projectId: String(id), canAdmin: async () => false };
       if (!(await jira.canBrowseProject(pctx.projectId))) continue;
       const settings = await settingsOf(pctx), { issues } = await searchAll(settings, pctx), { tasks, links } = toPlan(issues, settings);
       const baselines = (await store.get(key(pctx, 'baselines'))) ?? [], pick = baselines.filter(b => b.approvedBy).at(-1) ?? baselines.at(-1);

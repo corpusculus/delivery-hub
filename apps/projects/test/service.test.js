@@ -510,6 +510,14 @@ describe('phase 2 backend', () => {
     // On the portfolio page (no project) the same person sees no costs.
     expect((await service.handle('getOrg', { ...projectAdmin, projectId: undefined }, {})).roles.seeCosts).toBe(false);
   });
+  it('reads a project with a baseline on the portfolio page, where there is no current project to be admin of', async () => {
+    const { call, service, ctx } = setup(), { rev } = await call('getPlan');
+    await call('saveBaseline', { name: 'B1', rows: [['10000', '2026-12-01', '2026-12-02', 960, 500]], rev });
+    const portfolio = { ...ctx, projectId: undefined, isSiteAdmin: async () => false, canAdmin: async () => { throw new Error('Jira: the project undefined does not exist.'); } };
+    const { projects } = await service.handle('getProjectsData', portfolio, { ids: [DEMO_PROJECT] });
+    expect(projects).toHaveLength(1);
+    expect(projects[0].baseline[0]).toHaveLength(4); // no cost: the portfolio shows costs by site-wide role
+  });
   it('asks Jira once per call, and not at all for groups while no group is listed', async () => {
     const { service, ctx, store } = setup(), groups = vi.fn(async () => []), isSiteAdmin = vi.fn(async () => false);
     await store.set('org:settings', { managers: [], finance: [], portfolio: [], appManagers: [], appManagerGroups: [] });
