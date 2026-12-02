@@ -53,6 +53,29 @@ describe('edit selected tasks', () => {
     expect(bulkCommand(plan(), ['p'], { parent: 'a' }).count).toBe(0); // not under its own subtask
   });
 
+  it('sets deadline and priority, on summaries too', () => {
+    const { next, count } = run(plan(), ['p', 'c'], { deadline: '2026-12-20', priority: 800 });
+    expect(count).toBe(2);
+    expect(task(next, 'p')).toMatchObject({ deadline: '2026-12-20', priority: 800 });
+    expect(task(run(next, ['p'], { deadline: null }).next, 'p').deadline).toBeNull();
+  });
+
+  it('links the selected tasks in outline order, skipping summaries and pairs already linked', () => {
+    const p = { ...plan(), links: [{ from: 'b', to: 'a', type: 'FS', lag: 0 }] };
+    const { next } = run(p, ['c', 'p', 'a', 'b'], { link: true });
+    expect(next.links.map(l => l.from + '>' + l.to).sort()).toEqual(['b>a', 'b>c']);
+  });
+
+  it('excludes Jira issues and removes new tasks, a summary with its subtasks', () => {
+    const p = plan();
+    p.tasks.push({ id: 'new:x', name: 'New', parent: null, order: 3, duration: 480, progress: 0 });
+    const { next, count } = run(p, ['p', 'new:x'], { exclude: true });
+    expect(count).toBe(4);
+    expect(['p', 'a', 'b'].map(id => task(next, id).excluded)).toEqual([true, true, true]);
+    expect(task(next, 'new:x')).toBeUndefined();
+    expect(task(next, 'c').excluded).toBeUndefined();
+  });
+
   it('is one undoable edit', () => {
     const p = plan(), { cmd } = bulkCommand(p, ['a', 'b'], { progress: 10, parent: 'c' }, schedule(p)), r = apply(p, cmd);
     expect(apply(r.plan, r.undo).plan).toEqual(p);

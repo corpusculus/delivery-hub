@@ -859,7 +859,7 @@ async function editSelected() {
   const used = [...new Set(plan().tasks.flatMap(t => (t.assignments ?? []).map(a => a.resource)))], everyone = allPeople();
   const named = list => list.map(id => [id, resName(id)]).sort((a, b) => a[1].localeCompare(b[1]));
   const anyone = named([...new Set([...everyone.map(p => p.id), ...used])]), parents = plan().tasks.filter(t => !t.external && !ids.includes(t.id) && !t.milestone);
-  const c = await dialog('Edit ' + ids.length + (ids.length === 1 ? ' selected task' : ' selected tasks'), '<p class="muted">Only what you fill in changes. Summary tasks only move: their dates, people and progress come from their subtasks.</p>' +
+  const c = await dialog('Edit ' + ids.length + (ids.length === 1 ? ' selected task' : ' selected tasks'), '<p class="muted">Only what you fill in changes. Summary tasks take their dates, people and progress from their subtasks; deadline, priority, place and exclusion apply to them.</p>' +
     '<fieldset><legend>People</legend>' +
     '<label>Replace person <select id="bxFrom">' + options([['', '—'], ...named(used)]) + '</select></label><label>With <select id="bxTo">' + options([['', '—'], ...anyone]) + '</select></label>' +
     '<label class="check"><input type="checkbox" id="bxAll"> in every task of the plan, not only the selected ones</label>' +
@@ -869,8 +869,12 @@ async function editSelected() {
     '<label>Duration (days) <input type="number" id="bxDur" min="0" step="0.5" style="width:6em"></label>' +
     '<label>Start no earlier than <input type="date" id="bxSnet"></label><label class="check"><input type="checkbox" id="bxSnetClear"> Clear "start no earlier than"</label>' +
     '<label>Mode <select id="bxMode">' + options([['', '—'], ['auto', 'Automatic'], ['manual', 'Manual']]) + '</select></label>' +
-    '<label>% complete <input type="number" id="bxPct" min="0" max="100" style="width:5em"></label></fieldset>' +
-    '<fieldset><legend>Place</legend><label>Move under <select id="bxParent">' + options([['', '—'], ['top', '(top level)'], ...parents.map(t => [t.id, (t.key ? t.key + ' ' : '') + t.name])]) + '</select></label></fieldset>',
+    '<label>% complete <input type="number" id="bxPct" min="0" max="100" style="width:5em"></label>' +
+    '<label>Deadline <input type="date" id="bxDeadline"></label><label class="check"><input type="checkbox" id="bxDeadlineClear"> Clear the deadline</label>' +
+    '<label>Priority (0–1000) <input type="number" id="bxPrio" min="0" max="1000" style="width:6em"></label>' +
+    '<label class="check"><input type="checkbox" id="bxLink"> Link the selected tasks in order (each finishes before the next starts)</label></fieldset>' +
+    '<fieldset><legend>Place</legend><label>Move under <select id="bxParent">' + options([['', '—'], ['top', '(top level)'], ...parents.map(t => [t.id, (t.key ? t.key + ' ' : '') + t.name])]) + '</select></label>' +
+    '<label class="check"><input type="checkbox" id="bxExclude"> Take out of the plan, with their subtasks (Jira issues are kept; unsaved new tasks are deleted)</label></fieldset>',
     [['cancel', 'Cancel'], ['ok', 'Apply', true]]);
   if (c !== 'ok') return;
   const v = id => $(id).value, num = id => (v(id) === '' ? undefined : Number(v(id)));
@@ -880,7 +884,9 @@ async function editSelected() {
   if (v('bxRemove')) people.remove = v('bxRemove');
   const edit = { ...(Object.keys(people).length ? { people } : {}), ...(num('bxDur') !== undefined ? { duration: Math.round(num('bxDur') * per()) } : {}),
     ...($('bxSnetClear').checked ? { snet: null } : v('bxSnet') ? { snet: v('bxSnet') } : {}), ...(v('bxMode') ? { mode: v('bxMode') } : {}),
-    ...(num('bxPct') !== undefined ? { progress: num('bxPct') } : {}), ...(v('bxParent') ? { parent: v('bxParent') === 'top' ? null : v('bxParent') } : {}) };
+    ...(num('bxPct') !== undefined ? { progress: num('bxPct') } : {}), ...(v('bxParent') ? { parent: v('bxParent') === 'top' ? null : v('bxParent') } : {}),
+    ...($('bxDeadlineClear').checked ? { deadline: null } : v('bxDeadline') ? { deadline: v('bxDeadline') } : {}), ...(num('bxPrio') !== undefined ? { priority: Math.round(num('bxPrio')) } : {}),
+    ...($('bxLink').checked ? { link: true } : {}), ...($('bxExclude').checked ? { exclude: true } : {}) };
   const { cmd, count } = bulkCommand(plan(), ids, edit, S.result);
   if (!count) return toast('Nothing to change for the selected tasks.');
   if (run(cmd)) toast(count + ' tasks changed. Undo takes it back in one step.');
