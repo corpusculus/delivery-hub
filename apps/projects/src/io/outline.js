@@ -44,7 +44,7 @@ export function importCommand(parsed, plan, place = null) {
  * Plan tasks missing from the file are left alone and listed. Keys are the only match: names repeat too often.
  * Returns { cmd, ids, updated, unchanged, added, moved, links: { added, changed, removed }, missing: [names], notes: [text] }.
  */
-export function updateCommand(parsed, plan, { allowCreate = true } = {}) {
+export function updateCommand(parsed, plan) {
   const byKey = new Map(plan.tasks.filter(t => t.key && !t.external).map(t => [t.key, t])), byId = new Map(plan.tasks.map(t => [t.id, t]));
   const stamp = Date.now().toString(36) + Math.random().toString(36).slice(2, 5), ids = new Map(), notes = [], used = new Set();
   // ---- which task each file row is, and where it belongs ----
@@ -52,7 +52,6 @@ export function updateCommand(parsed, plan, { allowCreate = true } = {}) {
   let unknown = 0;
   parsed.tasks.forEach((t, i) => {
     const match = t.key && !used.has(t.key) ? byKey.get(t.key) : null;
-    if (!match && !allowCreate) throw new Error('A reviewed issue is no longer in the plan or was chosen twice. Review the matches again.');
     if (t.key && !match && !used.has(t.key)) { unknown++; return; } // a key that is not in this plan: never guess
     if (match) used.add(t.key); // a second row with the same key was copied in Project: a new task
     const id = match?.id ?? 'new:' + stamp + ':' + i;
@@ -160,22 +159,22 @@ export function mapPeople(parsed, map) {
 }
 
 /**
- * Re-importing a file into issues that already exist: the Jira key the user confirmed for each file row (`keys`, '' = skip).
- * Only confirmed rows stay, and a row whose parent was skipped is skipped too, so nothing moves under a guess.
- * Returns the outline with those tasks keyed, ready for updateCommand(…, { allowCreate: false }).
+ * Re-importing a file into issues that already exist: the Jira key the user confirmed for each file row (`keys`; 'NEW' = add it as a
+ * new task, '' = skip). Only confirmed rows stay, and a row whose parent was skipped is skipped too, so nothing moves under a guess.
+ * Returns the outline with those tasks keyed (new ones without a key), ready for updateCommand().
  */
 export function reviewedUpdate(parsed, plan, keys) {
   const available = new Set(plan.tasks.filter(t => t.key && !t.external).map(t => t.key));
   const used = new Set(), stack = [], tasks = [], kept = new Set();
   for (const [i, t] of parsed.tasks.entries()) {
     stack.length = Math.max(0, Math.min(stack.length, t.level - 1));
-    const key = String(keys[i] ?? '').trim().toUpperCase();
-    if (key && !available.has(key)) throw new Error('Jira issue ' + key + ' is not in this plan.');
-    if (key && used.has(key)) throw new Error('Jira issue ' + key + ' is chosen more than once.');
-    if (key) used.add(key);
+    const key = String(keys[i] ?? '').trim().toUpperCase(), isNew = key === 'NEW';
+    if (key && !isNew && !available.has(key)) throw new Error('Jira issue ' + key + ' is not in this plan.');
+    if (key && !isNew && used.has(key)) throw new Error('Jira issue ' + key + ' is chosen more than once.');
+    if (key && !isNew) used.add(key);
     const keep = !!key && stack.every(Boolean);
     stack.push(keep);
-    if (keep) { tasks.push({ ...t, key }); kept.add(t.ref); }
+    if (keep) { const { key: _, ...rest } = t; tasks.push(isNew ? rest : { ...t, key }); kept.add(t.ref); }
   }
   const left = parsed.tasks.length - tasks.length;
   return { ...parsed, tasks, links: parsed.links.filter(l => kept.has(l.from) && kept.has(l.to)),

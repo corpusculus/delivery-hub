@@ -116,7 +116,7 @@ Jira admins and app managers set these roles on the portfolio page (Directory & 
   Notes, custom fields (by their names in the file), everyone on the task, actual work, cost and actual cost go into the new issue's description.
 - **Importing a file again**: when the plan already has issues, the import asks whether the file *updates existing issues* or *adds new tasks*.
   Updating shows each task with its suggested issue (its key from an export, or the one issue with exactly its name); you confirm or change
-  them, blank rows and the tasks under them are skipped, and nothing new is created. Adding the same file twice as new tasks duplicates its issues.
+  them, type NEW for a task added in MS Project, and blank rows and the tasks under them are skipped. Adding the same file twice as new tasks duplicates its issues.
 - **Edit selected…**: Ctrl/Cmd-click rows (Shift-click a range), then change people (add, replace, remove; replace can cover the whole plan),
   duration, start no earlier than, mode, % complete, deadline, priority or the parent task, link them in order, or take them out of the plan, as one undoable edit.
 - **Assignee**: a save sets it on new issues, and on existing issues only when the plan's primary person changed since the last save,

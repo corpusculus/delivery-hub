@@ -142,7 +142,7 @@ describe('MS Project XML', () => {
     expect(keys.filter(k => !k)).toHaveLength(2);
     // Every row confirmed: the plan already matches the file, nothing is added.
     const confirmed = parsed.tasks.map((t, i) => keys[i] || plan.tasks.filter(p => p.key && p.name === t.name)[parsed.tasks.slice(0, i).filter(x => x.name === t.name).length].key);
-    const all = updateCommand(matched(reviewedUpdate(parsed, plan, confirmed), plan), plan, { allowCreate: false });
+    const all = updateCommand(matched(reviewedUpdate(parsed, plan, confirmed), plan), plan);
     expect(all).toMatchObject({ added: 0, updated: 0 });
     // The first phase left blank: it and its subtasks are not touched.
     const blank = [...confirmed]; blank[0] = '';
@@ -151,6 +151,11 @@ describe('MS Project XML', () => {
     expect(part.skipped.at(-1)).toMatch(new RegExp('^' + kids + ' × tasks without a confirmed issue'));
     expect(() => reviewedUpdate(parsed, plan, confirmed.map(() => confirmed[1]))).toThrow(/more than once/);
     expect(() => reviewedUpdate(parsed, plan, ['XYZ-1'])).toThrow(/not in this plan/);
+    // A task added in MS Project: marked NEW, it is added; the rest still update their issues.
+    const added = [...confirmed]; added[1] = 'new';
+    const withNew = updateCommand(matched(reviewedUpdate(parsed, plan, added), plan), plan);
+    expect(withNew).toMatchObject({ added: 1 });
+    expect(withNew.cmd.cmds.find(c => c.kind === 'add').task.name).toBe(parsed.tasks[1].name);
     // A name used twice in the plan (or the file) is never guessed.
     const twice = { ...plan, tasks: [...plan.tasks, { ...plan.tasks.find(t => t.name === parsed.tasks[1].name), id: '99999', key: 'ADMS-999' }] };
     expect(suggestedIssueKeys(parsed, twice)[1]).toBe('');

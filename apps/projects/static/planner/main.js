@@ -917,14 +917,14 @@ async function reviewImportedIssues(parsed) {
   const existing = plan().tasks.filter(t => t.key && !t.external), names = new Map(existing.map(t => [t.key, t.name])), pending = plan().tasks.filter(t => t.id.startsWith('new:')).length;
   let keys = suggestedIssueKeys(parsed, plan()), error = '';
   for (;;) {
-    const rows = parsed.tasks.map((t, i) => '<tr><td style="padding-left:' + (t.level - 1) + 'em">' + esc(t.name) + '</td><td><input id="matchIssue' + i + '" list="jiraIssueKeys" value="' + esc(keys[i]) + '" placeholder="Jira key, or blank to skip" aria-label="Jira issue for ' + esc(t.name) + '" style="width:9em"></td><td class="muted" id="matchName' + i + '"></td></tr>').join('');
-    const shown = dialog('Update existing issues', '<p>Confirm the Jira issue of each task, or change it. Blank rows are skipped, and so are the tasks under them. Nothing new is created.</p>' +
+    const rows = parsed.tasks.map((t, i) => '<tr><td style="padding-left:' + (t.level - 1) + 'em">' + esc(t.name) + '</td><td><input id="matchIssue' + i + '" list="jiraIssueKeys" value="' + esc(keys[i]) + '" placeholder="Jira key, NEW, or blank" aria-label="Jira issue for ' + esc(t.name) + '" style="width:9em"></td><td class="muted" id="matchName' + i + '"></td></tr>').join('');
+    const shown = dialog('Update existing issues', '<p>Confirm the Jira issue of each task, or change it. Type <b>NEW</b> to add a task the plan does not have yet. Blank rows are skipped, and so are the tasks under them.</p>' +
       (pending ? '<p class="warn">The plan already has ' + pending + ' unsaved new tasks. Saving creates them too: check they are not the same tasks.</p>' : '') +
       (error ? '<p class="warn">' + esc(error) + '</p>' : '') +
-      '<datalist id="jiraIssueKeys">' + existing.map(t => '<option value="' + esc(t.key) + '">' + esc(t.name) + '</option>').join('') + '</datalist>' +
+      '<datalist id="jiraIssueKeys"><option value="NEW">Add as a new task</option>' + existing.map(t => '<option value="' + esc(t.key) + '">' + esc(t.name) + '</option>').join('') + '</datalist>' +
       '<table class="list">' + rows + '</table>', [['cancel', 'Cancel'], ['ok', 'Review changes', true]]);
     parsed.tasks.forEach((_, i) => {
-      const input = $('matchIssue' + i), show = () => { const k = input.value.trim().toUpperCase(); $('matchName' + i).textContent = k ? names.get(k) ?? 'not in this plan' : 'skipped'; };
+      const input = $('matchIssue' + i), show = () => { const k = input.value.trim().toUpperCase(); $('matchName' + i).textContent = k === 'NEW' ? 'new task' : k ? names.get(k) ?? 'not in this plan' : 'skipped'; };
       input.addEventListener('input', show); show();
     });
     if ((await shown) !== 'ok') return null;
@@ -935,12 +935,13 @@ async function reviewImportedIssues(parsed) {
 
 /** An MS Project file whose tasks are this plan's issues (confirmed, or keyed by an export): update those issues. */
 async function updateFromFile(parsed) {
-  const u = updateCommand(parsed, plan(), { allowCreate: false }), list = items => '<ul>' + items.slice(0, 50).map(s => '<li>' + esc(s) + '</li>').join('') + (items.length > 50 ? '<li>…and ' + (items.length - 50) + ' more</li>' : '') + '</ul>';
+  const u = updateCommand(parsed, plan()), list = items => '<ul>' + items.slice(0, 50).map(s => '<li>' + esc(s) + '</li>').join('') + (items.length > 50 ? '<li>…and ' + (items.length - 50) + ' more</li>' : '') + '</ul>';
   const skipped = [...parsed.skipped, ...u.notes], { links: l } = u;
   if (!u.cmd.cmds.length) return dialog('Update from MS Project', '<p>Nothing to change: the plan already matches the file.</p>' + (skipped.length ? '<p>Left out of the file, and why:</p>' + list(skipped) : ''));
   const c = await dialog('Update from MS Project',
     '<p>The confirmed tasks update their Jira issues.</p><ul>' +
     '<li><b>' + u.updated + '</b> tasks changed, ' + u.unchanged + ' unchanged' + (u.moved ? ', <b>' + u.moved + '</b> moved in the outline' : '') + '</li>' +
+    (u.added ? '<li><b>' + u.added + '</b> new tasks (marked NEW)</li>' : '') +
     '<li>Dependencies: ' + l.added + ' added, ' + l.changed + ' changed, ' + l.removed + ' removed</li></ul>' +
     (u.missing.length ? '<p><b>' + u.missing.length + '</b> tasks in the plan are not in the file. They are left as they are:</p>' + list(u.missing) : '') +
     (skipped.length ? '<p>Not imported, and why:</p>' + list(skipped) : '') +
