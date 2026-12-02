@@ -64,6 +64,14 @@ export function createOrg({ store, jira }) {
     return { siteAdmin: admin, manageResources: manage, seeCosts: manage || has(s.finance, s.financeGroups), managePortfolio: admin || has(s.portfolio, s.portfolioGroups) };
   };
   const need = async (ctx, what, msg) => { if (!(await roles(ctx))[what]) throw new UserError(msg); };
+  /** Read-change-write of a shared list, one writer at a time (the claim expires on its own if a call dies): two edits at once never drop one. */
+  const alone = async (key, fn) => {
+    for (let i = 0; !(await store.claim(key + ':lock')); i++) {
+      if (i >= 10) throw new UserError('Someone else is saving this right now. Try again in a moment.');
+      await new Promise(r => setTimeout(r, 300));
+    }
+    try { return await fn(); } finally { await store.delete(key + ':lock'); }
+  };
   /** App managers have a Jira admin's rights in this app: listed by account id or by Jira group. */
   const isAppManager = async ctx => {
     const s = await orgSettings(), groups = s.appManagerGroups ?? [];
@@ -106,9 +114,11 @@ export function createOrg({ store, jira }) {
       if (!Array.isArray(resources) || resources.length > 3000) throw new UserError('The directory holds at most 3,000 resources.');
       const list = resources.map(checkResource);
       if (new Set(list.map(r => r.id)).size !== list.length) throw new UserError('Each resource appears once.');
-      const stored = (await store.get('org:resources'))?.rev;
-      checkRev(rev, stored, 'resource directory');
-      await L.set('org:resources', list, { rev: (stored ?? 0) + 1 });
+      await alone('org:resources', async () => {
+        const stored = (await store.get('org:resources'))?.rev;
+        checkRev(rev, stored, 'resource directory');
+        await L.set('org:resources', list, { rev: (stored ?? 0) + 1 });
+      });
       return directory(ctx);
     },
     searchUsers: async (ctx, { query }) => ({ users: (await jira.users(text(query, 60))).map(u => ({ accountId: u.accountId, name: u.displayName })) }),
@@ -117,6 +127,7 @@ export function createOrg({ store, jira }) {
     // ---- booking requests: a project asks for a share of someone's time; a resource manager decides ----
     async requestBooking(ctx, { booking: b }) {
       if (!b || !/^[\w:.-]+$/.test(String(b.resource ?? '')) || !isIso(b.from) || !isIso(b.to) || b.to < b.from || !(b.units > 0 && b.units <= 100)) throw new UserError('A booking needs a resource, dates and units from 1 to 100%.');
+      return alone('org:bookings', async () => {
       const list = await L.get('org:bookings');
       const entry = { id: Date.now().toString(36), resource: String(b.resource), project: text(b.project, 40), from: b.from, to: b.to, units: b.units, note: text(b.note, 500), by: ctx.accountId, at: new Date().toISOString(), status: 'requested' };
       // Past 3,000, the oldest finished, rejected or withdrawn bookings make room: requested and approved ones still in effect stay.
@@ -125,10 +136,12 @@ export function createOrg({ store, jira }) {
       if (next.length - drop.size > 3000) throw new UserError('3,000 bookings are requested or in effect. A resource manager can reject or cancel some first.');
       await L.set('org:bookings', next.filter(x => !drop.has(x)));
       return { booking: entry };
+      });
     },
     /** Resource managers approve, reject or cancel; whoever asked may withdraw (cancel) their own booking. A withdrawn booking stays withdrawn. */
     async decideBooking(ctx, { id, decision }) {
       if (!['approved', 'rejected', 'cancelled'].includes(decision)) throw new UserError('Unknown decision.');
+      return alone('org:bookings', async () => {
       const list = await L.get('org:bookings'), b = list.find(x => x.id === id);
       if (!b) throw new UserError('That booking no longer exists.');
       if (b.status === 'cancelled') throw new UserError('That booking was withdrawn.');
@@ -136,6 +149,7 @@ export function createOrg({ store, jira }) {
       const next = list.map(b => (b.id === id ? { ...b, status: decision, decidedBy: ctx.accountId, decidedAt: new Date().toISOString() } : b));
       await L.set('org:bookings', next);
       return { bookings: next };
+      });
     },
 
     // ---- plan templates (outlines without Jira ids) ----
@@ -145,14 +159,14 @@ export function createOrg({ store, jira }) {
       if (!t) throw new UserError('That template was deleted.');
       return { template: t };
     },
-    async deleteTemplate(ctx, { id }) {
+    deleteTemplate: (ctx, { id }) => alone('org:templates', async () => {
       const list = (await store.get('org:templates')) ?? [], t = list.find(x => x.id === id);
       if (!t) return { templates: list };
       if (t.by !== ctx.accountId) await need(ctx, 'siteAdmin', 'Only its author or a Jira administrator can delete this template.');
       await store.set('org:templates', list.filter(x => x !== t));
       await store.delete('org:template:' + id);
       return { templates: list.filter(x => x !== t) };
-    },
+    }),
 
     // ---- portfolio: hierarchy, objectives, scoring, demand, portfolio scenarios ----
     getPortfolio: async ctx => ({ portfolio: { rev: 0, ...((await store.get('org:portfolio')) ?? { nodes: [], objectives: [], criteria: [], scores: {}, demand: [], scenarios: [] }) }, roles: await roles(ctx) }),
@@ -168,11 +182,13 @@ export function createOrg({ store, jira }) {
         scenarios: arr(p?.scenarios, 30).map(s => ({ id: text(s.id, 40), name: text(s.name, 80), shifts: Object.fromEntries(Object.entries(s.shifts ?? {}).slice(0, 500).map(([k, v]) => [text(k, 40), Math.max(-104, Math.min(104, Math.round(Number(v) || 0)))])), excluded: arr(s.excluded, 500).map(x => text(x, 40)) }))
       };
       if (bytes(next) > MAX_DOC) throw new UserError('The portfolio is too large to store.');
-      const stored = (await store.get('org:portfolio'))?.rev;
-      checkRev(p?.rev, stored, 'portfolio');
-      next.rev = (stored ?? 0) + 1;
-      await store.set('org:portfolio', next);
-      return { portfolio: next };
+      return alone('org:portfolio', async () => {
+        const stored = (await store.get('org:portfolio'))?.rev;
+        checkRev(p?.rev, stored, 'portfolio');
+        next.rev = (stored ?? 0) + 1;
+        await store.set('org:portfolio', next);
+        return { portfolio: next };
+      });
     }
   };
 
@@ -182,6 +198,7 @@ export function createOrg({ store, jira }) {
       await needAdmin(ctx);
       name = text(name, 80);
       if (!name || !Array.isArray(outline?.tasks) || !outline.tasks.length) throw new UserError('A template needs a name and tasks.');
+      return alone('org:templates', async () => {
       const list = (await store.get('org:templates')) ?? [];
       if (list.length >= 200) throw new UserError('There are already 200 templates. To free one, its author or a Jira administrator deletes it: Import → From a template, choose it, Delete template.');
       const t = { id: Date.now().toString(36), name, by: ctx.accountId, at: new Date().toISOString(), count: outline.tasks.length };
@@ -190,8 +207,9 @@ export function createOrg({ store, jira }) {
       await store.set('org:template:' + t.id, body);
       await store.set('org:templates', [...list, t]);
       return { template: t };
+      });
     }
   });
 
-  return { api, projectApi, directory, roles, isAppManager, lists: L };
+  return { api, projectApi, directory, roles, isAppManager, alone, lists: L };
 }

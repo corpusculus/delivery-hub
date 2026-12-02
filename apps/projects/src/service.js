@@ -667,6 +667,10 @@ export function createService({ store, jira, appJira = jira }) {
     return { projects: out };
   }
 
+  // These read a plan's list, change it and write it back: one writer at a time per plan, so two people at once never drop an edit.
+  for (const [list, names] of [['baselines', ['saveBaseline', 'deleteBaseline', 'approveBaseline']], ['scenarios', ['saveScenario', 'decideScenario', 'deleteScenario']], ['import-people', ['saveImportPeople']]])
+    for (const name of names) { const fn = api[name]; api[name] = (ctx, payload) => org.alone(key(ctx, list), () => fn(ctx, payload)); }
+
   /** Resolver entry: errors meant for the user come back as { error, code }; others are logged. */
   async function handle(name, ctx, payload = {}) {
     try {

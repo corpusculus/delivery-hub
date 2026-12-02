@@ -466,6 +466,15 @@ describe('phase 2 backend', () => {
     expect((await service.handle('getOrg', user, {})).roles).toMatchObject({ seeCosts: true, manageResources: false });
     expect((await service.handle('getOrg', ctx, {})).names).toEqual({ u2: 'Marko Babić' });
   });
+  it('keeps both of two booking requests or baselines saved at the same moment', async () => {
+    const { call } = setup(), { rev } = await call('getPlan');
+    const ask = n => call('requestBooking', { booking: { resource: 'u2', project: 'ADMS', from: '2027-01-0' + n, to: '2027-01-0' + n, units: 50 } });
+    await Promise.all([ask(4), ask(5)]);
+    expect((await call('getOrg')).bookings.filter(b => b.from >= '2027-01-04')).toHaveLength(2);
+    const base = name => call('saveBaseline', { name, rows: [['10000', '2026-12-01', '2026-12-02', 960, 0]], rev });
+    await Promise.all([base('A'), base('B')]);
+    expect((await call('getPlan')).baselines.map(b => b.name).sort()).toEqual(['A', 'B']);
+  });
   it('asks Jira once per call, and not at all for groups while no group is listed', async () => {
     const { service, ctx, store } = setup(), groups = vi.fn(async () => []), isSiteAdmin = vi.fn(async () => false);
     await store.set('org:settings', { managers: [], finance: [], portfolio: [], appManagers: [], appManagerGroups: [] });
