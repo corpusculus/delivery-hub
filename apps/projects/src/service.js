@@ -80,8 +80,19 @@ function checkRaid(r) {
 /** `appJira` acts as the app: imported hours are written with it (Jira logs time only as the caller). */
 export function createService({ store, jira, appJira = jira }) {
   const key = (ctx, k) => 'p:' + ctx.projectId + ':' + k;
-  const org = createOrg({ store, jira });
+  const org = createOrg({ store, jira, setAvailable: (id, on) => setAvailable(id, on) });
   const needProject = ctx => { if (!/^\d+$/.test(String(ctx.projectId ?? ''))) throw new UserError('Open the planner from a Jira project.'); };
+
+  /**
+   * A project added to (or removed from) the portfolio's programs: the app's settings page, issue panel and Project plan tab appear (or hide) there.
+   * Written as the app, so a portfolio manager need not administer the project.
+   */
+  async function setAvailable(projectId, on) {
+    const ctx = { projectId: String(projectId) };
+    await appJira.setProjectProperty(ctx.projectId, 'pmplanner-available', { enabled: on });
+    await appJira.setProjectProperty(ctx.projectId, 'pmplanner-page', { enabled: on });
+    await store.set(key(ctx, 'settings'), { ...(await settingsOf(ctx)), showPage: on });
+  }
 
   /** Settings of the project; the first visit stores defaults so the project start stays put. */
   async function settingsOf(ctx) {

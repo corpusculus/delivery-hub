@@ -17,8 +17,10 @@ After deploying a version that adds a scope, a Jira site admin must upgrade the 
 - Users need *Edit issues* and *Link issues* in the project; *Create issues* to add tasks or import plans.
   Setting assignees needs *Assign issues*, and the people chosen need *Assignable user*. The *Match people* step lists the project's
   assignable users, which needs *Browse users and groups* (global permission).
-- The **Project plan** tab is hidden until a project admin ticks *Show the Project plan tab* in
-  **Project settings → Apps → Delivery Hub Projects** (stored in the project property `pmplanner-page`).
+- The app appears only in projects of a portfolio or program (portfolio page → Directory & access → Portfolio structure). Saving the
+  portfolio writes, as the app, the project properties `pmplanner-available` and `pmplanner-page` of the projects added or removed: the
+  settings page, issue panel and issue action show where either is on, the **Project plan** tab where `pmplanner-page` is on.
+  A project admin can hide the tab again with *Show the Project plan tab* in **Project settings → Apps → Delivery Hub Projects**.
 - Project admins choose the calendar, the scope JQL, the dependency link type and the Start date field in
   **Project settings → Apps → Delivery Hub Projects**.
 - RAID items and change requests are created as issues of type Risk / Change request when the project has them, otherwise as the

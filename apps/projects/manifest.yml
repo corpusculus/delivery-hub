@@ -7,7 +7,7 @@ modules:
       resource: planner
       resolver:
         function: resolver
-      # Shown only in projects whose admin ticked "Show the Project plan tab" in the project settings (see saveSettings).
+      # Shown in projects whose plan tab is on: added to a program on the portfolio page, or ticked in the project settings (see saveSettings).
       displayConditions:
         entityPropertyEqualTo:
           entity: project
@@ -20,6 +20,19 @@ modules:
       resource: settings
       resolver:
         function: resolver
+      # Only in projects of the portfolio's programs (pmplanner-available, set when the portfolio is saved) or whose plan tab is on.
+      displayConditions:
+        or:
+          - entityPropertyEqualTo:
+              entity: project
+              propertyKey: pmplanner-available
+              objectName: enabled
+              value: 'true'
+          - entityPropertyEqualTo:
+              entity: project
+              propertyKey: pmplanner-page
+              objectName: enabled
+              value: 'true'
   jira:globalPage:
     - key: pm-planner-portfolio
       title: Delivery Hub Projects
@@ -46,12 +59,38 @@ modules:
       resource: issue
       resolver:
         function: resolver
+      # Only in projects of the portfolio's programs (pmplanner-available, set when the portfolio is saved) or whose plan tab is on.
+      displayConditions:
+        or:
+          - entityPropertyEqualTo:
+              entity: project
+              propertyKey: pmplanner-available
+              objectName: enabled
+              value: 'true'
+          - entityPropertyEqualTo:
+              entity: project
+              propertyKey: pmplanner-page
+              objectName: enabled
+              value: 'true'
   jira:issueAction:
     - key: pm-planner-action
       title: Plan in Delivery Hub Projects
       resource: issue
       resolver:
         function: resolver
+      # Only in projects of the portfolio's programs (pmplanner-available, set when the portfolio is saved) or whose plan tab is on.
+      displayConditions:
+        or:
+          - entityPropertyEqualTo:
+              entity: project
+              propertyKey: pmplanner-available
+              objectName: enabled
+              value: 'true'
+          - entityPropertyEqualTo:
+              entity: project
+              propertyKey: pmplanner-page
+              objectName: enabled
+              value: 'true'
   jira:customField:
     - key: pm-planner-status
       name: Schedule status

@@ -52,7 +52,7 @@ export function checkResource(r) {
   };
 }
 
-export function createOrg({ store, jira }) {
+export function createOrg({ store, jira, setAvailable = async () => {} }) {
   const L = lists(store);
   const orgSettings = async () => (await store.get('org:settings')) ?? { managers: [], finance: [], portfolio: [] };
   const roles = async ctx => {
@@ -64,6 +64,17 @@ export function createOrg({ store, jira }) {
     return { siteAdmin: admin, manageResources: manage, seeCosts: manage || has(s.finance, s.financeGroups), managePortfolio: admin || has(s.portfolio, s.portfolioGroups) };
   };
   const need = async (ctx, what, msg) => { if (!(await roles(ctx))[what]) throw new UserError(msg); };
+  /**
+   * The app shows in the projects of the portfolio's programs only: projects that joined are marked (their plan tab turns on), projects that left are unmarked.
+   * Compared with the projects marked before (org:available-projects), so projects already in programs are marked on the next save. A failed one is tried again then.
+   */
+  async function syncAvailable(nodes) {
+    const now = [...new Set(nodes.flatMap(n => n.projects))].filter(id => /^\d+$/.test(id)), was = (await store.get('org:available-projects')) ?? [];
+    const todo = [...now.filter(id => !was.includes(id)).map(id => [id, true]), ...was.filter(id => !now.includes(id)).map(id => [id, false])], failed = new Map();
+    for (let i = 0; i < todo.length; i += 5) await Promise.all(todo.slice(i, i + 5).map(([id, on]) => setAvailable(id, on).catch(e => { console.error('setAvailable', id, e); failed.set(id, on); })));
+    await store.set('org:available-projects', [...now.filter(id => failed.get(id) !== true), ...[...failed].filter(([, on]) => !on).map(([id]) => id)]);
+    return failed.size ? { warning: 'The app could not be turned ' + [...new Set(failed.values())].map(on => (on ? 'on' : 'off')).join(' or ') + ' in ' + failed.size + ' projects; the next save tries again.' } : {};
+  }
   /** Read-change-write of a shared list, one writer at a time (the claim expires on its own if a call dies): two edits at once never drop one. */
   const alone = async (key, fn) => {
     for (let i = 0; !(await store.claim(key + ':lock')); i++) {
@@ -187,7 +198,7 @@ export function createOrg({ store, jira }) {
         checkRev(p?.rev, stored, 'portfolio');
         next.rev = (stored ?? 0) + 1;
         await store.set('org:portfolio', next);
-        return { portfolio: next };
+        return { portfolio: next, ...(await syncAvailable(next.nodes)) };
       });
     }
   };

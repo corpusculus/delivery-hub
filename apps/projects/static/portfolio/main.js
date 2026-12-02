@@ -52,7 +52,7 @@ $('view').addEventListener('click', e => { const b = e.target.closest('[data-pla
 const notice = text => { $('notice').hidden = !text; $('notice').textContent = text ?? ''; };
 const nodeOf = projectId => P.portfolio.nodes.find(n => n.projects.includes(projectId));
 async function savePortfolio(next) {
-  try { P.portfolio = (await call('savePortfolio', { portfolio: next })).portfolio; toast('Portfolio saved.'); draw(); } catch (e) { toast(e.message, 'error'); }
+  try { const r = await call('savePortfolio', { portfolio: next }); P.portfolio = r.portfolio; toast(r.warning ?? 'Portfolio saved.', r.warning ? 'error' : 'info'); draw(); } catch (e) { toast(e.message, 'error'); }
 }
 
 // ---------------------------------------------------------------- overview and comparison
@@ -314,7 +314,7 @@ function admin(el) {
       '<td class="l">' + esc(r.skills.map(s => s.skill + ' ' + s.level).join(', ')) + '</td>' + (P.roles.seeCosts ? '<td class="l">' + esc(r.rates.map(x => x.rate + ' from ' + fmtDate(x.from)).join('; ')) + '</td>' : '') +
       '<td class="l">' + esc(r.absences.map(a => fmtDate(a.from) + (a.to !== a.from ? ' – ' + fmtDate(a.to) : '') + (a.reason ? ' ' + a.reason : '')).join('; ')) + '</td><td class="l">' + (r.billable !== false ? 'yes' : 'no') + '</td>' + (can ? acts('r', i, true) : '') + '</tr>').join('') + '</table>' +
     (can ? '<div class="row-actions"><input id="userQ" placeholder="Find a Jira user…" aria-label="Find a Jira user"><button id="userAdd">Add user</button><button id="genAdd">Add placeholder (to hire)</button></div>' : '<p class="muted">Only resource managers change the directory.</p>') +
-    '<div class="panel-grid"><div><h3>Portfolio structure</h3>' + (nodes.length ? '<table class="data"><tr><th class="l">Name</th><th class="l">Kind</th><th class="l">Part of</th><th>Priority</th><th class="l">Projects</th>' + (canPf ? '<th></th>' : '') + '</tr>' + nodes.map((n, i) => '<tr><td class="l">' + esc(n.name) + '</td><td class="l">' + esc(n.kind) + '</td><td class="l">' + esc(nodes.find(x => x.id === n.parent)?.name ?? '—') + '</td><td>' + n.priority + '</td>' +
+    '<div class="panel-grid"><div><h3>Portfolio structure</h3><p class="muted">The app appears only in the projects of a portfolio or program: adding a project here turns on its Project plan tab, issue panel and settings; removing it hides them.</p>' + (nodes.length ? '<table class="data"><tr><th class="l">Name</th><th class="l">Kind</th><th class="l">Part of</th><th>Priority</th><th class="l">Projects</th>' + (canPf ? '<th></th>' : '') + '</tr>' + nodes.map((n, i) => '<tr><td class="l">' + esc(n.name) + '</td><td class="l">' + esc(n.kind) + '</td><td class="l">' + esc(nodes.find(x => x.id === n.parent)?.name ?? '—') + '</td><td>' + n.priority + '</td>' +
       '<td class="l">' + esc(n.projects.map(keyOf).join(', ')) + '</td>' + (canPf ? acts('n', i) : '') + '</tr>').join('') + '</table>' : '<p class="muted">No portfolio or program yet.</p>') +
     (canPf ? '<div class="row-actions"><button id="nodeAdd">Add portfolio or program</button></div>' : '') + '</div>' +
     (P.org.settings ? '<div class="stack"><h3>Access (Jira administrators and app managers)</h3><p class="muted">Jira admins and app managers always have every right. Add people by name, or Jira groups.</p>' +

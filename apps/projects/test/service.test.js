@@ -476,6 +476,28 @@ describe('phase 2 backend', () => {
     await Promise.all([base('A'), base('B')]);
     expect((await call('getPlan')).baselines.map(b => b.name).sort()).toEqual(['A', 'B']);
   });
+  it('shows the app only in the projects of the portfolio\'s programs: added projects get the plan tab, removed ones lose it', async () => {
+    const { call, data, store } = setup(), prop = (id, k) => data.projectProperties?.[id]?.[k];
+    await store.set('org:available-projects', ['10001']); // marked before, no longer in a program
+    const program = projects => ({ rev: (P += 1) - 1, nodes: [{ id: 'n1', name: 'Grid', kind: 'program', parent: null, projects, priority: 500 }] });
+    let P = 0;
+    await call('savePortfolio', { portfolio: program([DEMO_PROJECT]) });
+    expect([prop(DEMO_PROJECT, 'pmplanner-available'), prop(DEMO_PROJECT, 'pmplanner-page')]).toEqual([{ enabled: true }, { enabled: true }]);
+    expect((await call('getSettings')).settings.showPage).toBe(true);
+    expect(prop('10001', 'pmplanner-available')).toEqual({ enabled: false });
+    await call('savePortfolio', { portfolio: program([]) });
+    expect([prop(DEMO_PROJECT, 'pmplanner-available'), prop(DEMO_PROJECT, 'pmplanner-page')]).toEqual([{ enabled: false }, { enabled: false }]);
+    expect(await store.get('org:available-projects')).toEqual([]);
+  });
+  it('warns about a project Jira refused and tries it again on the next portfolio save', async () => {
+    const { call, jira, store } = setup(), set = jira.setProjectProperty, nodes = [{ id: 'n1', name: 'Grid', kind: 'program', parent: null, projects: [DEMO_PROJECT], priority: 500 }];
+    jira.setProjectProperty = async () => { throw new Error('Jira refused it.'); };
+    expect((await call('savePortfolio', { portfolio: { rev: 0, nodes } })).warning).toMatch(/could not be turned on in 1 projects/);
+    expect(await store.get('org:available-projects')).toEqual([]);
+    jira.setProjectProperty = set;
+    expect((await call('savePortfolio', { portfolio: { rev: 1, nodes } })).warning).toBeUndefined();
+    expect(await store.get('org:available-projects')).toEqual([DEMO_PROJECT]);
+  });
   it('asks Jira once per call, and not at all for groups while no group is listed', async () => {
     const { service, ctx, store } = setup(), groups = vi.fn(async () => []), isSiteAdmin = vi.fn(async () => false);
     await store.set('org:settings', { managers: [], finance: [], portfolio: [], appManagers: [], appManagerGroups: [] });
