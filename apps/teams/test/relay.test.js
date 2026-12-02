@@ -1123,11 +1123,13 @@ describe('service', () => {
     expect((await base.get('plan')).notes[0]).toBeUndefined();
   });
 
-  it('drops private time, time off and tasks added here that ended before the history window, at refresh', async () => {
+  it('drops time off and tasks added here that ended before the history window, and private time no scheduling reads, at refresh', async () => {
     const store = await jiraStore(), day = '2027-06-01';
     await setGeneral(store, { historyMonths: 1, planStart: '2027-01-04' });
     const M = createModel(await store.get('settings'), day), recent = M.cal.dayIndex('2027-05-20') * M.spd, plan = await store.get('plan');
-    plan.privateTime = [{ id: 'old', who: 0, start: 0, len: 1, name: 'Old' }, { id: 'new', who: 0, start: recent, len: 1, name: 'New' }];
+    // t1 started the day before 'new': it pauses over it. 'before' ended earlier, so nothing reads it any more.
+    plan.tasks[1].started = { who: 0, start: recent - M.spd };
+    plan.privateTime = [{ id: 'old', who: 0, start: 0, len: 1, name: 'Old' }, { id: 'before', who: 0, start: recent - 2 * M.spd, len: 1, name: 'Before' }, { id: 'new', who: 0, start: recent, len: 1, name: 'New' }];
     plan.leave = [{ who: 0, start: 2, len: 2 }, { who: 0, start: recent + 2, len: 2 }];
     plan.tasks.push({ id: 'u-old', p: 0, s: 1, type: 1, name: 'Done long ago', work: 2, buffer: 0, rank: 5, deps: [], ready: 0, started: { who: 0, start: 4 }, actual: 2 });
     await store.set('plan', plan);

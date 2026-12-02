@@ -331,9 +331,11 @@ function createTeamService({ store, jira, today, forgetSap }) {
     const mapped = mapIssues(unique, settings, state.completed, day), tasks = mapped.tasks, unmapped = [...orphans, ...mapped.unmapped];
     // Other projects' work is only counted as load: a key Jira refuses must not stop planning the connected ones.
     const other = await readOther(settings).catch(e => (console.error('readOther', e), { external: [], externalNoEstimate: 0 }));
-    // The plan only grows otherwise: private time and time off that ended before the history window go, and so do tasks added here that finished before it.
+    // The plan only grows otherwise: time off that ended before the history window goes, and so do tasks added here that finished before it.
+    // Private time is read from today on, and from a kept started task's start (its work pauses over it), so it goes once it ended before both, or before the window.
     const model = createModel(settings, day), cut = model.cal.dayIndex(new Date(historyCutoff(settings, day)).toISOString()) * model.spd, before = model.schedule(state);
-    const kept = { privateTime: state.privateTime.filter(b => b.start + b.len > cut), leave: state.leave.filter(l => l.start + l.len > cut), tasks: state.tasks.filter(t => t.id.startsWith('jira-') || t.actual == null || !(before.get(t.id)?.end <= cut)) };
+    const keptTasks = state.tasks.filter(t => t.id.startsWith('jira-') || t.actual == null || !(before.get(t.id)?.end <= cut)), privateFrom = Math.max(cut, Math.min(model.now, ...keptTasks.filter(t => t.started).map(t => t.started.start)));
+    const kept = { privateTime: state.privateTime.filter(b => b.start + b.len > privateFrom), leave: state.leave.filter(l => l.start + l.len > cut), tasks: keptTasks };
     const next = mergeTasks({ ...state, ...kept, ...other, unmapped: unmapped.slice(0, 200), unmappedTotal: unmapped.length }, tasks);
     model.schedule(next);
     // Nothing new: no save, so the revision stays and Undo and open previews keep working. Only the time of the read is kept.
