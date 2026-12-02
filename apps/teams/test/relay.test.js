@@ -314,6 +314,7 @@ describe('service', () => {
     expect(saved.settings.general.slotHours).toBe(2);
     expect(saved.settings.evil).toBeUndefined();
     expect(() => validateSettings({ ...s, general: { ...s.general, planStart: '2026-12-01' } })).toThrow(/Monday/);
+    expect(() => validateSettings({ ...s, people: s.people.map((p, i) => (i ? p : { ...p, hoursPerDay: 6 })) })).toThrow(/Ana Silva: hours per day must be a multiple/); // 4h slots
     // Plan positions count from the planning start: a live team keeps it, the demo may move it.
     expect((await svc.handle('saveSettings', ctx('max', true), { settings: { ...s, general: { ...s.general, planStart: '2026-11-30' } } })).error).toMatch(/cannot be changed/);
     expect(validateSettings({ ...s, demo: true, general: { ...s.general, planStart: '2026-11-30' } }, { ...s, demo: true }).general.planStart).toBe('2026-11-30');
