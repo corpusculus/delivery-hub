@@ -1143,13 +1143,14 @@ describe('service', () => {
   it('still refreshes when another Jira project is refused, and leaves it out of the 5-minute check', async () => {
     const store = await jiraStore(), plan = await store.get('plan'), now = Date.parse('2026-11-26T10:00:00Z');
     await setGeneral(store, { loadProjects: 'GONE' });
-    await store.set('plan', { ...plan, refreshedAt: '2026-11-26T09:50:00Z' });
+    const found = [{ key: 'GONE-1', summary: 'S', project: 'GONE', who: 0, hours: 4, to: '' }];
+    await store.set('plan', { ...plan, refreshedAt: '2026-11-26T09:50:00Z', external: found });
     const queries = [], jira = { search: async ({ jql }) => { queries.push(jql); if (jql.includes('GONE')) throw new Error('HTTP 400'); return { issues: [], isLast: true }; } };
     const svc = createService({ store, jira, today: () => TODAY });
     expect(await svc.autoRefresh(now)).toEqual({ skipped: true });
     expect(queries).toEqual(['project in ("PA") AND updated >= -11m']);
     expect((await svc.handle('refresh', ctx('max'), {})).error).toBeUndefined();
-    expect((await store.get('plan')).external).toEqual([]);
+    expect(await store.get('plan')).toMatchObject({ external: found, externalError: expect.stringMatching(/GONE\) could not be read/) }); // the last read stays
   });
 
   it('lets only Jira admins un-archive a connected project', async () => {

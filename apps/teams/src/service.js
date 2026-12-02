@@ -219,7 +219,7 @@ function createTeamService({ store, jira, today, forgetSap }) {
     if (me.access === 'team') s.logs = s.logs.map(e => ({ ...e, note: '' }));
     // Everyone's plan needs the reserved hours; which Jira work is behind them stays with the team manager and the person.
     if (me.access !== 'team') s.reserve = model.reserve(state).map(r => (me.access === 'member' && r.who === me.person ? r : { who: r.who, week: r.week, hours: r.hours }));
-    if (me.access !== 'team') { s.changes = []; s.external = []; s.loadHistory = null; } // other Jira work is the team manager's view
+    if (me.access !== 'team') { s.changes = []; s.external = []; s.externalError = undefined; s.loadHistory = null; } // other Jira work is the team manager's view
     // Why someone is away (sick leave, say) is for the team manager and the person only.
     s.leave = s.leave.map(l => (me.access === 'team' || l.who === me.person ? l : { ...l, reason: '' }));
     if (me.access !== 'team') s.leaveRequests = me.access === 'member' ? s.leaveRequests.filter(r => r.who === me.person) : [];
@@ -329,8 +329,11 @@ function createTeamService({ store, jira, today, forgetSap }) {
     };
     const orphans = open.filter(x => x.p === undefined && !seen.has(x.issue.id) && !ignored(settings, x.issue.fields?.issuetype?.name)).map(orphan);
     const mapped = mapIssues(unique, settings, state.completed, day), tasks = mapped.tasks, unmapped = [...orphans, ...mapped.unmapped];
-    // Other projects' work is only counted as load: a key Jira refuses must not stop planning the connected ones.
-    const other = await readOther(settings).catch(e => (console.error('readOther', e), { external: [], externalNoEstimate: 0 }));
+    // Other projects' work is only counted as load: a key Jira refuses must not stop planning the connected ones, nor erase what the last read found.
+    const other = await readOther(settings).then(o => ({ ...o, externalError: undefined }), e => (console.error('readOther', e), {
+      external: state.external, externalNoEstimate: state.externalNoEstimate ?? 0,
+      externalError: 'Other Jira projects (' + settings.general.loadProjects + ') could not be read; their work is from the last successful read. Check the keys in Delivery Hub Teams settings.'
+    }));
     // The plan only grows otherwise: time off that ended before the history window goes, and so do tasks added here that finished before it.
     // Private time is read from today on, and from a kept started task's start (its work pauses over it), so it goes once it ended before both, or before the window.
     const model = createModel(settings, day), cut = model.cal.dayIndex(new Date(historyCutoff(settings, day)).toISOString()) * model.spd, before = model.schedule(state);
