@@ -1011,13 +1011,11 @@ export function createService({ store, jira, today = utcToday }) {
 
   /** { issueKey: [indexes of the rules whose JQL finds it] }. */
   async function sapMatches(rules, keys) {
-    const matches = {};
-    for (const [i, r] of rules.entries()) for (const part of chunks(keys, 100)) {
-      let found;
-      try { found = await searchCapped('(' + ruleJql(r) + ') AND key in (' + part.join(',') + ')', ['summary'], 100, ''); }
-      catch (e) { throw new UserError('Cost center rule "' + r.name + '": Jira could not run its search. ' + (e instanceof UserError ? e.message : '')); }
-      for (const issue of found) (matches[issue.key] ??= []).push(i);
-    }
+    const matches = {}, jobs = [...rules.entries()].flatMap(([i, r]) => chunks(keys, 100).map(part => [i, r, part])), found = [];
+    // 8 searches at a time, as sapLogs reads work logs: one after another, many rules pass the 25 s limit.
+    for (let k = 0; k < jobs.length; k += 8) found.push(...(await Promise.all(jobs.slice(k, k + 8).map(([, r, part]) => searchCapped('(' + ruleJql(r) + ') AND key in (' + part.join(',') + ')', ['summary'], 100, '')
+      .catch(e => { throw new UserError('Cost center rule "' + r.name + '": Jira could not run its search. ' + (e instanceof UserError ? e.message : '')); })))));
+    jobs.forEach(([i], k) => { for (const issue of found[k]) (matches[issue.key] ??= []).push(i); }); // in rule order, as before
     return matches;
   }
 
