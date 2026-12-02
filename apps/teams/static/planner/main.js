@@ -165,7 +165,7 @@ const pageInfo = {
 
 function render() {
   const pm = role === 'pm', personal = role === 'member';
-  const pages = personal ? ['home', 'schedule', 'sheet', 'report', 'releases'] : pm ? ['outlook', 'schedule', 'report', 'releases'] : ['home', 'queue', 'schedule', 'coverage', 'capacity', 'report', 'releases'];
+  const pages = personal ? ['home', 'queue', 'schedule', 'sheet', 'report'] : pm ? ['outlook', 'schedule', 'report', 'releases'] : ['home', 'queue', 'schedule', 'coverage', 'capacity', 'report', 'releases'];
   if (!pages.includes(tab)) tab = pages[0];
   $('roleBox').hidden = !me.demo; $('role').value = role;
   $('teamPick').hidden = teams.length < 2; $('teamPick').innerHTML = options(teams.map(t => [t.id, t.name]), session.team);
@@ -286,15 +286,18 @@ function coverage() {
   return tableBox('Team and skills', ['Name', 'Job title', 'Works', 'Skills'], active(people).map(([p]) => [esc(p.name), esc(p.role || '—'), works(p), skills(p)]), 'No team members yet.') + '<section class="panel"><div class="section-head"><div><h2>Project contacts</h2><p>Select a project for system-level coverage and scheduled tasks.</p></div></div><div class="scroll"><table class="data"><thead><tr><th>Project</th><th>Primary</th><th>Backup</th><th>Systems</th></tr></thead><tbody>' + active(projects).map(([p, i]) => '<tr><td>' + projectLink(i) + '</td><td>' + esc(who(p.lead).name) + '</td><td>' + (p.back === null ? 'No backup' : esc(who(p.back).name)) + '</td><td>' + p.systems.length + '</td></tr>').join('') + '</tbody></table></div></section>';
 }
 
+/** Tasks a team member may drag between the boxes of the work queue: their own, not finished (the server allows start, pause and resume on those). */
+const ownTask = t => role === 'member' && t.actual == null && plan.get(t.id)?.who === member;
 function queueView() {
-  const items = state.tasks.filter(t => (personFilter === 'all' || String(plan.get(t.id).who) === personFilter) && (sourceFilter === 'all' || (t.src ?? '') === sourceFilter)).sort((a, b) => a.rank - b.rank);
+  const personal = role === 'member', forWhom = personal ? String(member) : personFilter;
+  const items = state.tasks.filter(t => (forWhom === 'all' || String(plan.get(t.id).who) === forWhom) && (sourceFilter === 'all' || (t.src ?? '') === sourceFilter)).sort((a, b) => a.rank - b.rank);
   const running = items.filter(t => t.started && t.actual == null);
   const waiting = items.filter(t => t.wait);
   const ready = items.filter(t => !t.started && !t.wait && !startBlocker(t));
   const keyTag = t => (t.key ? ' · ' + esc(t.key) : '') + srcTag(t);
   function tile(t) {
     const x = plan.get(t.id), p = who(x.who);
-    const drag = role === 'team' && t.actual == null ? ' draggable="true" data-drag="' + t.id + '" data-row="' + t.id + '"' : '';
+    const drag = (role === 'team' && t.actual == null) || ownTask(t) ? ' draggable="true" data-drag="' + t.id + '" data-row="' + t.id + '"' : '';
     return '<button class="task-tile" data-task="' + t.id + '"' + drag + '><span class="tile-project"><i class="dot" style="' + color(t.p) + '"></i>' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + keyTag(t) + '</span><strong>' + esc(t.name) + '</strong><span class="tile-detail">' + (t.wait ? esc(t.wait.reason) : span(x.start, x.end - 1)) + '</span><span class="tile-owner"><i>' + esc(p.initials) + '</i>' + esc(p.name) + '</span>' + (assigneeNote(t, x) ? '<span class="tile-warn">⚠ ' + esc(assigneeNote(t, x)) + '</span>' : '') + '</button>';
   }
   function lane(label, cls, list, empty) {
@@ -305,7 +308,7 @@ function queueView() {
     return '<tr data-row="' + t.id + '"' + drag + '><td><button class="link" data-task="' + t.id + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + keyTag(t) + '</small></td><td>' + esc(who(x.who).name) + (assigneeNote(t, x) ? '<small class="meta-line">⚠ ' + esc(assigneeNote(t, x)) + '</small>' : '') + '</td><td>' + span(x.start, x.end - 1) + '</td><td>' + pill(statusOf(t)) + '</td></tr>';
   }
   const table = group => '<div class="scroll"><table class="data"><thead><tr><th>Task and system</th><th>Owner</th><th>Work window</th><th>State</th></tr></thead><tbody>' + group.map(row).join('') + '</tbody></table></div>';
-  return '<div class="queue-tools"><label>Team member <select id="personFilter">' + options([['all', 'Everyone'], ...active(people).map(([p, i]) => [i, p.name])], personFilter) + '</select></label>' + ((settings.sources ?? []).length ? '<label>From <select id="sourceFilter">' + options([['all', 'Everywhere'], ['', 'Created in Jira'], ...settings.sources.map(x => [x.name, x.name])], sourceFilter) + '</select></label>' : '') + (role === 'team' ? '<span class="sub">Drag a card to another box to start it, mark it waiting or resolve its blocker, or onto a card in its own box to change its priority.</span>' : '') + '</div><div class="swimlanes">' + lane('In progress', 'running', running, 'No active work for this selection.') + lane('Next to start', 'ready', ready, 'Upcoming work is waiting for capacity or a prerequisite.') + lane('Waiting', 'waiting', waiting, 'No external blockers recorded.') + '</div><section class="panel"><div class="section-head"><div><h2>Portfolio queue</h2><p>Tasks in priority order, including dependent work.' + (role === 'team' ? ' Drag a task to change its priority.' : '') + '</p></div><span class="sub">' + items.length + ' tasks</span></div>' + (items.length ? table(items.slice(0, 5)) : '<p class="empty">No tasks yet. ' + (me.demo ? '' : 'Use Refresh from Jira, or add a task.') + '</p>') + (items.length > 5 ? '<details><summary class="more-summary">Show remaining ' + (items.length - 5) + ' tasks</summary>' + table(items.slice(5)) + '</details>' : '') + '</section>';
+  return '<div class="queue-tools">' + (personal ? '' : '<label>Team member <select id="personFilter">' + options([['all', 'Everyone'], ...active(people).map(([p, i]) => [i, p.name])], personFilter) + '</select></label>') + ((settings.sources ?? []).length ? '<label>From <select id="sourceFilter">' + options([['all', 'Everywhere'], ['', 'Created in Jira'], ...settings.sources.map(x => [x.name, x.name])], sourceFilter) + '</select></label>' : '') + (role === 'team' ? '<span class="sub">Drag a card to another box to start it, mark it waiting or resolve its blocker, or onto a card in its own box to change its priority.</span>' : personal ? '<span class="sub">Drag your card to another box to start it, mark it waiting or resolve its blocker. The team manager sets the order.</span>' : '') + '</div><div class="swimlanes">' + lane('In progress', 'running', running, 'No active work for this selection.') + lane('Next to start', 'ready', ready, 'Upcoming work is waiting for capacity or a prerequisite.') + lane('Waiting', 'waiting', waiting, 'No external blockers recorded.') + '</div><section class="panel"><div class="section-head"><div><h2>Portfolio queue</h2><p>Tasks in priority order, including dependent work.' + (role === 'team' ? ' Drag a task to change its priority.' : '') + '</p></div><span class="sub">' + items.length + ' tasks</span></div>' + (items.length ? table(items.slice(0, 5)) : '<p class="empty">No tasks yet. ' + (me.demo ? '' : 'Use Refresh from Jira, or add a task.') + '</p>') + (items.length > 5 ? '<details><summary class="more-summary">Show remaining ' + (items.length - 5) + ' tasks</summary>' + table(items.slice(5)) + '</details>' : '') + '</section>';
 }
 
 function taskDetail(id) {
@@ -1075,9 +1078,10 @@ const rankTo = (id, el, after) => {
 const laneOf = t => (t.started && t.actual == null ? 'running' : t.wait ? 'waiting' : 'ready');
 /** Where the dragged task would land in the work queue: { t, el, after } to change priority, { t, el, lane } to change state, or null. */
 function queueDrop(e) {
-  const t = role === 'team' && state.tasks.find(x => x.id === dragging), el = e.target.closest?.('[data-row]'), box = e.target.closest?.('[data-lane]');
+  const t = state.tasks.find(x => x.id === dragging && (role === 'team' || ownTask(x))), el = e.target.closest?.('[data-row]'), box = e.target.closest?.('[data-lane]');
   if (!t || (!el && !box)) return null;
-  if (el && (!box || box.dataset.lane === laneOf(t))) return el.dataset.row === t.id ? null : { t, el, after: below(el, e) };
+  // Within its own box a drop changes the priority: the team manager's call only.
+  if (el && (!box || box.dataset.lane === laneOf(t))) return el.dataset.row === t.id || role !== 'team' ? null : { t, el, after: below(el, e) };
   return box.dataset.lane === laneOf(t) ? null : { t, el: box, lane: box.dataset.lane };
 }
 /** The same actions as the task's buttons: start it, mark it waiting, or resolve its blocker. */
