@@ -3,20 +3,17 @@
 // Storage keys per project p: 'p:<id>:settings', ':rev' (plan revision), ':rev-claim:N' (save claims),
 // ':baselines' (list), ':baseline:<baselineId>:<chunk>', ':load' (what its people are planned for, read by other plans;
 // 'load:projects' lists the projects that published one). Per user: 'u:<accountId>:view'.
-import { toPlan, toRaid, toExternal, externalLinks, issueFields, PROPERTY, RAID_LABELS, MAX_DESCRIPTION } from './jira-map.js';
+import { toPlan, toRaid, toExternal, externalLinks, issueFields, PROPERTY, RAID_LABELS, MAX_DESCRIPTION, changes, changeCount } from './jira-map.js';
 import { DEFAULT_CALENDAR, DAY_MS, createCalendar } from './scheduler/calendar.js';
 import { schedule } from './scheduler/schedule.js';
-import { createOrg, MAX_DOC, bytes } from './org.js';
+import { createOrg, MAX_DOC, bytes, isIso } from './org.js';
 import { saveAll, CHUNK } from './save.js';
 import { absenceMap, publishedLoad } from './scheduler/resources.js';
-import { changes, changeCount } from './jira-map.js';
 
 import { UserError } from './errors.js';
 import { importExternal, bumpRev } from './ingest.js';
 export { UserError };
 
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v));
 const ACCOUNT = /^[\w:-]{1,128}$/;
 export const SYNC_QUIET = 10 * 60000;
 const MAX_AUDIT_PARTS = 20;
@@ -176,13 +173,8 @@ export function createService({ store, jira, appJira = jira }) {
       // Predecessors in other projects are read (as the user, so only browsable ones) and shown as fixed tasks.
       const ext = externalLinks(issues, settings), extIds = [...new Set(ext.map(l => l.from))].slice(0, 200);
       const extIssues = [];
-      // Paged: Jira returns at most 100 issues a page when fields are asked for.
-      for (let nextPageToken, more = extIds.length > 0; more;) {
-        const page = await jira.search({ jql: 'id in (' + extIds.join(',') + ')', fields: ['summary', 'status', 'duedate', ...(settings.startField ? [settings.startField] : [])], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
-        extIssues.push(...(page.issues ?? []));
-        nextPageToken = page.nextPageToken;
-        more = !!nextPageToken && extIssues.length < extIds.length;
-      }
+      // Read by id, 100 at a time: issues the user may not see are left out, where a search naming them would fail as a whole.
+      for (let i = 0; i < extIds.length; i += 100) extIssues.push(...(await jira.issuesById(extIds.slice(i, i + 100), ['summary', 'status', 'duedate', ...(settings.startField ? [settings.startField] : [])])));
       const externals = extIssues.map(i => toExternal(i, settings, cal)), seen = new Set(externals.map(t => t.id));
       const [scenarios, sharedViews, directory, people, importPeople] = await Promise.all([store.get(key(ctx, 'scenarios')), store.get(key(ctx, 'views')), org.directory(ctx), projectPeople(ctx), store.get(key(ctx, 'import-people'))]);
       return { rev, settings, people, importPeople: importPeople ?? {}, plan: { projectStart: settings.projectStart, calendar: settings.calendar, scheduleFrom: settings.scheduleFrom, projectFinish: settings.projectFinish, tasks: [...tasks, ...externals], links: [...links, ...ext.filter(l => seen.has(l.from))] },

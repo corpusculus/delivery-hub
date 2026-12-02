@@ -87,9 +87,14 @@ export function progressOf(items) {
 
 /** Bump a plan's revision: planners open on it must reload before they save over what was written to its issues. */
 export async function bumpRev(store, projectId) {
-  const k = 'p:' + projectId + ':rev', rev = ((await store.get(k)) ?? 0) + 1;
-  await store.set(k, rev);
-  return rev;
+  // Same claim as a save's beginSave: a save and an import never both take the same revision.
+  const k = 'p:' + projectId + ':rev';
+  for (let tries = 0; tries < 20; tries++) {
+    const rev = ((await store.get(k)) ?? 0) + 1;
+    if (await store.claim('p:' + projectId + ':rev-claim:' + rev)) { await store.set(k, rev); return rev; }
+    await new Promise(r => setTimeout(r, 100));
+  }
+  throw new UserError('Someone is saving this plan right now. Try again in a moment.');
 }
 
 /** Person text (resource id, Jira account id, name or email) → { id, name }; id is null when nobody matches. */

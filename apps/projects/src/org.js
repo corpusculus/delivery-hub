@@ -3,7 +3,7 @@
 import { UserError } from './errors.js';
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v));
+export const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v));
 const CHUNK = 150, CHUNK_SIZE = 200 * 1024;
 export const MAX_DOC = 230 * 1024;
 const utf8 = new TextEncoder();
