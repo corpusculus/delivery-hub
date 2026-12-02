@@ -38,6 +38,12 @@ modules:
         experience:
           - issue-create
           - issue-view
+        # Users may only set an estimate when creating an issue; the totals change through the app, whose writes are not validated.
+        validation:
+          expression: |-
+            let isIssueCreate = issue == null || issue.id == null;
+            isIssueCreate && (value == null || value.timeSpentSeconds == 0 && value.chargedSeconds == 0)
+          errorMessage: Time spent and charged time change only by logging work on the issue.
       contextConfig:
         resource: config
         layout: basic
