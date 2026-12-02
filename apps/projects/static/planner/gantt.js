@@ -72,7 +72,8 @@ const ZOOM = [
 
 export function createChart(el, on) {
   if (import.meta.env.DEV) window.gantt = gantt; // for poking at the chart from the console
-  let cur = null, shapeKey = '', zoom = 'week';
+  let cur = null, shapeKey = '', zoom = 'week', anchor = null;
+  const picked = new Set();
   const rowOf = id => cur.result.byId.get(String(id)), taskOf = id => cur.byId.get(String(id));
   const per = () => cur.plan.calendar.dayMinutes;
   const cmd = c => on.command(c);
@@ -103,10 +104,10 @@ export function createChart(el, on) {
   };
   gantt.templates.grid_row_class = (s, e, t) => {
     const r = rowOf(t.id), task = taskOf(t.id);
-    return [r?.warnings.length ? 'has-warn' : '', r?.warnings.some(w => /^Overdue|after its deadline/.test(w)) ? 'late' : '', task?.excluded ? 'excluded' : '', String(t.id).startsWith('new:') ? 'new' : ''].join(' ');
+    return [r?.warnings.length ? 'has-warn' : '', r?.warnings.some(w => /^Overdue|after its deadline/.test(w)) ? 'late' : '', task?.excluded ? 'excluded' : '', String(t.id).startsWith('new:') ? 'new' : '', picked.has(String(t.id)) ? 'picked' : ''].join(' ');
   };
   gantt.templates.link_class = l => (cur.critical && rowOf(l.source)?.critical && rowOf(l.target)?.critical && !taskOf(l.target)?.done ? 'crit' : '');
-  gantt.templates.task_row_class = (s, e, t) => (t.type === 'project' ? 'sum' : '');
+  gantt.templates.task_row_class = (s, e, t) => [t.type === 'project' ? 'sum' : '', picked.has(String(t.id)) ? 'picked' : ''].join(' ');
   // A name too long for its bar goes beside it instead of being cut off; summaries (slim brackets) and milestones always have it beside.
   // shortcut: the text width is estimated (6.6px a letter at 12px), not measured; measure if fonts change.
   const fits = (s, e, t) => t.type === 'task' && gantt.posFromDate(e) - gantt.posFromDate(s) >= t.text.length * 6.6 + 12;
@@ -127,6 +128,23 @@ export function createChart(el, on) {
   gantt.attachEvent('onBeforeLightbox', () => false);
   gantt.attachEvent('onTaskDblClick', id => { if (id) { gantt.selectTask(id); on.details(String(id)); } return false; });
   gantt.attachEvent('onTaskSelected', id => on.select(String(id)));
+  // Several rows for "Edit selected…" (the free Gantt has no multiselect): Ctrl/Cmd-click adds or removes a row, Shift-click a range.
+  gantt.attachEvent('onTaskClick', (id, e) => {
+    id = String(id);
+    if (id.startsWith('g:')) return true;
+    const sel = gantt.getSelectedId() == null ? null : String(gantt.getSelectedId());
+    if (e?.shiftKey && (anchor ?? sel) && gantt.isTaskExists(anchor ?? sel)) {
+      const [a, b] = [gantt.getGlobalTaskIndex(anchor ?? sel), gantt.getGlobalTaskIndex(id)].sort((x, y) => x - y);
+      for (let i = a; i <= b; i++) { const t = gantt.getTaskByIndex(i); if (t && !String(t.id).startsWith('g:')) picked.add(String(t.id)); }
+    } else if (e?.ctrlKey || e?.metaKey) {
+      if (!picked.size && sel && sel !== id) picked.add(sel);
+      picked.has(id) ? picked.delete(id) : picked.add(id);
+      anchor = id;
+    } else { picked.clear(); anchor = id; }
+    gantt.refreshData();
+    on.pick?.(picked.size);
+    return true;
+  });
   gantt.attachEvent('onTaskOpened', id => { cur.open.set(String(id), true); return true; });
   gantt.attachEvent('onTaskClosed', id => { cur.open.set(String(id), false); return true; });
   gantt.attachEvent('onBeforeTaskDrag', (id, mode) => { const r = rowOf(id); return !!r && !r.summary && !taskOf(id).external && !(mode === 'resize' && taskOf(id).milestone); });
@@ -321,6 +339,13 @@ export function createChart(el, on) {
     setZoom(level) { zoom = level; gantt.ext.zoom.setLevel(level); drawOverlay(); },
     showToday() { gantt.showDate(new Date()); },
     selected: () => (gantt.getSelectedId() == null ? null : String(gantt.getSelectedId())),
+    /** The rows picked with Ctrl/Shift-click, else the selected row. */
+    selectedAll() {
+      const ids = [...picked].filter(id => gantt.isTaskExists(id));
+      if (ids.length) return ids;
+      return gantt.getSelectedId() == null ? [] : [String(gantt.getSelectedId())];
+    },
+    clearPicked() { picked.clear(); gantt.refreshData(); on.pick?.(0); },
     select(id) { if (gantt.isTaskExists(id)) { gantt.selectTask(id); gantt.showTask(id); } },
     // After the toolbar click has finished, or the button keeps focus and the editor closes at once.
     editName(id) { if (gantt.isTaskExists(id)) { gantt.showTask(id); setTimeout(() => gantt.ext.inlineEditors.startEdit(id, 'text'), 50); } },

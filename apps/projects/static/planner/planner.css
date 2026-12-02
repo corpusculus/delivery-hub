@@ -47,6 +47,7 @@ body:not([data-tab=gantt]) .status .keys{display:none}
 .gantt-host .gantt_row.gantt_row_project,.gantt-host .gantt_task_row.sum{background:#f6f8f4}
 .gantt-host .gantt_row:hover,.gantt-host .gantt_row.odd:hover{background:#f1f5f2}
 .gantt-host .gantt_row.gantt_selected,.gantt-host .gantt_task_row.gantt_selected{background:#dcefe6}
+.gantt-host .gantt_row.picked,.gantt-host .gantt_task_row.picked{background:#c2e9bb}
 .gantt-host .gantt_cell[data-column-name=key],.gantt-host .gantt_cell[data-column-name=wbs]{font-family:var(--mono);font-size:11.5px;color:#3f524b}
 /* Bars: the fill says how far the work is (planned = light, the progress part = solid, done = green). Red is only the critical path's outline.
    .gantt-host in front so these win over DHTMLX's own rules whichever stylesheet loads last. */

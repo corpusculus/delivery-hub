@@ -63,7 +63,7 @@ function network(el, app) {
 function resources(el, app) {
   const p = app.plan(), r = app.result(), dir = app.resources(), unit = app.ui.resUnit ?? 'week';
   const used = new Set(p.tasks.flatMap(t => (t.assignments ?? []).map(a => a.resource)));
-  const list = [...dir, ...[...used].filter(id => !dir.some(x => x.id === id)).map(id => ({ id, name: id + ' (not in directory)', units: 100, absences: [] }))];
+  const list = [...dir, ...[...used].filter(id => !dir.some(x => x.id === id)).map(id => ({ id, name: app.resName(id) + (id.startsWith('file:') ? '' : ' (not in directory)'), units: 100, absences: [], generic: id.startsWith('file:') }))];
   const opts = app.capacityOpts(), load = resourceLoad(p, r, list, opts), b = bucketLoad(load, unit), over = overallocations(load);
   const shown = list.filter(x => app.ui.resAll || used.has(x.id));
   const sel = app.selected(), st = sel && app.task(sel), sr = sel && r.byId.get(sel);

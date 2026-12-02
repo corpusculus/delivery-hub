@@ -10,10 +10,11 @@ import { compile } from '../../src/scheduler/formula.js';
 import { occurrences, recurringCommand } from '../../src/scheduler/recurrence.js';
 import { VIEWS, evmMetrics } from './views.js';
 import { changes, changeCount } from '../../src/jira-map.js';
+import { bulkCommand } from '../../src/bulk.js';
 import { parseMspdi, toMspdi } from '../../src/io/mspdi.js';
 import { parseCsv, toCsv, tableOf, parseTable, parseRecords } from '../../src/io/csv.js';
 import { toXlsx, readXlsx } from '../../src/io/xlsx.js';
-import { importCommand, updateCommand, backupOf, restoreCommand } from '../../src/io/outline.js';
+import { importCommand, updateCommand, backupOf, restoreCommand, mapPeople, autoMap } from '../../src/io/outline.js';
 import { demoOutline } from '../../src/demo.js';
 import { payloadFromTable, checkHours, mergeHours, MAX_RECORDS } from '../../src/ingest.js';
 import { createChart, COLUMNS, GROUPS, parsePredecessors, formatDays, linkText } from './gantt.js';
@@ -24,7 +25,7 @@ import { newDecisions } from '../common/bookings.js';
 
 const today = () => isoOf(new Date());
 const S = { notes: new Map(), rev: 0, settings: null, loaded: null, hist: null, result: null, pending: null, baselines: [], baseline: null, baselineId: '', view: null, canAdmin: false, drawer: null, saving: false,
-  raid: [], resources: [], roles: {}, bookings: [], elsewhere: [], scenarios: [], sharedViews: [], absences: new Map(), actuals: null, scenario: null, liveHist: null, tab: 'gantt', ui: {} };
+  raid: [], resources: [], people: [], importPeople: {}, roles: {}, bookings: [], elsewhere: [], scenarios: [], sharedViews: [], absences: new Map(), actuals: null, scenario: null, liveHist: null, tab: 'gantt', ui: {} };
 const plan = () => S.hist.plan;
 const per = () => plan().calendar.dayMinutes;
 const task = id => plan().tasks.find(t => t.id === id);
@@ -48,7 +49,7 @@ const chart = createChart($('gantt'), {
 async function load(given) {
   const res = given ?? (await call('getPlan'));
   Object.assign(S, { rev: res.rev, settings: res.settings, loaded: res.plan, hist: history(res.plan), baselines: res.baselines, canAdmin: res.canAdmin, baseline: null, baselineId: '',
-    notes: new Map(), raid: res.raid, resources: res.resources, roles: res.roles, scenarios: res.scenarios, sharedViews: res.sharedViews, absences: absenceMap(res.resources), actuals: null, scenario: null, liveHist: null });
+    notes: new Map(), raid: res.raid, resources: res.resources, people: res.people ?? [], importPeople: res.importPeople ?? {}, roles: res.roles, scenarios: res.scenarios, sharedViews: res.sharedViews, absences: absenceMap(res.resources), actuals: null, scenario: null, liveHist: null });
   S.view = { columns: COLUMNS.filter(c => c.on).map(c => c.name), zoom: 'week', groupBy: '', formulas: [], saved: [], ...res.view };
   Promise.all([reloadOrg(), call('getLoadElsewhere').then(r => (S.elsewhere = r.loads))]).then(refresh, () => {});
   publishLoad();
@@ -67,7 +68,7 @@ async function load(given) {
 
 function refresh() {
   S.result = schedule(plan(), { today: today(), absences: S.absences });
-  S.pending = S.scenario ? { create: [], update: [], linkAdd: [], linkRemove: [] } : changes(S.loaded, plan(), S.result);
+  S.pending = S.scenario ? { create: [], update: [], linkAdd: [], linkRemove: [] } : changes(S.loaded, plan(), S.result, { accountOf });
   const n = S.scenario ? S.hist.log.length : changeCount(S.pending), cols = [...S.view.columns, ...(S.baseline && !S.view.columns.includes('bvar') ? ['bvar'] : []), ...S.view.formulas.map(f => 'f:' + f.name)];
   const costs = S.roles.seeCosts && cols.includes('cost') ? taskCosts(plan(), S.result, S.resources) : null;
   const formulas = S.view.formulas.map(f => { try { return { name: f.name, fn: compile(f.expr) }; } catch { return { name: f.name, fn: { evaluate: () => '#ERR' } }; } });
@@ -87,7 +88,15 @@ function refresh() {
   if ($('scFinish')) $('scFinish').textContent = fmtDate(S.result.finishDate);
 }
 
-const resName = id => S.resources.find(r => r.id === id)?.name ?? id ?? '';
+/** Everyone a task can get: the resource directory, then the project's Jira people who are not in it. */
+const allPeople = () => [...S.resources, ...S.people.filter(p => !S.resources.some(r => r.id === p.accountId || r.accountId === p.accountId)).map(p => ({ id: p.accountId, accountId: p.accountId, name: p.name }))];
+const resName = id => S.resources.find(r => r.id === id)?.name ?? S.people.find(p => p.accountId === id)?.name ?? (String(id ?? '').startsWith('file:') ? id.slice(5) + ' (not matched)' : id ?? '');
+/** The Jira account a resource stands for (assignee): none for placeholders from a file and for generic resources. */
+function accountOf(id) {
+  const r = S.resources.find(x => x.id === id);
+  if (r) return r.generic ? null : r.accountId ?? null;
+  return S.people.some(p => p.accountId === id) ? id : null;
+}
 const needsApproval = () => S.settings?.requireApproval && !S.canAdmin;
 /** What a formula column can read about a task. */
 function formulaRow(t, r) {
@@ -356,7 +365,7 @@ function drawDrawer() {
       sec('people', 'Resources (' + (t.assignments?.length ?? 0) + ')', row('Task type', '<select data-x="ttype">' + options(TASK_TYPES.map(x => [x, x.replace('fixed-', 'Fixed ')]), t.taskType ?? 'fixed-units') + '</select> <label class="check"><input type="checkbox" data-x="effort"' + (t.effortDriven ? ' checked' : '') + '> Effort-driven</label>') +
       row('Work', '<input type="text" data-x="work" value="' + (t.work ? round(t.work / 60) + 'h' : '') + '" placeholder="e.g. 80h">') +
       '<table class="list">' + (t.assignments ?? []).map((a, i) => '<tr data-a="' + i + '"><td>' + esc(resName(a.resource)) + '</td><td><input type="number" data-a="units" min="0" max="1000" value="' + esc(a.units) + '" title="Units %"></td><td><select data-a="role">' + options(ROLES.map(x => [x, x]), a.role ?? 'contributor') + '</select></td><td><label class="check" title="Billable"><input type="checkbox" data-a="billable"' + (a.billable !== false ? ' checked' : '') + '>$</label></td><td><button class="icon" data-a="del" aria-label="Remove">×</button></td></tr>').join('') + '</table>' +
-      row('Assign', '<select data-x="assign">' + options([['', 'Add a person…'], ...S.resources.filter(x => !(t.assignments ?? []).some(a => a.resource === x.id)).map(x => [x.id, x.name + (x.role ? ' · ' + x.role : '')])]) + '</select>'), true)) +
+      row('Assign', '<select data-x="assign">' + options([['', 'Add a person…'], ...allPeople().filter(x => !(t.assignments ?? []).some(a => a.resource === x.id)).map(x => [x.id, x.name + (x.role ? ' · ' + x.role : '')])]) + '</select>'), true)) +
     sec('costs', 'Costs and pauses', (summary || t.external ? '' :
       (t.splits ?? []).map((g, i) => '<div class="row"><span>Pause</span><div>after ' + formatDays(g.at, p) + ' for ' + formatDays(g.gap, p) + ' <button class="link" data-split="' + i + '">remove</button></div></div>').join('') +
       row('Add pause', '<input type="text" data-x="splitAt" placeholder="after (e.g. 3d)" style="width:45%"> <input type="text" data-x="splitGap" placeholder="for (e.g. 2d)" style="width:45%">') +
@@ -449,7 +458,7 @@ async function save() {
   S.saving = true; refresh();
   try {
     const audit = auditOf(S.pending), moved = S.settings.notifyDateChanges ? movedDates(S.pending) : [];
-    const out = await saveAll({ call, rev: S.rev, loaded: S.loaded, plan: plan(), options: { absences: S.absences }, onProgress: (done, total) => drawStatus('Saving to Jira… ' + done + ' / ' + total) });
+    const out = await saveAll({ call, rev: S.rev, loaded: S.loaded, plan: plan(), options: { absences: S.absences }, accountOf, onProgress: (done, total) => drawStatus('Saving to Jira… ' + done + ' / ' + total) });
     S.rev = out.rev; S.loaded = out.loaded; S.hist.reset(out.plan);
     await saveImportedBaseline(out.ids);
     call('appendAudit', audit).catch(e => console.error('appendAudit', e)); // the save itself went through
@@ -457,10 +466,12 @@ async function save() {
     if (tell.length) call('noticeDateChanges', { items: tell }).then(r => r.failed?.length && toast(r.failed.length + ' issues did not get the comment about their new dates.', 'error'), e => toast('People were not told about the new dates: ' + e.message, 'error'));
     publishLoad();
     if (S.publishing) { call('decideScenario', { id: S.publishing, decision: 'published' }).then(r => (S.scenarios = r.scenarios)).catch(() => {}); S.publishing = null; }
+    const made = out.planned ? '<p><b>' + out.created + '</b> of ' + out.planned + ' new tasks are now Jira issues.</p>' : '';
+    const items = list => '<ul>' + list.slice(0, 50).map(f => '<li><b>' + esc(f.what) + '</b>: ' + esc(f.error) + '</li>').join('') + '</ul>' + (list.length > 50 ? '<p>…and ' + (list.length - 50) + ' more.</p>' : '');
     if (out.failed.length) {
-      await dialog('Some changes were not saved', '<p>Jira refused these. They stay as unsaved changes; fix the cause and save again.</p><ul>' +
-        out.failed.slice(0, 50).map(f => '<li><b>' + esc(f.what) + '</b>: ' + esc(f.error) + '</li>').join('') + '</ul>' + (out.failed.length > 50 ? '<p>…and ' + (out.failed.length - 50) + ' more.</p>' : ''));
-    } else toast('Saved to Jira.');
+      await dialog('Some changes were not saved', made + '<p>Jira refused these. They stay as unsaved changes; fix the cause and save again.</p>' + items(out.failed) + (out.warnings.length ? '<p>Saved, but worth a look:</p>' + items(out.warnings) : ''));
+    } else if (out.warnings.length) await dialog('Saved to Jira', made + '<p>Saved, but worth a look:</p>' + items(out.warnings));
+    else toast(out.planned ? 'Saved to Jira: all ' + out.planned + ' new tasks are Jira issues.' : 'Saved to Jira.');
   } catch (e) {
     if (e.code === 'stale' && (await mergeWithNewer())) return;
     if (e.code === 'stale') {
@@ -629,7 +640,7 @@ async function deleteBaseline() {
 
 const fileBase = () => (plan().tasks.find(t => t.key)?.key.split('-')[0] ?? 'plan') + '-' + today();
 function exportAs(kind) {
-  if (kind === 'xml') download(fileBase() + '.xml', toMspdi(plan(), S.result, fileBase(), S.resources ?? []), 'application/xml');
+  if (kind === 'xml') download(fileBase() + '.xml', toMspdi(plan(), S.result, fileBase(), allPeople()), 'application/xml');
   if (kind === 'csv') download(fileBase() + '.csv', toCsv(plan(), S.result), 'text/csv');
   if (kind === 'xlsx') download(fileBase() + '.xlsx', toXlsx(tableOf(plan(), S.result), app.projectKey()), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   if (kind === 'json') download(fileBase() + '.json', JSON.stringify(backupOf(plan(), S.settings), null, 1), 'application/json');
@@ -782,14 +793,17 @@ async function importFrom(kind) {
       return;
     }
     if (kind === 'xml' && S.scenario) return toast('Leave the scenario first: an MS Project file updates the live plan.', 'error');
-    const parsed = kind === 'xml' ? parseMspdi(text, { directory: S.resources ?? [] }) : kind === 'xlsx' ? parseTable(await readXlsx(text), per()) : parseCsv(text, per());
+    let parsed = kind === 'xml' ? parseMspdi(text) : kind === 'xlsx' ? parseTable(await readXlsx(text), per()) : parseCsv(text, per());
+    if (parsed.people?.length && !(parsed = await matchPeople(parsed))) return;
     const keys = new Set(plan().tasks.filter(t => t.key && !t.external).map(t => t.key));
     if (kind === 'xml' && parsed.tasks.some(t => keys.has(t.key))) return await updateFromFile(parsed);
     const { cmd, count, links, dropped, ids } = importCommand(parsed, plan());
-    const cal = parsed.calendar, base = parsed.baseline ?? [], assigned = parsed.tasks.filter(t => t.assignments?.length).length;
+    const cal = parsed.calendar, base = parsed.baseline ?? [], assigned = parsed.tasks.filter(t => t.assignments?.some(a => !a.resource.startsWith('file:'))).length, open = parsed.tasks.filter(t => t.assignments?.some(a => a.resource.startsWith('file:'))).length;
     const c = await dialog('Import ' + ({ xml: 'Microsoft Project plan', xlsx: 'Excel sheet', csv: 'CSV' })[kind],
       '<p><b>' + count + '</b> tasks and <b>' + links + '</b> dependencies' + (parsed.name ? ' from "' + esc(parsed.name) + '"' : '') + '. They are added at the end of the plan and become Jira issues when you save.</p>' +
-      (assigned ? '<p><b>' + assigned + '</b> tasks get people from the resource directory.</p>' : '') +
+      (assigned ? '<p><b>' + assigned + '</b> tasks get their people; the person with the biggest share becomes the Jira assignee, the others contribute.</p>' : '') +
+      (open ? '<p><b>' + open + '</b> tasks keep names not matched yet. Select the tasks and use <b>Edit selected… → Replace person</b> later.</p>' : '') +
+      (parsed.tasks.some(t => t.description) ? '<p>Notes, custom fields and costs from the file go into each new issue\'s description.</p>' : '') +
       (base.length ? '<p>The file\'s baseline (' + base.length + ' tasks) is saved as baseline "' + esc(parsed.name || 'MS Project') + '" once the tasks are saved to Jira.</p>' : '') +
       (dropped ? '<p class="muted">' + dropped + ' links to summary tasks are left out: summaries here take their dates from their subtasks and cannot have links. Link the tasks inside them instead.</p>' : '') +
       (parsed.skipped.length ? '<p>Not imported, and why:</p><ul>' + parsed.skipped.map(s => '<li>' + esc(s) + '</li>').join('') + '</ul>' : '') +
@@ -805,6 +819,58 @@ async function importFrom(kind) {
     if (base.length) S.importBaseline = { name: String(parsed.name || 'MS Project').slice(0, 80), rows: base.filter(b => ids.has(b.ref)).map(b => [ids.get(b.ref), b.start, b.finish, b.duration, b.cost]) };
     toast('Imported ' + count + ' tasks. Review them, then Save to create the Jira issues.');
   } catch (e) { toast(e.message, 'error'); }
+}
+
+/**
+ * Who each person in the file is: one row per name with the project's people to choose from, prefilled from this project's earlier
+ * choices and same names. Returns the outline with people mapped (names left unmatched stay placeholders), or null when cancelled.
+ */
+async function matchPeople(parsed) {
+  const people = allPeople().sort((a, b) => a.name.localeCompare(b.name)), guess = autoMap(parsed.people, people, S.importPeople);
+  const choices = [['', 'Leave unmatched (fill in later)'], ...people.map(p => [p.id, p.name + (S.resources.some(r => r.id === p.id) ? (p.generic ? ' · placeholder' : '') : '')])];
+  const c = await dialog('Match people', '<p>Who is each person in the file? The list is this Jira project\'s people' + (S.resources.length ? ' and the resource directory' : '') + '. Unmatched names stay on their tasks until you replace them (Edit selected… → Replace person).</p>' +
+    (S.people.length ? '' : '<p class="muted">Jira did not list the project\'s people; you need the Browse users and groups permission.</p>') +
+    '<table class="list" id="matchPeople">' + parsed.people.map((n, i) => '<tr><td>' + esc(n) + '</td><td><select data-i="' + i + '" aria-label="' + esc(n) + '">' + options(choices, guess[n] ?? '') + '</select></td></tr>').join('') + '</table>',
+    [['cancel', 'Cancel'], ['ok', 'Continue', true]]);
+  if (c !== 'ok') return null;
+  const map = Object.fromEntries([...document.querySelectorAll('#matchPeople select')].map(s => [parsed.people[Number(s.dataset.i)], s.value || null]));
+  S.importPeople = { ...S.importPeople, ...map };
+  call('saveImportPeople', { map }).catch(e => console.warn('saveImportPeople', e)); // a convenience for next time; the import goes on
+  return mapPeople(parsed, map);
+}
+
+/** "Edit selected…": people, duration, start, mode, progress and place of every picked task at once, as one undoable edit. */
+async function editSelected() {
+  const ids = chart.selectedAll().filter(id => task(id) && !task(id).external);
+  if (!ids.length) return toast('Select tasks first: Ctrl/Cmd-click adds a row, Shift-click a range.');
+  const used = [...new Set(plan().tasks.flatMap(t => (t.assignments ?? []).map(a => a.resource)))], everyone = allPeople();
+  const named = list => list.map(id => [id, resName(id)]).sort((a, b) => a[1].localeCompare(b[1]));
+  const anyone = named([...new Set([...everyone.map(p => p.id), ...used])]), parents = plan().tasks.filter(t => !t.external && !ids.includes(t.id) && !t.milestone);
+  const c = await dialog('Edit ' + ids.length + (ids.length === 1 ? ' selected task' : ' selected tasks'), '<p class="muted">Only what you fill in changes. Summary tasks only move: their dates, people and progress come from their subtasks.</p>' +
+    '<fieldset><legend>People</legend>' +
+    '<label>Replace person <select id="bxFrom">' + options([['', '—'], ...named(used)]) + '</select></label><label>With <select id="bxTo">' + options([['', '—'], ...anyone]) + '</select></label>' +
+    '<label class="check"><input type="checkbox" id="bxAll"> in every task of the plan, not only the selected ones</label>' +
+    '<label>Add person <select id="bxAdd">' + options([['', '—'], ...anyone]) + '</select></label><label>Their share (%) <input type="number" id="bxUnits" min="0" max="1000" value="100" style="width:6em"></label>' +
+    '<label>Remove person <select id="bxRemove">' + options([['', '—'], ...named(used)]) + '</select></label></fieldset>' +
+    '<fieldset><legend>Schedule</legend>' +
+    '<label>Duration (days) <input type="number" id="bxDur" min="0" step="0.5" style="width:6em"></label>' +
+    '<label>Start no earlier than <input type="date" id="bxSnet"></label><label class="check"><input type="checkbox" id="bxSnetClear"> Clear "start no earlier than"</label>' +
+    '<label>Mode <select id="bxMode">' + options([['', '—'], ['auto', 'Automatic'], ['manual', 'Manual']]) + '</select></label>' +
+    '<label>% complete <input type="number" id="bxPct" min="0" max="100" style="width:5em"></label></fieldset>' +
+    '<fieldset><legend>Place</legend><label>Move under <select id="bxParent">' + options([['', '—'], ['top', '(top level)'], ...parents.map(t => [t.id, (t.key ? t.key + ' ' : '') + t.name])]) + '</select></label></fieldset>',
+    [['cancel', 'Cancel'], ['ok', 'Apply', true]]);
+  if (c !== 'ok') return;
+  const v = id => $(id).value, num = id => (v(id) === '' ? undefined : Number(v(id)));
+  const people = {};
+  if (v('bxFrom') && v('bxTo')) people.replace = { from: v('bxFrom'), to: v('bxTo'), all: $('bxAll').checked };
+  if (v('bxAdd')) people.add = { resource: v('bxAdd'), units: Math.max(0, Math.min(1000, num('bxUnits') ?? 100)) };
+  if (v('bxRemove')) people.remove = v('bxRemove');
+  const edit = { ...(Object.keys(people).length ? { people } : {}), ...(num('bxDur') !== undefined ? { duration: Math.round(num('bxDur') * per()) } : {}),
+    ...($('bxSnetClear').checked ? { snet: null } : v('bxSnet') ? { snet: v('bxSnet') } : {}), ...(v('bxMode') ? { mode: v('bxMode') } : {}),
+    ...(num('bxPct') !== undefined ? { progress: num('bxPct') } : {}), ...(v('bxParent') ? { parent: v('bxParent') === 'top' ? null : v('bxParent') } : {}) };
+  const { cmd, count } = bulkCommand(plan(), ids, edit, S.result);
+  if (!count) return toast('Nothing to change for the selected tasks.');
+  if (run(cmd)) toast(count + ' tasks changed. Undo takes it back in one step.');
 }
 
 /** An MS Project file whose tasks carry this plan's Jira keys: update those issues, add the rest. */
@@ -932,6 +998,7 @@ $('moveUp').onclick = () => moveBy(-1);
 $('moveDown').onclick = () => moveBy(1);
 $('remove').onclick = removeSelected;
 $('details').onclick = () => openDrawer();
+$('editSelected').onclick = editSelected;
 $('zoom').onchange = e => { S.view.zoom = e.target.value; chart.setZoom(S.view.zoom); saveView(); };
 $('today').onclick = () => chart.showToday();
 $('critical').onchange = refresh;

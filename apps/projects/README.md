@@ -108,6 +108,16 @@ Every Jira read and write runs as the signed-in user, so Jira's permissions and 
 - Grid: copy a task (with its subtasks and links) with Ctrl/Cmd+C and paste it below another task, or paste rows from Excel
   (a header row like the export's, or name / duration / start columns). Drag rows to reorder or re-parent them.
 - Edits stay in the browser until **Save**. Save writes only the changed issues, in chunks, and lists anything Jira refused. Undo history is cleared after a save.
+- **MS Project XML import**: a *Match people* step pairs each name in the file with a person of the Jira project (prefilled from the
+  project's earlier choices and same names). Unmatched names stay on their tasks as placeholders ("Developer 1 (not matched)").
+  The person with the biggest share of a task becomes its Jira **Assignee**; the others stay in the plan as contributors.
+  Notes, custom fields (by their names in the file), everyone on the task, actual work, cost and actual cost go into the new issue's description.
+- **Edit selected…**: Ctrl/Cmd-click rows (Shift-click a range), then change people (add, replace, remove; replace can cover the whole plan),
+  duration, start no earlier than, mode, % complete or the parent task, as one undoable edit.
+- **Assignee**: a save sets it on new issues, and on existing issues only when the plan's primary person changed since the last save,
+  so a reassignment made in Jira is kept. If Jira will not assign someone, the issue is saved without the assignee and the save says so.
+- Large saves create 10 issues per call. A call that times out after Jira created its issues is detected (each new issue carries its
+  temporary id), so pressing **Save** again never creates duplicates; the save reports how many of the new tasks reached Jira.
 - If someone else saved after you loaded, your edits are put on top of their plan when you changed different tasks, and you review and save again.
   When you both changed a task, the save is refused and lists those tasks (export a JSON backup, reload, restore).
 - With **Tell people about new dates** on (project settings), a save comments on each issue whose planned dates moved, so Jira emails its watchers.

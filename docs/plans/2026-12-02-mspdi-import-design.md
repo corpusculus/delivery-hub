@@ -39,7 +39,7 @@ links and dates). So:
 
 ### Nothing from the file is lost
 Each new issue's **Description** = the task's Notes, then a "From Microsoft Project" list: custom fields under their names from the file
-(alias or field name), people with units, work, actual work, actual cost, total cost. Labor cost from the file's rates goes **only** in the
+(alias or field name), people with units, actual work, cost, actual cost (work is already a plan field). Labor cost from the file's rates goes **only** in the
 description; plan cost totals keep using the resource directory's rates (no double counting). Existing issues' descriptions are never overwritten.
 The "Not imported" list no longer lists what is now kept.
 
@@ -52,7 +52,7 @@ The "Not imported" list no longer lists what is now kept.
 - The end dialog says how many of the new tasks reached Jira; failures stay pending and the next Save does only those.
 
 ### Bulk edit
-- Grid multi-select (DHTMLX `multiselect` plugin: Ctrl/Cmd-click, Shift-click). `chart.selected()` stays the focused row; `chart.selectedAll()` added.
+- Grid multi-select, our own (DHTMLX's `multiselect` is in the paid edition only): Ctrl/Cmd-click, Shift-click, rows marked `picked`. `chart.selected()` stays the focused row; `chart.selectedAll()` added.
 - Toolbar **Edit selected…** dialog; only filled fields are applied, as one undoable batch:
   - People: add a person (units), replace person A with B, remove a person. Replace can apply to the selection or the whole plan.
   - Duration, start no earlier than, mode (auto/manual), % complete.
