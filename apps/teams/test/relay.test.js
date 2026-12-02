@@ -362,6 +362,8 @@ describe('service', () => {
     expect((await store.get('logs:2026-11')).map(e => e.id)).toEqual(['entry-0001']);
     expect((await store.get('plan')).rev).toBe(4); // only the first entry of a new month touches the plan (to remember the month)
     expect(ws.state.logs).toHaveLength(1);
+    const month = { from: '2026-11-01', to: '2026-11-30' }; // the period on screen stays while the entry is in it
+    expect([(await svc.handle('apply', ctx('ana'), { op, range: month })).range, (await svc.handle('apply', ctx('ana'), { op, range: { from: '2026-10-01', to: '2026-10-31' } })).range]).toEqual([month, { from: '2026-11-23', to: '2026-11-29' }]);
     expect((await svc.handle('apply', ctx('max'), { op: { kind: 'log', entry: { ...op.entry, minutes: 5 } } })).error).toMatch(/your own/);
     await svc.handle('apply', ctx('ana'), { op: { kind: 'log', entry: { ...op.entry, date: '2026-12-01', prevDate: '2026-11-27' } } });
     expect(await store.get('logs:2026-11')).toEqual([]);

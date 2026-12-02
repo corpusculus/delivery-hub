@@ -430,7 +430,9 @@ function createTeamService({ store, jira, today, forgetSap }) {
       authorize(me, op, model, state, settings);
 
       if (op.kind === 'log' || op.kind === 'deleteLog') {
-        if (liveTime(settings)) { const { date, warning } = await writeWorklog(settings, state, op); return { ...(await workspace(ctx, demo, weekOf(date))), ...(warning ? { warning } : {}) }; }
+        // The period the caller is looking at, while the entry is in it; else the entry's week.
+        const around = date => (range && date >= range.from && date <= range.to ? range : weekOf(date));
+        if (liveTime(settings)) { const { date, warning } = await writeWorklog(settings, state, op); return { ...(await workspace(ctx, demo, around(date))), ...(warning ? { warning } : {}) }; }
         // Demo: entries live in month keys and never rewrite the plan. New entries carry a client-made id, so a retry overwrites.
         const e = op.entry ?? {};
         const months = [...new Set([op.kind === 'log' ? e.date : op.date, e.prevDate].filter(Boolean).map(monthOf))];
@@ -438,7 +440,7 @@ function createTeamService({ store, jira, today, forgetSap }) {
         const known = state.logMonths.length;
         await writeLogs(state, applyLogOp(await readLogs(months), op, me, state.tasks), months);
         if (state.logMonths.length !== known) await savePlan(state, settings, ctx.today, state.rev);
-        return workspace(ctx, demo, weekOf(op.kind === 'log' ? e.date : op.date));
+        return workspace(ctx, demo, around(op.kind === 'log' ? e.date : op.date));
       }
 
       if (opId && state.ops.includes(opId)) return workspace(ctx, demo, range); // retried request: already applied
