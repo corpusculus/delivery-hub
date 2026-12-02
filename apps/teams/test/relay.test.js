@@ -314,6 +314,9 @@ describe('service', () => {
     expect(saved.settings.general.slotHours).toBe(2);
     expect(saved.settings.evil).toBeUndefined();
     expect(() => validateSettings({ ...s, general: { ...s.general, planStart: '2026-12-01' } })).toThrow(/Monday/);
+    // Plan positions count from the planning start: a live team keeps it, the demo may move it.
+    expect((await svc.handle('saveSettings', ctx('max', true), { settings: { ...s, general: { ...s.general, planStart: '2026-11-30' } } })).error).toMatch(/cannot be changed/);
+    expect(validateSettings({ ...s, demo: true, general: { ...s.general, planStart: '2026-11-30' } }, { ...s, demo: true }).general.planStart).toBe('2026-11-30');
     // Projects without a Jira key are never read, so their JQL would be ignored.
     expect(() => validateSettings({ ...s, projects: s.projects.map((p, i) => (i ? p : { ...p, jql: 'project = HR' })) })).toThrow(/P0: enter the Jira project key too/);
   });

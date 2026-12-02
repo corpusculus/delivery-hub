@@ -43,6 +43,8 @@ export function validateSettings(input, prev) {
   if (workdayHours % slotHours) fail('Hours per workday must be a multiple of the minimum slot.');
   const planStart = isoDate(gi.planStart, 'Planning start') || fail('Planning start is required.');
   if (new Date(planStart + 'T00:00:00Z').getUTCDay() !== 1) fail('Planning start must be a Monday.');
+  // Stored plan positions count from it, so moving it would shift every planned date and time off.
+  if (prev && !prev.demo && prev.general?.planStart && planStart !== prev.general.planStart) fail('Planning start cannot be changed once the team is live: it would move every planned date.');
   const estimatePercentile = num(gi.estimatePercentile, 1, 99, 'Estimate percentile', true);
   const general = {
     workdayHours, slotHours, planStart, estimatePercentile,

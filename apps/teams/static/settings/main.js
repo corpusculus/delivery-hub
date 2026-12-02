@@ -109,7 +109,7 @@ function render() {
     field('Hours per workday', num('general.workdayHours', g.workdayHours, 'min="1" max="24" step="1"')) +
     field('Minimum slot (hours)', num('general.slotHours', g.slotHours, 'min="1" step="1"'), 'Must divide the workday. 4h = at most 2 tasks a day.') +
     field('Workday starts at', num('general.dayStartHour', g.dayStartHour, 'min="0" max="23" step="1"'), 'Used for slot labels only.') +
-    field('Planning start (a Monday)', '<input type="date" data-path="general.planStart" value="' + esc(g.planStart) + '">', 'Week 1 of the calendar. Workdays are Monday–Friday.') +
+    field('Planning start (a Monday)', '<input type="date" data-path="general.planStart" value="' + esc(g.planStart) + '"' + (s.demo ? '' : ' disabled') + '>', 'Week 1 of the calendar. Workdays are Monday–Friday.' + (s.demo ? '' : ' Set when the team went live; it cannot change, as planned dates count from it.')) +
     '</div>');
 
   const capacityPanel = panel('Monthly capacity', 'The Capacity page compares each person’s working hours per month with planned work, other Jira work and monthly support loads.',
