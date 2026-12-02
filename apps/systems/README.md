@@ -20,7 +20,7 @@ customer, environment, notes.
 
 A release list is a CSV with the columns `Product, Version, Released` (JFrog's upload date, a YYYY-MM-DD date or ISO time). A JFrog job
 posts it to the web trigger with `?releases=1`, or an admin uploads it in settings. Products in a list replace their stored
-versions (the newest 150 are kept); the others keep theirs. For each product, Delivery Hub Systems looks at the lowest installed version and
+versions (the newest 60 are kept); the others keep theirs. For each product, Delivery Hub Systems looks at the lowest installed version and
 every newer release. The first part of the version that differs decides the kind: `3.8 → 3.9` release, `3.8.3 → 3.8.4` service
 pack, `3.8.3.567 → 3.8.3.570` hotfix, `→ 3.8.3.567 CU9` critical update. A rule per kind gives a mark (off, notice, warning,
 critical) once such a release has been out the given days; the most serious mark wins. Text after the numbers (`CU8`, `SP2`)
