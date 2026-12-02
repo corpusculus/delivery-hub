@@ -57,8 +57,11 @@ export function createOrg({ store, jira }) {
   const orgSettings = async () => (await store.get('org:settings')) ?? { managers: [], finance: [], portfolio: [] };
   const roles = async ctx => {
     const s = await orgSettings(), admin = await ctx.isSiteAdmin(), me = ctx.accountId;
-    const manage = admin || s.managers.includes(me);
-    return { siteAdmin: admin, manageResources: manage, seeCosts: manage || s.finance.includes(me), managePortfolio: admin || s.portfolio.includes(me) };
+    // Each role is people (account ids) or Jira groups; the caller's groups are read only when some role lists one.
+    const anyGroup = [s.managerGroups, s.financeGroups, s.portfolioGroups].some(g => g?.length), mine = anyGroup && ctx.groups ? await ctx.groups() : [];
+    const has = (ids, groups) => (ids ?? []).includes(me) || (groups ?? []).some(g => mine.includes(g));
+    const manage = admin || has(s.managers, s.managerGroups);
+    return { siteAdmin: admin, manageResources: manage, seeCosts: manage || has(s.finance, s.financeGroups), managePortfolio: admin || has(s.portfolio, s.portfolioGroups) };
   };
   const need = async (ctx, what, msg) => { if (!(await roles(ctx))[what]) throw new UserError(msg); };
   /** App managers have a Jira admin's rights in this app: listed by account id or by Jira group. */
@@ -74,15 +77,25 @@ export function createOrg({ store, jira }) {
   }
 
   const api = {
-    getOrg: async ctx => ({ ...(await directory(ctx)), settings: (await roles(ctx)).siteAdmin ? await orgSettings() : null, bookings: await L.get('org:bookings'), me: ctx.accountId }),
+    async getOrg(ctx) {
+      const settings = (await roles(ctx)).siteAdmin ? await orgSettings() : null;
+      // Names for the access lists, so admins see people instead of account ids. A failed lookup only costs the names.
+      const ids = settings ? [...new Set(['managers', 'finance', 'portfolio', 'appManagers'].flatMap(k => settings[k] ?? []))] : [];
+      const names = ids.length ? await jira.userNames(ids).catch(e => { console.error('userNames', e); return {}; }) : {};
+      return { ...(await directory(ctx)), settings, names, bookings: await L.get('org:bookings'), me: ctx.accountId };
+    },
     async saveOrgSettings(ctx, { settings }) {
       await need(ctx, 'siteAdmin', 'Only Jira administrators and app managers choose who has access.');
-      const ids = v => (Array.isArray(v) ? v : []).map(x => text(x, 128)).filter(Boolean).slice(0, 200);
-      // Strict, unlike the lists above: a typo here could silently give or take away full rights.
-      const strict = (v, ok, msg) => { if (v == null) return []; if (!Array.isArray(v) || v.length > 50 || !v.every(x => typeof x === 'string' && ok.test(x.trim()))) throw new UserError(msg); return [...new Set(v.map(x => x.trim()))]; };
-      const next = { managers: ids(settings?.managers), finance: ids(settings?.finance), portfolio: ids(settings?.portfolio),
-        appManagers: strict(settings?.appManagers, /^[\w:-]{1,128}$/, 'App managers are up to 50 Jira account ids.'),
-        appManagerGroups: strict(settings?.appManagerGroups, /^[^\u0000-\u001f]{1,255}$/, 'App manager groups are up to 50 Jira group names.') };
+      // Strict: a name or email typed instead of an account id would match nobody and silently keep someone out.
+      const strict = (v, ok, msg, max = 50) => { if (v == null) return []; if (!Array.isArray(v) || v.length > max || !v.every(x => typeof x === 'string' && ok.test(x.trim()))) throw new UserError(msg); return [...new Set(v.map(x => x.trim()))]; };
+      const people = (k, label, max = 200) => strict(settings?.[k], /^[\w:-]{1,128}$/, label + ' are up to ' + max + ' Jira account ids.', max);
+      const groups = (k, label) => strict(settings?.[k], /^[^\u0000-\u001f]{1,255}$/, label + ' are up to 50 Jira group names.');
+      const next = { managers: people('managers', 'Resource managers'), finance: people('finance', 'Finance viewers'), portfolio: people('portfolio', 'Portfolio managers'),
+        appManagers: people('appManagers', 'App managers', 50), appManagerGroups: groups('appManagerGroups', 'App manager groups'),
+        managerGroups: groups('managerGroups', 'Resource manager groups'), financeGroups: groups('financeGroups', 'Finance viewer groups'), portfolioGroups: groups('portfolioGroups', 'Portfolio manager groups') };
+      const ids = [...new Set(['managers', 'finance', 'portfolio', 'appManagers'].flatMap(k => next[k]))], known = ids.length ? await jira.userNames(ids) : {};
+      const unknown = ids.filter(id => !known[id]);
+      if (unknown.length) throw new UserError('Not Jira users, remove them: ' + unknown.join(', ') + '.');
       await store.set('org:settings', next);
       return { settings: next };
     },

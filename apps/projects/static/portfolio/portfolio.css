@@ -19,3 +19,7 @@ main{flex:1;min-height:0}
 .data td:not(.l){white-space:nowrap}
 .heat-wrap{margin:0 0 16px}
 .panel-grid>div{overflow-x:auto}
+.access{border-top:1px solid var(--line);padding:10px 0}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.chip{background:#eef4ee;border-radius:12px;padding:2px 4px 2px 10px}
+.chip.bad{background:#f8e3d9}

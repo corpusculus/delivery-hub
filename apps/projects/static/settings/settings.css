@@ -14,3 +14,6 @@ textarea{width:100%;min-height:90px;font-family:var(--mono);font-size:12px}
 /* Save stays in reach on a long form. */
 .actions{display:flex;gap:8px;justify-content:flex-end;position:sticky;bottom:0;background:#f3f5f1e6;backdrop-filter:blur(4px);padding:10px 0;border-top:1px solid var(--line)}
 .notice{padding:8px 12px;background:#f8e3d9;border-radius:4px}
+.more{background:#fff;border:1px solid var(--line);border-radius:10px;margin:16px 0;padding:12px 18px;box-shadow:var(--shadow)}
+.more summary{cursor:pointer;font-weight:600;font-size:15px}
+.more[open] summary{margin-bottom:8px}

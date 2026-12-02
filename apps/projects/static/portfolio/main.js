@@ -77,7 +77,8 @@ function overview(el) {
     roadmap() +
     '<table class="data"><tr><th class="l">Project</th><th class="l">Health</th><th>Start</th><th>Finish</th><th>vs baseline</th><th>Done</th><th title="% complete ÷ % of time elapsed">Progress index</th><th class="l">Next milestone</th><th>High risks</th>' + (P.roles.seeCosts ? '<th>Budget</th><th>Planned cost</th>' : '') + '<th>Priority</th><th>Score</th></tr>' +
     groups.map(g => { const members = ps.filter(p => g.projects.includes(p.id)); return members.length ? '<tr class="group-row"><td class="l" colspan="13">' + esc(g.name) + (g.parent ? ' <span class="muted">in ' + esc(P.portfolio.nodes.find(n => n.id === g.parent)?.name ?? '') + '</span>' : '') + '</td></tr>' + members.map(row).join('') : ''; }).join('') + '</table>' +
-    '<p class="muted">Health follows each project\'s rules (overdue work, negative slack, late milestones, high risks). Progress index below 1 means less done than time used.</p>';
+    '<p class="muted">Health follows each project\'s rules (overdue work, negative slack, late milestones, high risks). Progress index below 1 means less done than time used. ' +
+    (P.roles.seeCosts ? 'Labor cost is planned hours × the rates in the resource directory: people without a rate there count no labor cost.' : 'Budget and cost are shown to finance viewers, resource managers and Jira admins; a Jira admin adds people under Resource directory → Access.') + '</p>';
 }
 
 // ---------------------------------------------------------------- timeline and milestones
@@ -289,7 +290,21 @@ function scenarios(el) {
 
 // ---------------------------------------------------------------- directory, portfolio structure, access
 
+/** Access roles: people key, groups key, title, what it allows. */
+const ACCESS = [['finance', 'financeGroups', 'Finance viewers', 'see rates, budgets and costs'], ['managers', 'managerGroups', 'Resource managers', 'change the resource directory, decide bookings, see costs'],
+  ['portfolio', 'portfolioGroups', 'Portfolio managers', 'edit the portfolio'], ['appManagers', 'appManagerGroups', 'App managers', 'a Jira admin\'s rights in this app, and admin of every project\'s planner settings']];
+/** A Jira user found by `query`: the only match, or the one picked in a dialog; null when none or cancelled. */
+async function pickUser(query, skip = () => false) {
+  const users = (await call('searchUsers', { query })).users.filter(u => !skip(u.accountId));
+  if (!users.length) { toast('No Jira user matches "' + query + '".'); return null; }
+  if (users.length === 1) return users[0];
+  const c = await dialog('Choose a Jira user', '<label>User <select id="userPick">' + options(users.map(u => [u.accountId, u.name])) + '</select></label>', [['cancel', 'Cancel'], ['ok', 'Choose', true]]);
+  return c === 'ok' ? users.find(x => x.accountId === $('userPick').value) : null;
+}
+
 function admin(el) {
+  // Unsaved access edits survive redraws until Save.
+  const access = (P.ui.access ??= P.org.settings ? Object.fromEntries(ACCESS.flatMap(([k, g]) => [[k, [...(P.org.settings[k] ?? [])]], [g, [...(P.org.settings[g] ?? [])]]])) : null);
   const dir = P.org.resources, can = P.roles.manageResources, canPf = P.roles.managePortfolio, nodes = P.portfolio.nodes, list = s => (s ?? []).join(', ');
   const acts = (attr, i, remove) => '<td><button class="link" data-' + attr + '="' + i + '">Edit</button>' + (remove ? ' <button class="link" data-rm="' + i + '">Remove</button>' : '') + '</td>';
   const keyOf = id => { const p = P.all.find(x => x.id === id); return p ? p.key : id; };
@@ -302,7 +317,12 @@ function admin(el) {
     '<div class="panel-grid"><div><h3>Portfolio structure</h3>' + (nodes.length ? '<table class="data"><tr><th class="l">Name</th><th class="l">Kind</th><th class="l">Part of</th><th>Priority</th><th class="l">Projects</th>' + (canPf ? '<th></th>' : '') + '</tr>' + nodes.map((n, i) => '<tr><td class="l">' + esc(n.name) + '</td><td class="l">' + esc(n.kind) + '</td><td class="l">' + esc(nodes.find(x => x.id === n.parent)?.name ?? '—') + '</td><td>' + n.priority + '</td>' +
       '<td class="l">' + esc(n.projects.map(keyOf).join(', ')) + '</td>' + (canPf ? acts('n', i) : '') + '</tr>').join('') + '</table>' : '<p class="muted">No portfolio or program yet.</p>') +
     (canPf ? '<div class="row-actions"><button id="nodeAdd">Add portfolio or program</button></div>' : '') + '</div>' +
-    (P.org.settings ? '<div class="stack"><h3>Access (Jira administrators and app managers)</h3><p class="muted">Account ids, comma separated. Jira admins and app managers always have every right.</p><label>App managers (a Jira admin\'s rights in this app, and admin of every project\'s planner settings) <input id="acApp" value="' + esc(list(P.org.settings.appManagers)) + '"></label><label>App manager groups (Jira group names) <input id="acAppG" value="' + esc(list(P.org.settings.appManagerGroups)) + '"></label><label>Resource managers <input id="acMgr" value="' + esc(list(P.org.settings.managers)) + '"></label><label>Finance viewers (see rates and costs) <input id="acFin" value="' + esc(list(P.org.settings.finance)) + '"></label><label>Portfolio managers <input id="acPf" value="' + esc(list(P.org.settings.portfolio)) + '"></label><div class="row-actions"><button id="acSave" class="primary">Save access</button></div></div>' : '') + '</div>';
+    (P.org.settings ? '<div class="stack"><h3>Access (Jira administrators and app managers)</h3><p class="muted">Jira admins and app managers always have every right. Add people by name, or Jira groups.</p>' +
+      ACCESS.map(([k, g, title, what]) => '<div class="access"><b>' + title + '</b> <small class="muted">' + what + '</small><div class="chips">' +
+        (access[k].map(id => '<span class="chip' + (P.org.names?.[id] ? '' : ' bad') + '">' + esc(P.org.names?.[id] ?? id + ' (not a Jira user)') + ' <button class="link" data-acrm="' + k + '" data-id="' + esc(id) + '" aria-label="Remove ' + esc(P.org.names?.[id] ?? id) + '">×</button></span>').join('') || '<span class="muted">nobody</span>') + '</div>' +
+        '<div class="row-actions"><input id="acQ-' + k + '" placeholder="Name or email…" aria-label="Find a person for ' + title + '"><button data-acadd="' + k + '">Add person</button></div>' +
+        '<label>Jira groups (comma separated) <input id="acG-' + k + '" value="' + esc(list(access[g])) + '"></label></div>').join('') +
+      '<div class="row-actions"><button id="acSave" class="primary">Save access</button></div></div>' : '') + '</div>';
 
   // Each edit is one dialog and saves at once, so nothing waits on a page-level Save.
   const saveDir = async list2 => { try { const r = await call('saveResources', { resources: list2, rev: P.org.resourcesRev }); Object.assign(P.org, { resources: r.resources, resourcesRev: r.resourcesRev }); toast('Directory saved.'); draw(); } catch (e) { toast(e.message, 'error'); } };
@@ -327,12 +347,8 @@ function admin(el) {
   if (can) {
     el.querySelector('#genAdd').onclick = () => editRes(-1);
     el.querySelector('#userAdd').onclick = async () => {
-      const { users } = await call('searchUsers', { query: $('userQ').value });
-      const fresh = users.filter(u => !dir.some(r => r.id === u.accountId));
-      if (!fresh.length) return toast('No new Jira user matches.');
-      const c = await dialog('Add a Jira user', '<label>User <select id="userPick">' + options(fresh.map(u => [u.accountId, u.name])) + '</select></label>', [['cancel', 'Cancel'], ['ok', 'Add', true]]);
-      if (c !== 'ok') return;
-      const u = fresh.find(x => x.accountId === $('userPick').value);
+      const u = await pickUser($('userQ').value, id => dir.some(r => r.id === id));
+      if (!u) return;
       saveDir([...dir, { id: u.accountId, accountId: u.accountId, name: u.name, generic: false, role: '', team: '', units: 100, skills: [], rates: [], absences: [], billable: true }]);
     };
   }
@@ -349,9 +365,16 @@ function admin(el) {
   };
   el.querySelectorAll('[data-n]').forEach(b => (b.onclick = () => editNode(Number(b.dataset.n))));
   if (el.querySelector('#nodeAdd')) el.querySelector('#nodeAdd').onclick = () => editNode(-1);
+  const keepGroups = () => { for (const [k, g] of ACCESS) access[g] = $('acG-' + k).value.split(',').map(s => s.trim()).filter(Boolean); };
+  el.querySelectorAll('[data-acrm]').forEach(b => (b.onclick = () => { keepGroups(); access[b.dataset.acrm] = access[b.dataset.acrm].filter(id => id !== b.dataset.id); draw(); }));
+  el.querySelectorAll('[data-acadd]').forEach(b => (b.onclick = async () => {
+    const k = b.dataset.acadd, u = await pickUser($('acQ-' + k).value, id => access[k].includes(id));
+    if (!u) return;
+    keepGroups(); access[k].push(u.accountId); P.org.names = { ...P.org.names, [u.accountId]: u.name }; draw();
+  }));
   if (el.querySelector('#acSave')) el.querySelector('#acSave').onclick = async () => {
-    const ids = id => $(id).value.split(',').map(s => s.trim()).filter(Boolean);
-    try { P.org.settings = (await call('saveOrgSettings', { settings: { managers: ids('acMgr'), finance: ids('acFin'), portfolio: ids('acPf'), appManagers: ids('acApp'), appManagerGroups: ids('acAppG') } })).settings; toast('Access saved.'); } catch (e) { toast(e.message, 'error'); }
+    keepGroups();
+    try { P.org.settings = (await call('saveOrgSettings', { settings: access })).settings; P.ui.access = null; toast('Access saved. People get their new rights when they reload.'); draw(); } catch (e) { toast(e.message, 'error'); }
   };
 }
 

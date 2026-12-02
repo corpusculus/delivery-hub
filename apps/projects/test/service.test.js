@@ -416,15 +416,15 @@ describe('phase 2 backend', () => {
   });
   it('gives app managers, by account id or Jira group, a Jira admin\'s rights and every project\'s settings; others get nothing new', async () => {
     const { service, ctx, data } = setup(), nobody = { ...ctx, canAdmin: async () => false, isSiteAdmin: async () => false, groups: async () => ['staff'] };
-    const byId = { ...nobody, accountId: 'mgr' }, byGroup = { ...nobody, accountId: 'g1', groups: async () => ['staff', 'pmo'] };
-    const access = { managers: [], finance: [], portfolio: [], appManagers: ['mgr'], appManagerGroups: ['pmo'] };
+    const byId = { ...nobody, accountId: 'u5' }, byGroup = { ...nobody, accountId: 'g1', groups: async () => ['staff', 'pmo'] };
+    const access = { managers: [], finance: [], portfolio: [], appManagers: ['u5'], appManagerGroups: ['pmo'] };
     expect(await service.handle('saveOrgSettings', nobody, { settings: access })).toMatchObject({ error: expect.stringMatching(/administrators and app managers/) });
-    expect(await service.handle('saveOrgSettings', ctx, { settings: { appManagers: 'mgr' } })).toMatchObject({ error: expect.stringMatching(/account ids/) });
+    expect(await service.handle('saveOrgSettings', ctx, { settings: { appManagers: 'u5' } })).toMatchObject({ error: expect.stringMatching(/account ids/) });
     expect(await service.handle('saveOrgSettings', ctx, { settings: { appManagers: Array.from({ length: 51 }, (_, i) => 'u' + i) } })).toMatchObject({ error: expect.stringMatching(/up to 50/) });
     expect(await service.handle('saveOrgSettings', ctx, { settings: { appManagers: ['<b>'] } })).toMatchObject({ error: expect.stringMatching(/account ids/) });
     expect(await service.handle('saveOrgSettings', ctx, { settings: { appManagerGroups: [' ', 'x'.repeat(256)] } })).toMatchObject({ error: expect.stringMatching(/group names/) });
     expect(await service.handle('saveOrgSettings', ctx, { settings: { appManagerGroups: [7] } })).toMatchObject({ error: expect.stringMatching(/group names/) });
-    expect((await service.handle('saveOrgSettings', ctx, { settings: access })).settings).toMatchObject({ appManagers: ['mgr'], appManagerGroups: ['pmo'] });
+    expect((await service.handle('saveOrgSettings', ctx, { settings: access })).settings).toMatchObject({ appManagers: ['u5'], appManagerGroups: ['pmo'] });
     for (const who of [byId, byGroup]) {
       expect((await service.handle('getOrg', who, {})).roles).toMatchObject({ siteAdmin: true, manageResources: true, seeCosts: true, managePortfolio: true });
       expect((await service.handle('saveSettings', who, { settings: { showPage: true } })).settings.showPage).toBe(true);
@@ -436,6 +436,15 @@ describe('phase 2 backend', () => {
     // A manager edits the managers list itself, and one taken off it loses the rights.
     expect((await service.handle('saveOrgSettings', byGroup, { settings: { ...access, appManagers: [] } })).settings.appManagers).toEqual([]);
     expect(await service.handle('saveSettings', byId, { settings: { showPage: false } })).toMatchObject({ error: expect.stringMatching(/administrators/) });
+  });
+  it('takes access lists as Jira people or groups: names and unknown ids are refused, names come back for display', async () => {
+    const { service, ctx } = setup(), user = { ...ctx, accountId: 'u3', isSiteAdmin: async () => false, groups: async () => ['finance-team'] };
+    expect(await service.handle('saveOrgSettings', ctx, { settings: { finance: ['Ana Horvat'] } })).toMatchObject({ error: expect.stringMatching(/Finance viewers are up to 200 Jira account ids/) });
+    expect(await service.handle('saveOrgSettings', ctx, { settings: { finance: ['u2', 'u404'] } })).toMatchObject({ error: 'Not Jira users, remove them: u404.' });
+    expect((await service.handle('getOrg', user, {})).roles.seeCosts).toBe(false);
+    await service.handle('saveOrgSettings', ctx, { settings: { finance: ['u2'], financeGroups: ['finance-team'] } });
+    expect((await service.handle('getOrg', user, {})).roles).toMatchObject({ seeCosts: true, manageResources: false });
+    expect((await service.handle('getOrg', ctx, {})).names).toEqual({ u2: 'Marko Babić' });
   });
   it('asks Jira once per call, and not at all for groups while no group is listed', async () => {
     const { service, ctx, store } = setup(), groups = vi.fn(async () => []), isSiteAdmin = vi.fn(async () => false);

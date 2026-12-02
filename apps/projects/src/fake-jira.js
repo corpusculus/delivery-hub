@@ -95,6 +95,7 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
       (byId(id).comments ??= []).push({ id: String(data.next++), author: { displayName: 'You' }, created: new Date().toISOString(), body: structuredClone(body) });
       changed();
     },
+    userNames: async ids => Object.fromEntries(DEMO_USERS.filter(u => ids.includes(u.accountId)).map(u => [u.accountId, u.displayName])),
     assignableUsers: async () => structuredClone(DEMO_USERS.map(u => ({ ...u, active: true }))),
     users: async query => DEMO_USERS.filter(u => u.displayName.toLowerCase().includes(String(query).toLowerCase())),
     projects: async (query = '') => projects.filter(p => (p.name + p.key).toLowerCase().includes(query.toLowerCase())),

@@ -668,7 +668,7 @@ export function createService({ store, jira, appJira = jira }) {
     try {
       // App managers count as Jira admins and as admins of every project. Each lookup runs at most once per call.
       const once = fn => { let p; return () => (p ??= fn()); }, manager = once(() => org.isAppManager(ctx)), projectAdmin = once(ctx.canAdmin), siteAdmin = once(ctx.isSiteAdmin);
-      ctx = { ...ctx, projectAdmin, canAdmin: once(async () => (await projectAdmin()) || manager()), isSiteAdmin: once(async () => (await siteAdmin()) || manager()) };
+      ctx = { ...ctx, projectAdmin, canAdmin: once(async () => (await projectAdmin()) || manager()), isSiteAdmin: once(async () => (await siteAdmin()) || manager()), ...(ctx.groups ? { groups: once(ctx.groups) } : {}) };
       if (Object.hasOwn(org.api, name)) return await org.api[name](ctx, payload);
       if (name === 'getProjectsData') return await getProjectsData(ctx, payload);
       if (!Object.hasOwn(api, name)) throw new UserError('Unknown request.');

@@ -99,6 +99,15 @@ function makeJira(as = () => api.asUser()) {
     addWorklog: (id, body) => request(route`/rest/api/3/issue/${id}/worklog?notifyUsers=false&adjustEstimate=leave`, send('POST', body)),
     updateWorklog: (id, wid, body) => request(route`/rest/api/3/issue/${id}/worklog/${wid}?notifyUsers=false&adjustEstimate=leave`, send('PUT', body)),
     users: query => request(route`/rest/api/3/user/search?query=${query}&maxResults=20`),
+    /** Display names of these accounts: { accountId: name }. Ids Jira does not know are left out. */
+    async userNames(ids) {
+      const out = {};
+      for (let i = 0; i < ids.length; i += 100) {
+        const query = new URLSearchParams([['maxResults', '100'], ...ids.slice(i, i + 100).map(id => ['accountId', id])]);
+        for (const u of (await request(route`/rest/api/3/user/bulk?${query}`))?.values ?? []) out[u.accountId] = u.displayName;
+      }
+      return out;
+    },
     /** People who can be assigned issues in the project (at most 5,000). */
     async assignableUsers(projectId) {
       const out = [];
