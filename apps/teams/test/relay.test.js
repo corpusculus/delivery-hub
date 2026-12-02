@@ -182,6 +182,9 @@ describe('jira mapping', () => {
     const { tasks, unmapped } = mapIssues([issue('1', { issuetype: { name: 'Installer' } }), issue('2', { issuetype: { name: 'Task' }, components: [{ name: 'Integration' }], [f]: { value: 'Installation' } })], s, [], TODAY);
     expect(tasks.map(t => [t.id, t.type])).toEqual([['jira-2', 0]]);
     expect(unmapped).toEqual([]); // the installer record is not "Needs mapping" noise
+    // History types finished issues as planning does: the fallback type, and ignored work types left out.
+    const done = (id, name) => issue(id, { issuetype: { name }, timespent: 3600, resolutiondate: '2026-11-01T10:00:00.000+0000' });
+    expect(historyFromIssues([done('3', 'Installer'), done('4', 'Bug')], { ...s, types: [...s.types, live().types.at(-1)] }).map(h => [h.id, h.type])).toEqual([['jira-4', 2]]);
     expect(() => validateSettings({ ...s, types: [{ ...s.types[0], field: 'summary' }] })).toThrow(/choose a Jira field/);
   });
 

@@ -112,8 +112,9 @@ export function mapIssues(issues, settings, completed, todayIso) {
 export function historyFromIssues(issues, settings) {
   const out = [];
   for (const { p, issue } of issues) {
-    const f = issue.fields || {}, type = matchType(f, settings.types);
-    if (type < 0 || !(f.timespent > 0) || !f.resolutiondate) continue;
+    // Typed as planning types them, so history counts for the tasks it estimates.
+    const f = issue.fields || {}, matched = matchType(f, settings.types), type = matched >= 0 ? matched : fallbackType(settings.types);
+    if (type < 0 || ignored(settings, f.issuetype?.name) || !(f.timespent > 0) || !f.resolutiondate) continue;
     const s = systemOf(f, type, settings);
     out.push({ id: 'jira-' + issue.id, type, p, s, hours: f.timespent / 3600, mult: multiplier(settings, p, s, issueFactors(settings, f)).value, at: f.resolutiondate.slice(0, 10), source: 'jira' });
   }
