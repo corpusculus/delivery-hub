@@ -291,7 +291,7 @@ describe('settings and baselines', () => {
     expect(res.plan.tasks.length).toBeGreaterThan(0);
   });
   it('keeps baseline costs only from and for callers who may see costs, and never the work', async () => {
-    const { service, ctx, store } = setup(), user = { ...ctx, accountId: 'pm', isSiteAdmin: async () => false }, rows = [['10101', '2026-12-01', '2026-12-02', 480, 640, 480]];
+    const { service, ctx, store } = setup(), user = { ...ctx, accountId: 'pm', isSiteAdmin: async () => false, canAdmin: async () => false }, rows = [['10101', '2026-12-01', '2026-12-02', 480, 640, 480]];
     const { baseline: mine } = await service.handle('saveBaseline', ctx, { name: 'Finance', rows });
     expect(await store.get('p:' + DEMO_PROJECT + ':baseline:' + mine.id + ':0')).toEqual([rows[0].slice(0, 5)]);
     expect((await service.handle('getBaseline', ctx, { id: mine.id })).rows).toEqual([rows[0].slice(0, 5)]);
@@ -459,7 +459,7 @@ describe('phase 2 backend', () => {
     expect(await service.handle('saveSettings', byId, { settings: { showPage: false } })).toMatchObject({ error: expect.stringMatching(/administrators/) });
   });
   it('takes access lists as Jira people or groups: names and unknown ids are refused, names come back for display', async () => {
-    const { service, ctx } = setup(), user = { ...ctx, accountId: 'u3', isSiteAdmin: async () => false, groups: async () => ['finance-team'] };
+    const { service, ctx } = setup(), user = { ...ctx, accountId: 'u3', isSiteAdmin: async () => false, canAdmin: async () => false, groups: async () => ['finance-team'] };
     expect(await service.handle('saveOrgSettings', ctx, { settings: { finance: ['Ana Horvat'] } })).toMatchObject({ error: expect.stringMatching(/Finance viewers are up to 200 Jira account ids/) });
     expect(await service.handle('saveOrgSettings', ctx, { settings: { finance: ['u2', 'u404'] } })).toMatchObject({ error: 'Not Jira users, remove them: u404.' });
     expect((await service.handle('getOrg', user, {})).roles.seeCosts).toBe(false);
@@ -497,6 +497,18 @@ describe('phase 2 backend', () => {
     jira.setProjectProperty = set;
     expect((await call('savePortfolio', { portfolio: { rev: 1, nodes } })).warning).toBeUndefined();
     expect(await store.get('org:available-projects')).toEqual([DEMO_PROJECT]);
+  });
+  it('lets a Jira project\'s admins see its costs, with the rates of the people planned in it only', async () => {
+    const { call, service, ctx } = setup(), { demoOrg } = await import('../src/demo.js'), org = demoOrg();
+    await call('saveResources', { resources: org.resources, rev: 0 });
+    const projectAdmin = { ...ctx, accountId: 'pa', isSiteAdmin: async () => false, canAdmin: async () => true }, member = { ...projectAdmin, canAdmin: async () => false };
+    const res = await service.handle('getPlan', projectAdmin, {}), used = new Set(res.plan.tasks.flatMap(t => (t.assignments ?? []).map(a => a.resource)));
+    expect(res.roles).toMatchObject({ seeCosts: true, costScope: 'project', manageResources: false });
+    expect(res.resources.filter(r => used.has(r.id)).every(r => r.rates.length)).toBe(true);
+    expect(res.resources.filter(r => !used.has(r.id) && r.rates.length)).toEqual([]);
+    expect((await service.handle('getPlan', member, {})).roles.seeCosts).toBe(false);
+    // On the portfolio page (no project) the same person sees no costs.
+    expect((await service.handle('getOrg', { ...projectAdmin, projectId: undefined }, {})).roles.seeCosts).toBe(false);
   });
   it('asks Jira once per call, and not at all for groups while no group is listed', async () => {
     const { service, ctx, store } = setup(), groups = vi.fn(async () => []), isSiteAdmin = vi.fn(async () => false);

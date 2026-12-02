@@ -100,7 +100,7 @@ Every Jira read and write runs as the signed-in user, so Jira's permissions and 
 | Require approval for plan changes | Project setting: other users' saves become change requests |
 | Request a booking (a share of someone's time), withdraw your own | Anyone who can open a plan |
 | Resource directory, approve or reject bookings (with a warning when the person is already taken elsewhere) | Resource managers (and Jira admins) |
-| See rates and costs | Finance viewers and resource managers |
+| See rates and costs | A Jira project's admins, in that project's plan (rates of the people planned in it only); finance viewers and resource managers everywhere |
 | Edit the portfolio | Portfolio managers |
 
 Jira admins and app managers set these roles on the portfolio page (Directory & access → Access): people by name, or Jira groups.

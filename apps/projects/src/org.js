@@ -60,8 +60,10 @@ export function createOrg({ store, jira, setAvailable = async () => {} }) {
     // Each role is people (account ids) or Jira groups; the caller's groups are read only when some role lists one.
     const anyGroup = [s.managerGroups, s.financeGroups, s.portfolioGroups].some(g => g?.length), mine = anyGroup && ctx.groups ? await ctx.groups() : [];
     const has = (ids, groups) => (ids ?? []).includes(me) || (groups ?? []).some(g => mine.includes(g));
-    const manage = admin || has(s.managers, s.managerGroups);
-    return { siteAdmin: admin, manageResources: manage, seeCosts: manage || has(s.finance, s.financeGroups), managePortfolio: admin || has(s.portfolio, s.portfolioGroups) };
+    const manage = admin || has(s.managers, s.managerGroups), siteCosts = manage || has(s.finance, s.financeGroups);
+    // A Jira project's admins see that project's costs, with the rates of the people planned in it only (costScope: 'project').
+    const projectCosts = !siteCosts && !!ctx.projectId && !!ctx.canAdmin && (await ctx.canAdmin());
+    return { siteAdmin: admin, manageResources: manage, seeCosts: siteCosts || projectCosts, ...(projectCosts ? { costScope: 'project' } : {}), managePortfolio: admin || has(s.portfolio, s.portfolioGroups) };
   };
   const need = async (ctx, what, msg) => { if (!(await roles(ctx))[what]) throw new UserError(msg); };
   /**
@@ -89,10 +91,11 @@ export function createOrg({ store, jira, setAvailable = async () => {} }) {
     return (s.appManagers ?? []).includes(ctx.accountId) || (groups.length > 0 && !!ctx.groups && (await ctx.groups()).some(g => groups.includes(g)));
   };
 
-  /** The directory as this caller may see it: rates only for resource managers and finance viewers. */
-  async function directory(ctx) {
+  /** The directory as this caller may see it: rates for those who see costs; a project's admin only those of `used` (resource ids planned in the project). */
+  async function directory(ctx, used = null) {
     const [r, resources, meta] = await Promise.all([roles(ctx), L.get('org:resources'), store.get('org:resources')]);
-    return { resources: r.seeCosts ? resources : resources.map(x => ({ ...x, rates: [] })), resourcesRev: meta?.rev ?? 0, roles: r };
+    const rated = x => r.seeCosts && (!r.costScope || !!used?.has(x.id));
+    return { resources: resources.map(x => (rated(x) ? x : { ...x, rates: [] })), resourcesRev: meta?.rev ?? 0, roles: r };
   }
 
   const api = {

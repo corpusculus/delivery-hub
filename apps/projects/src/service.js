@@ -187,7 +187,7 @@ export function createService({ store, jira, appJira = jira }) {
       // Read by id, 100 at a time: issues the user may not see are left out, where a search naming them would fail as a whole.
       for (let i = 0; i < extIds.length; i += 100) extIssues.push(...(await jira.issuesById(extIds.slice(i, i + 100), ['summary', 'status', 'duedate', ...(settings.startField ? [settings.startField] : [])])));
       const externals = extIssues.map(i => toExternal(i, settings, cal)), seen = new Set(externals.map(t => t.id));
-      const [scenarios, sharedViews, directory, people, importPeople] = await Promise.all([store.get(key(ctx, 'scenarios')), store.get(key(ctx, 'views')), org.directory(ctx), projectPeople(ctx), store.get(key(ctx, 'import-people'))]);
+      const [scenarios, sharedViews, directory, people, importPeople] = await Promise.all([store.get(key(ctx, 'scenarios')), store.get(key(ctx, 'views')), org.directory(ctx, new Set(tasks.flatMap(t => (t.assignments ?? []).map(a => a.resource)))), projectPeople(ctx), store.get(key(ctx, 'import-people'))]);
       return { rev, settings, people, importPeople: importPeople ?? {}, plan: { projectStart: settings.projectStart, calendar: settings.calendar, scheduleFrom: settings.scheduleFrom, projectFinish: settings.projectFinish, tasks: [...tasks, ...externals], links: [...links, ...ext.filter(l => seen.has(l.from))] },
         raid: toRaid(issues), baselines: baselines ?? [], view: view ?? null, sharedViews: sharedViews ?? [], scenarios: scenarios ?? [], ...directory, canAdmin, truncated };
     },

@@ -138,7 +138,7 @@ function overbooked(over, load, app) {
 // ---------------------------------------------------------------- costs
 
 async function costs(el, app) {
-  if (!app.roles().seeCosts) { el.innerHTML = '<div class="section"><p>Costs and rates are visible to resource managers and finance viewers (set by a Jira admin on the portfolio page).</p></div>'; return; }
+  if (!app.roles().seeCosts) { el.innerHTML = '<div class="section"><p>Costs are visible to this Jira project\'s administrators, and to finance viewers and resource managers (set by a Jira admin on the portfolio page).</p></div>'; return; }
   el.innerHTML = '<div class="section"><p class="muted">Loading time logged in Jira…</p></div>';
   const p = app.plan(), r = app.result(), dir = app.resources(), actuals = await app.actuals();
   const c = taskCosts(p, r, dir), act = actualCosts(p, actuals, dir), base = app.baseline();
