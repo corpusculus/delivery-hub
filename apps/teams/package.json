@@ -10,7 +10,8 @@
     "lint": "npm run build && forge lint",
     "deploy": "npm run build && forge deploy -e development",
     "deploy:prod": "npm test && npm run build && forge deploy -e production",
-    "setup": "node scripts/setup.mjs"
+    "setup": "node scripts/setup.mjs",
+    "prepare-jira": "node scripts/prepare-jira.mjs"
   },
   "dependencies": {
     "@forge/api": "^8.5.1",

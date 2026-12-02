@@ -68,6 +68,10 @@ A sandbox or test site is a good first stop.
 
 ## First-time setup (5 minutes)
 
+Optional, before you connect a Jira project: check it is ready. In this folder, with a Jira admin's login set as `JIRA_CLOUD_URL`, `JIRA_CLOUD_EMAIL` and `JIRA_CLOUD_TOKEN`, run
+`npm run prepare-jira -- ABC` (your project keys). It lists what is missing: time tracking, the Team date field (step 7), the fields on the project's screens, the permissions people need, and whether the app's 5-minute refresh can read the project.
+Add `--fix` to turn on time tracking, create the Team date field and put the fields on the screens; it never changes permissions, and can only check team-managed projects.
+
 1. Jira settings → Apps → **Delivery Hub Teams settings** → *Switch to live Jira data*.
 2. **People:** add the team (search by name, or, once a project is connected, *Add people from your Jira projects* to add everyone assigned there in one go) and set each person's role. Skills are optional: work nobody on a project has the skill for goes to its lead and backup.
 3. **Projects:** connect one pilot project; choose its lead, backup and project managers (people whose role is Project manager).
