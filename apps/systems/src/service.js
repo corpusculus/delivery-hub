@@ -114,7 +114,7 @@ export function createService({ store, jira }) {
     const report = readReport(input.csv, profile, settings.products, input.system ? systemName(input.system) : '');
     if (!report.systems.length) fail('The file has no servers. Check the profile\'s header row and columns.');
     // A renamed product in the reporting tool would otherwise clear every version.
-    if (report.droppedCount && !report.systems.some(s => s.servers.some(v => Object.keys(v.products).length))) fail('No software in the file matches a tracked product. Check the match names of the tracked products.');
+    if (!report.systems.some(s => s.servers.some(v => Object.keys(v.products).length))) fail('No tracked software with a version in the file. Check the match names of the tracked products and the Version column.');
     if (report.systems.length > SYSTEMS_PER_FILE) fail('The file names ' + report.systems.length + ' systems; at most ' + SYSTEMS_PER_FILE + ' are read at once.');
     const stored = await systemsOf();
     const systems = await Promise.all(report.systems.map(async s => {

@@ -387,7 +387,15 @@ describe('service', () => {
   it('refuses a report with no servers instead of wiping the system', async () => {
     const { call } = await setup({ groups: ['editors'] });
     expect((await call('previewImport', { csv: 'Server,Product,Version\n', system: 'Alpha' })).error).toMatch(/no servers/);
-    expect((await call('previewImport', { csv: 'Server,Product,Version\nSRV-1,Component A renamed,4.2\n', system: 'Alpha' })).error).toMatch(/No software in the file matches a tracked product/);
+    expect((await call('previewImport', { csv: 'Server,Product,Version\nSRV-1,Component A renamed,4.2\n', system: 'Alpha' })).error).toMatch(/No tracked software with a version/);
+  });
+
+  it('refuses a report whose Version cells are blank instead of clearing every version', async () => {
+    const { call, store } = await setup({ groups: ['editors'] });
+    await call('importReport', { csv: CSV1, system: 'Alpha', create: ['Alpha'], base: {} });
+    const before = await store.get('system:alpha');
+    expect((await call('importReport', { csv: 'Server,Product,Version\nSRV-1,Component A,\nSRV-2,Component B,\n', system: 'Alpha', base: { Alpha: 1 } })).error).toMatch(/No tracked software with a version/);
+    expect(await store.get('system:alpha')).toEqual(before);
   });
 });
 
