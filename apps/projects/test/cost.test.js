@@ -54,7 +54,7 @@ describe('earned value', () => {
   ]);
   const er = schedule(ev), costs = taskCosts(ev, er, [boss]);
   const baseline = new Map([['a', ['a', MON, '2026-12-11', 10 * D, 8000, 10 * D]], ['b', ['b', MON, '2026-12-11', 10 * D, 2000, 0]]]);
-  const actual = { byTask: new Map([['a', { minutes: 2400, cost: 4000 }]]) };
+  const actual = { byTask: new Map([['a', { minutes: 2400, cost: 4000 }], ['S', { minutes: 2400, cost: 4000 }], ['project', { minutes: 2400, cost: 4000 }]]) };
 
   it('matches the hand-computed numbers for a leaf', () => {
     expect(costs.get('a').total).toBe(8000);
@@ -68,6 +68,13 @@ describe('earned value', () => {
     expect(byTask.get('S')).toMatchObject({ bac: 10000, pv: 5000, ev: 5200, ac: 5500, spi: 1.04 });
     expect(byTask.get('S').cpi).toBeCloseTo(5200 / 5500);
     expect(project).toEqual(byTask.get('S'));
+  });
+  it('counts time logged on a summary issue or outside the plan in the actual cost, as the monthly chart does', () => {
+    const logs = [{ issueId: 'a', accountId: 'boss', date: '2026-12-01', minutes: 60 }, { issueId: 'S', accountId: 'boss', date: '2026-12-01', minutes: 60 }, { issueId: 'elsewhere', accountId: 'boss', date: '2026-12-01', minutes: 60 }];
+    const act = actualCosts(ev, logs, [boss]), { project } = earnedValue(ev, er, { baseline, costs, actual: act, statusDate: '2026-12-04' });
+    const chart = monthly(ev, er, [boss], { actuals: logs, statusDate: '2026-12-04' }).reduce((s, m) => s + m.actual, 0);
+    expect(project.ac).toBe(chart);
+    expect(project.ac).toBe(act.byTask.get('project').cost + 1500);
   });
   it('falls back to the current plan without a baseline and handles no actuals', () => {
     const { byTask, noBaseline } = earnedValue(ev, er, { costs, statusDate: '2026-12-04' });

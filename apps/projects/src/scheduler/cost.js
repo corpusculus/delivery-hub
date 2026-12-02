@@ -87,10 +87,14 @@ export function earnedValue(plan, result, { baseline, costs, actual, statusDate 
     const work = cal.days(b?.[1] ?? row.startDate, b?.[2] ?? row.finishDate).filter(([, m]) => m > 0).map(([d]) => d);
     const share = work.length ? work.filter(d => d <= statusDate).length / work.length : +((b?.[2] ?? row.finishDate) <= statusDate);
     const fixedToDate = (t.costs ?? []).filter(c => (c.date ?? row.startDate) <= statusDate).reduce((s, c) => s + (c.amount ?? 0), 0);
-    raw.set(t.id, { bac, pv: bac * share, ev: bac * (t.done ? 100 : t.progress ?? 0) / 100, ac: (actual?.byTask.get(t.id)?.cost ?? 0) + fixedToDate });
+    raw.set(t.id, { bac, pv: bac * share, ev: bac * (t.done ? 100 : t.progress ?? 0) / 100, ac: (actual?.byTask.get(t.id)?.cost ?? 0) + fixedToDate, fixed: fixedToDate });
   }
-  const zero = () => ({ bac: 0, pv: 0, ev: 0, ac: 0 }), add = (s, x) => ({ bac: s.bac + x.bac, pv: s.pv + x.pv, ev: s.ev + x.ev, ac: s.ac + x.ac });
+  const zero = () => ({ bac: 0, pv: 0, ev: 0, ac: 0, fixed: 0 }), add = (s, x) => ({ bac: s.bac + x.bac, pv: s.pv + x.pv, ev: s.ev + x.ev, ac: s.ac + x.ac, fixed: s.fixed + x.fixed });
   rollup(live(plan), raw, zero, add);
+  // Summaries and the project take their worklog cost from actualCosts(), which also counts time logged on summary issues and on
+  // issues outside the plan: the same actual cost as the monthly chart.
+  const leafIds = new Set(leaves(plan, result).map(t => t.id));
+  if (actual) for (const [id, m] of raw) if (!leafIds.has(id)) m.ac = (actual.byTask.get(id)?.cost ?? 0) + m.fixed;
   const byTask = new Map([...raw].filter(([id]) => id !== 'project').map(([id, m]) => [id, measures(m)]));
   return { byTask, project: measures(raw.get('project')), noBaseline };
 }
