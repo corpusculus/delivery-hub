@@ -20,8 +20,11 @@ export function durationMinutes(text, dayMinutes = 480) {
 }
 const pt = minutes => 'PT' + Math.floor(minutes / 60) + 'H' + (minutes % 60) + 'M0S';
 
-/** `directory`: the resource directory ([{ id, name }]) that the file's people are matched to by name. */
-export function parseMspdi(xml, { directory = [] } = {}) {
+/**
+ * People become placeholders `file:<name>` (the planner maps them to the Jira project's people before importing); `people` lists their names.
+ * What the plan has no field for (notes, custom fields, actuals, cost, everyone on the task) goes into each task's `description`.
+ */
+export function parseMspdi(xml) {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length || doc.documentElement.localName !== 'Project') throw new Error('This is not a Microsoft Project XML file. In Project, use File → Save As → XML.');
   const kids = (el, name) => [...(el?.children ?? [])].filter(c => c.localName === name);
@@ -61,7 +64,9 @@ export function parseMspdi(xml, { directory = [] } = {}) {
 
   // ---- tasks ----
   const tasks = [], links = [], baseline = [], money = v => Math.round(Number(v || 0)) / 100; // MSPDI keeps currency in hundredths
-  let notes = 0, custom = 0, actuals = 0;
+  // Custom fields by FieldID: the name the project gave them (Alias), else Project's own (Text1...).
+  const fieldName = new Map(kids(kid(root, 'ExtendedAttributes'), 'ExtendedAttribute').map(x => [text(x, 'FieldID'), text(x, 'Alias') || text(x, 'FieldName')]));
+  const details = new Map(), amount = v => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), hours = m => Math.round(m / 6) / 10 + ' h';
   for (const t of kids(kid(root, 'Tasks'), 'Task')) {
     const level = Number(text(t, 'OutlineLevel')), uid = text(t, 'UID');
     if (!uid || level === 0 || text(t, 'IsNull') === '1') continue; // project summary row, blank rows
@@ -86,9 +91,12 @@ export function parseMspdi(xml, { directory = [] } = {}) {
     const b = kids(t, 'Baseline').find(x => (text(x, 'Number') || '0') === '0');
     if (b && text(b, 'Start') && text(b, 'Finish')) baseline.push({ ref: uid, start: text(b, 'Start').slice(0, 10), finish: text(b, 'Finish').slice(0, 10), duration: durationMinutes(text(b, 'Duration'), dayMinutes), cost: money(text(b, 'Cost')) });
     if (kids(t, 'Baseline').some(x => (text(x, 'Number') || '0') !== '0')) skip('baselines 1 to 10: the plan takes the main baseline (Baseline) only');
-    if (text(t, 'Notes')) notes++;
-    if (kids(t, 'ExtendedAttribute').length) custom++;
-    if (durationMinutes(text(t, 'ActualWork'), dayMinutes) > 0 || money(text(t, 'ActualCost')) > 0) actuals++;
+    const lines = kids(t, 'ExtendedAttribute').filter(x => text(x, 'Value')).map(x => (fieldName.get(text(x, 'FieldID')) || 'Custom field ' + text(x, 'FieldID')) + ': ' + text(x, 'Value'));
+    const actualWork = durationMinutes(text(t, 'ActualWork'), dayMinutes), cost = money(text(t, 'Cost')), actualCost = money(text(t, 'ActualCost'));
+    if (actualWork > 0) lines.push('Actual work: ' + hours(actualWork));
+    if (cost > 0) lines.push('Cost: ' + amount(cost));
+    if (actualCost > 0) lines.push('Actual cost: ' + amount(actualCost));
+    details.set(uid, { notes: text(t, 'Notes'), lines, people: [] });
     tasks.push(task);
     for (const p of kids(t, 'PredecessorLink')) {
       const fmt = Number(text(p, 'LagFormat'));
@@ -97,38 +105,37 @@ export function parseMspdi(xml, { directory = [] } = {}) {
       links.push({ from: text(p, 'PredecessorUID'), to: uid, type: MS_LINK[Number(text(p, 'Type') || 1)] ?? 'FS', lag: fmt === 19 || fmt === 20 ? 0 : Math.round(Number(text(p, 'LinkLag') || 0) / 10) });
     }
   }
-  if (notes) skip.n(notes, 'task notes: the plan has no notes field; copy them into the Jira issues after saving');
-  if (custom) skip.n(custom, 'tasks with custom fields: they have no place in the plan');
-  if (actuals) skip.n(actuals, 'tasks with actual work or cost: actuals here come from Jira worklogs (% complete is imported)');
-
-  // ---- resources: people are matched by name to the resource directory; cost and material resources become task costs ----
+  // ---- resources: people stay names (placeholders) for the planner to match; cost and material resources become task costs ----
   const summary = new Set(tasks.filter((t, i) => tasks[i + 1]?.level > t.level).map(t => t.ref)), byRef = new Map(tasks.map(t => [t.ref, t]));
-  const people = new Map(directory.map(r => [String(r.name).trim().toLowerCase(), r.id])), res = new Map();
-  for (const r of kids(kid(root, 'Resources'), 'Resource')) res.set(text(r, 'UID'), { name: text(r, 'Name'), type: text(r, 'Type') || '1', rate: Number(text(r, 'StandardRate')) || 0 });
-  const unmatched = new Map();
-  let rated = 0;
+  const res = new Map(), people = new Set();
+  for (const r of kids(kid(root, 'Resources'), 'Resource')) res.set(text(r, 'UID'), { name: text(r, 'Name').trim() || 'Resource ' + text(r, 'UID'), type: text(r, 'Type') || '1' });
   for (const a of kids(kid(root, 'Assignments'), 'Assignment')) {
     const t = byRef.get(text(a, 'TaskUID')), r = res.get(text(a, 'ResourceUID'));
     if (!t || !r) continue; // the "unassigned" placeholder (-65535) and assignments to rows that were left out
-    if (summary.has(t.ref)) { skip('assignments on summary tasks: a summary gets its work and cost from its subtasks'); continue; }
+    const units = Math.max(0, Math.min(1000, Math.round((Number(text(a, 'Units') || 1)) * 100)));
+    if (r.type === '1') details.get(t.ref).people.push(r.name + ' ' + units + '%');
+    if (summary.has(t.ref)) { skip('assignments on summary tasks: a summary gets its work and cost from its subtasks (its description lists them)'); continue; }
     if (r.type !== '1') { // 0 material, 2 cost
-      (t.costs ??= []).push({ name: r.name || 'Cost', amount: money(text(a, 'Cost')), kind: r.type === '0' ? 'material' : 'fixed' });
+      (t.costs ??= []).push({ name: r.name, amount: money(text(a, 'Cost')), kind: r.type === '0' ? 'material' : 'fixed' });
       continue;
     }
-    const id = people.get(r.name.trim().toLowerCase());
-    if (!id) { const name = r.name || 'Resource ' + text(a, 'ResourceUID'); unmatched.set(name, (unmatched.get(name) ?? 0) + 1); t.unmatched = true; continue; }
-    if (r.rate) rated++;
-    const list = (t.assignments ??= []);
+    const list = (t.assignments ??= []), id = 'file:' + r.name;
     if (list.some(x => x.resource === id)) continue;
-    list.push({ resource: id, units: Math.max(0, Math.min(1000, Math.round((Number(text(a, 'Units') || 1)) * 100))), role: list.length ? 'contributor' : 'primary' });
+    people.add(r.name);
+    list.push({ resource: id, units });
   }
-  for (const [name, n] of unmatched) skip.n(n, 'assignments of "' + name + '": nobody with that name is in the resource directory; add them there, then assign');
-  if (rated) skip('resource rates from the file: labor cost uses the rates in the resource directory');
+  // Jira has one assignee: the person with the most units is primary (the first on a tie), the others contribute.
+  for (const t of tasks) if (t.assignments) t.assignments = t.assignments.map((a, i) => ({ ...a, i })).sort((a, b) => b.units - a.units || a.i - b.i).map(({ i, ...a }, n) => ({ ...a, role: n ? 'contributor' : 'primary' }));
   for (const t of tasks) if (summary.has(t.ref) && t.costs) { delete t.costs; skip('fixed costs on summary tasks: a summary gets its cost from its subtasks'); }
+  for (const t of tasks) {
+    const d = details.get(t.ref), lines = [...(d.people.length ? ['People: ' + d.people.join(', ')] : []), ...d.lines];
+    const description = [d.notes, lines.length ? 'From Microsoft Project:\n' + lines.map(l => '- ' + l).join('\n') : ''].filter(Boolean).join('\n\n');
+    if (description) t.description = description;
+  }
   const refs = new Set(tasks.map(t => t.ref));
   return {
     name: text(root, 'Title') || text(root, 'Name'), projectStart: text(root, 'StartDate').slice(0, 10) || undefined, calendar, tasks,
-    links: links.filter(l => refs.has(l.from) && l.from !== l.to), baseline,
+    links: links.filter(l => refs.has(l.from) && l.from !== l.to), baseline, people: [...people],
     skipped: [...skipped].map(([what, n]) => n + ' × ' + what)
   };
 }
@@ -136,7 +143,7 @@ export function parseMspdi(xml, { directory = [] } = {}) {
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 const tag = (name, v) => (v === undefined || v === null || v === '' ? '' : '<' + name + '>' + esc(v) + '</' + name + '>');
 
-/** MSPDI document for a scheduled plan. `name` is the project title; `directory` names the people assigned. */
+/** MSPDI document for a scheduled plan. `name` is the project title; `directory` ([{ id, name }]) names the people assigned; placeholders export their name. */
 export function toMspdi(plan, result, name = 'Project plan', directory = []) {
   const { cal } = result, rows = outline(plan.tasks.filter(t => !t.excluded && !t.external)), uid = new Map(rows.map((r, i) => [r.task.id, i + 1]));
   const hm = m => String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0') + ':00';
@@ -170,6 +177,6 @@ export function toMspdi(plan, result, name = 'Project plan', directory = []) {
     tag('StartDate', plan.projectStart + 'T' + hm(c.dayStart)) + tag('MinutesPerDay', c.dayMinutes) + tag('MinutesPerWeek', c.week.reduce((a, b) => a + b, 0)) + '<CalendarUID>1</CalendarUID>' +
     '<Calendars><Calendar><UID>1</UID><Name>Standard</Name><IsBaseCalendar>1</IsBaseCalendar><WeekDays>' + weekDays + '</WeekDays><Exceptions>' + exceptions + '</Exceptions></Calendar></Calendars>' +
     '<Tasks>' + tasks + '</Tasks>' +
-    '<Resources>' + [...people].map(([id, uid]) => '<Resource>' + tag('UID', uid) + tag('ID', uid) + tag('Name', directory.find(r => r.id === id)?.name ?? id) + tag('Type', 1) + '</Resource>').join('') + '</Resources>' +
+    '<Resources>' + [...people].map(([id, uid]) => '<Resource>' + tag('UID', uid) + tag('ID', uid) + tag('Name', directory.find(r => r.id === id)?.name ?? id.replace(/^file:/, '')) + tag('Type', 1) + '</Resource>').join('') + '</Resources>' +
     '<Assignments>' + assignments.map(a => '<Assignment>' + a + '</Assignment>').join('') + '</Assignments></Project>\n';
 }

@@ -7,6 +7,8 @@ const ISSUE_TYPES = [{ id: '10001', name: 'Task' }, { id: '10002', name: 'Epic' 
 
 export const DEMO_USERS = ['Ana Horvat', 'Marko Babić', 'Ivana Kovač', 'Luka Novak', 'Petra Jurić', 'Tomislav Perić'].map((n, i) => ({ accountId: 'u' + (i + 1), displayName: n }));
 
+const assigneeOf = a => (a?.accountId ? { accountId: a.accountId, displayName: DEMO_USERS.find(u => u.accountId === a.accountId)?.displayName ?? a.accountId } : null);
+
 export function createFakeJira(data, { save = () => {}, fail = new Set(), projectKey = 'ADMS' } = {}) {
   const projects = data.projects ?? [{ id: '10000', key: projectKey, name: 'ADMS Delivery' }];
   const projectOf = i => i.fields.project?.id ?? projects[0].id;
@@ -37,7 +39,7 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
     async editIssue(id, { fields = {}, properties = [] }) {
       const issue = byId(id);
       if (fail.has(issue.id)) throw new Error('Field "' + START_FIELD + '" cannot be set. It is not on the appropriate screen, or unknown.');
-      Object.assign(issue.fields, structuredClone(fields));
+      Object.assign(issue.fields, structuredClone(fields), 'assignee' in fields ? { assignee: assigneeOf(fields.assignee) } : {});
       issue.properties ??= {};
       for (const p of properties) issue.properties[p.key] = structuredClone(p.value);
       changed();
@@ -46,10 +48,11 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
       const issues = [], errors = [];
       updates.forEach((u, n) => {
         if (!u.fields.summary) return errors.push({ failedElementNumber: n, elementErrors: { errors: { summary: 'You must specify a summary of the issue.' } } });
+        if (u.fields.assignee && !DEMO_USERS.some(x => x.accountId === u.fields.assignee.accountId)) return errors.push({ failedElementNumber: n, elementErrors: { errors: { assignee: 'User cannot be assigned issues.' } } });
         const id = String(data.next++);
         const type = ISSUE_TYPES.find(t => t.id === u.fields.issuetype?.id) ?? ISSUE_TYPES[0];
         const project = projects.find(p => p.id === u.fields.project?.id) ?? projects[0];
-        data.issues.push({ id, key: project.key + '-' + (Math.max(0, ...data.issues.filter(i => projectOf(i) === project.id).map(i => Number(i.key.split('-')[1]))) + 1), fields: { project: { id: project.id }, summary: u.fields.summary, labels: u.fields.labels ?? [], issuetype: { name: type.name }, status: { name: 'To Do', statusCategory: { key: 'new' } }, duedate: u.fields.duedate ?? null, [START_FIELD]: null, created: new Date().toISOString() }, properties: Object.fromEntries((u.properties ?? []).map(p => [p.key, p.value])) });
+        data.issues.push({ id, key: project.key + '-' + (Math.max(0, ...data.issues.filter(i => projectOf(i) === project.id).map(i => Number(i.key.split('-')[1]))) + 1), fields: { project: { id: project.id }, summary: u.fields.summary, labels: u.fields.labels ?? [], issuetype: { name: type.name }, status: { name: 'To Do', statusCategory: { key: 'new' } }, duedate: u.fields.duedate ?? null, [START_FIELD]: null, created: new Date().toISOString(), assignee: assigneeOf(u.fields.assignee), description: u.fields.description ?? null, reporter: { accountId: 'me' } }, properties: Object.fromEntries((u.properties ?? []).map(p => [p.key, p.value])) });
         issues.push({ id, key: data.issues.at(-1).key });
       });
       changed();
@@ -92,6 +95,7 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
       (byId(id).comments ??= []).push({ id: String(data.next++), author: { displayName: 'You' }, created: new Date().toISOString(), body: structuredClone(body) });
       changed();
     },
+    assignableUsers: async () => structuredClone(DEMO_USERS.map(u => ({ ...u, active: true }))),
     users: async query => DEMO_USERS.filter(u => u.displayName.toLowerCase().includes(String(query).toLowerCase())),
     projects: async (query = '') => projects.filter(p => (p.name + p.key).toLowerCase().includes(query.toLowerCase())),
     isSiteAdmin: async () => true,

@@ -2,12 +2,15 @@
 import { describe, it, expect } from 'vitest';
 import { parseMspdi, toMspdi, durationMinutes } from '../src/io/mspdi.js';
 import { toCsv, parseCsv, parseRecords } from '../src/io/csv.js';
-import { importCommand, updateCommand, backupOf, restoreCommand } from '../src/io/outline.js';
+import { importCommand, updateCommand, backupOf, restoreCommand, mapPeople, autoMap } from '../src/io/outline.js';
 import { apply } from '../src/scheduler/commands.js';
 import { schedule, outline } from '../src/scheduler/schedule.js';
 import { toPlan } from '../src/jira-map.js';
 import { demoJira, demoSettings, demoOutline } from '../src/demo.js';
 import { checkResource } from '../src/org.js';
+
+/** A file's people matched back to the plan's resources by name, as the planner prefills them. */
+const matched = (parsed, plan) => mapPeople(parsed, autoMap(parsed.people, [...new Set(plan.tasks.flatMap(t => (t.assignments ?? []).map(a => a.resource)))].map(id => ({ id, name: id }))));
 
 const demoPlan = () => {
   const data = demoJira(), settings = demoSettings();
@@ -92,28 +95,58 @@ describe('MS Project XML', () => {
 <Assignment><TaskUID>2</TaskUID><ResourceUID>1</ResourceUID><Units>1.5</Units></Assignment><Assignment><TaskUID>2</TaskUID><ResourceUID>2</ResourceUID><Units>1</Units></Assignment>
 <Assignment><TaskUID>2</TaskUID><ResourceUID>3</ResourceUID><Cost>30000</Cost></Assignment><Assignment><TaskUID>2</TaskUID><ResourceUID>4</ResourceUID><Cost>10000</Cost></Assignment>
 <Assignment><TaskUID>1</TaskUID><ResourceUID>1</ResourceUID><Units>1</Units></Assignment><Assignment><TaskUID>2</TaskUID><ResourceUID>-65535</ResourceUID></Assignment></Assignments></Project>`;
-    const p = parseMspdi(xml, { directory: [{ id: 'r-ana', name: 'Ana Kovač' }] }), [phase, build, wait] = p.tasks;
+    const p = parseMspdi(xml), [phase, build, wait] = p.tasks;
+    // People stay names until the planner matches them; the most units make the primary.
     expect(build).toMatchObject({ taskType: 'fixed-work', effortDriven: true, priority: 800, work: 1440, constraint: { type: 'FNLT', date: '2026-12-20' },
-      assignments: [{ resource: 'r-ana', units: 150, role: 'primary' }],
+      assignments: [{ resource: 'file:ana kovač', units: 150, role: 'primary' }, { resource: 'file:Contractor', units: 100, role: 'contributor' }],
       costs: [{ name: 'Fixed cost', amount: 1500, kind: 'fixed' }, { name: 'Cable', amount: 300, kind: 'material' }, { name: 'Travel', amount: 100, kind: 'fixed' }] });
+    expect(p.people).toEqual(['ana kovač', 'Contractor']);
     expect(wait.constraint).toEqual({ type: 'ALAP' });
     expect(phase.costs).toBeUndefined(); expect(phase.assignments).toBeUndefined();
+    // Notes and everyone on the task (summaries too) are kept in the description.
+    expect(build.description).toBe('n\n\nFrom Microsoft Project:\n- People: ana kovač 150%, Contractor 100%');
+    expect(phase.description).toBe('From Microsoft Project:\n- People: ana kovač 100%');
     expect(p.baseline).toEqual([{ ref: '2', start: '2026-12-01', finish: '2026-12-02', duration: 960, cost: 2000 }]);
     expect(p.skipped).toEqual(expect.arrayContaining([
-      expect.stringMatching(/^1 × baselines 1 to 10/), expect.stringMatching(/^1 × task notes/), expect.stringMatching(/^1 × assignments of "Contractor": nobody/),
-      expect.stringMatching(/^1 × assignments on summary tasks/), expect.stringMatching(/^1 × fixed costs on summary tasks/), expect.stringMatching(/resource rates/)]));
+      expect.stringMatching(/^1 × baselines 1 to 10/), expect.stringMatching(/^1 × assignments on summary tasks/), expect.stringMatching(/^1 × fixed costs on summary tasks/)]));
+    expect(p.skipped.join()).not.toMatch(/notes|resource directory|rates/);
+    // The planner's choice of people; Contractor is left for later.
+    const mapped = mapPeople(p, { 'ana kovač': 'r-ana' });
+    expect(mapped.tasks[1].assignments).toEqual([{ resource: 'r-ana', units: 150, role: 'primary' }, { resource: 'file:Contractor', units: 100, role: 'contributor' }]);
     // Everything the plan accepts goes through its own validation.
     const plan = { projectStart: '2026-11-30', calendar: demoSettings().calendar, tasks: [], links: [] };
-    const { cmd, ids } = importCommand(p, plan), next = apply(plan, cmd).plan;
-    expect(next.tasks.find(t => t.id === ids.get('2'))).toMatchObject({ work: 1440, assignments: [{ resource: 'r-ana', units: 150 }] });
-    // And comes back out of the export.
-    const again = parseMspdi(toMspdi(next, schedule(next), 'P', [{ id: 'r-ana', name: 'Ana Kovač' }]), { directory: [{ id: 'r-ana', name: 'Ana Kovač' }] }).tasks;
-    expect(again[1]).toMatchObject({ taskType: 'fixed-work', priority: 800, work: 1440, constraint: { type: 'FNLT', date: '2026-12-20' }, assignments: [{ resource: 'r-ana', units: 150 }], costs: [{ amount: 1900 }] });
+    const { cmd, ids } = importCommand(mapped, plan), next = apply(plan, cmd).plan;
+    expect(next.tasks.find(t => t.id === ids.get('2'))).toMatchObject({ work: 1440, assignments: [{ resource: 'r-ana', units: 150 }, { resource: 'file:Contractor', units: 100 }], description: build.description });
+    // And comes back out of the export, placeholders by their name.
+    const again = parseMspdi(toMspdi(next, schedule(next), 'P', [{ id: 'r-ana', name: 'Ana Kovač' }])).tasks;
+    expect(again[1]).toMatchObject({ taskType: 'fixed-work', priority: 800, work: 1440, constraint: { type: 'FNLT', date: '2026-12-20' }, assignments: [{ resource: 'file:Ana Kovač', units: 150 }, { resource: 'file:Contractor', units: 100 }], costs: [{ amount: 1900 }] });
     expect(again[2].constraint).toEqual({ type: 'ALAP' });
   });
 
+  it('matches the file\'s people: earlier choices first, then the same name, then an id; merges two names given one person', () => {
+    const people = [{ id: 'u1', name: 'Ana Horvat' }, { id: 'u2', name: 'Marko Babić' }];
+    expect(autoMap(['Developer 1', 'ana horvat', 'u2', 'Tester', 'Gone'], people, { 'Developer 1': 'u2', Gone: 'u9' }))
+      .toEqual({ 'Developer 1': 'u2', 'ana horvat': 'u1', u2: 'u2', Tester: null, Gone: null });
+    const parsed = { tasks: [{ ref: '1', assignments: [{ resource: 'file:Developer 1', units: 50, role: 'primary' }, { resource: 'file:u2', units: 50, role: 'contributor' }, { resource: 'file:Tester', units: 100, role: 'contributor' }] }] };
+    expect(mapPeople(parsed, { 'Developer 1': 'u2', u2: 'u2', Tester: null }).tasks[0].assignments)
+      .toEqual([{ resource: 'u2', units: 100, role: 'primary' }, { resource: 'file:Tester', units: 100, role: 'contributor' }]);
+  });
+
+  it('keeps custom fields under their names, actuals and cost in the description', () => {
+    const xml = `<Project xmlns="http://schemas.microsoft.com/project"><ExtendedAttributes><ExtendedAttribute><FieldID>188743731</FieldID><FieldName>Text1</FieldName><Alias>Department</Alias></ExtendedAttribute>
+<ExtendedAttribute><FieldID>188743732</FieldID><FieldName>Text2</FieldName></ExtendedAttribute></ExtendedAttributes><Tasks>
+<Task><UID>1</UID><Name>Build</Name><OutlineLevel>1</OutlineLevel><Duration>PT8H0M0S</Duration><Notes>Line one
+line two</Notes><Cost>123456</Cost><ActualCost>50000</ActualCost><ActualWork>PT4H30M0S</ActualWork>
+<ExtendedAttribute><FieldID>188743731</FieldID><Value>Operations</Value></ExtendedAttribute><ExtendedAttribute><FieldID>188743732</FieldID><Value>X-1</Value></ExtendedAttribute>
+<ExtendedAttribute><FieldID>188743999</FieldID><Value>7</Value></ExtendedAttribute></Task>
+<Task><UID>2</UID><Name>Plain</Name><OutlineLevel>1</OutlineLevel></Task></Tasks></Project>`;
+    const [build, plain] = parseMspdi(xml).tasks;
+    expect(build.description).toBe('Line one\nline two\n\nFrom Microsoft Project:\n- Department: Operations\n- Text2: X-1\n- Custom field 188743999: 7\n- Actual work: 4.5 h\n- Cost: 1,234.56\n- Actual cost: 500.00');
+    expect(plain.description).toBeUndefined();
+  });
+
   it('updates the plan from its own export: unchanged file, no edits', () => {
-    const plan = demoPlan(), u = updateCommand(parseMspdi(toMspdi(plan, schedule(plan), 'ADMS')), plan);
+    const plan = demoPlan(), u = updateCommand(matched(parseMspdi(toMspdi(plan, schedule(plan), 'ADMS')), plan), plan);
     expect(u.cmd.cmds).toEqual([]);
     expect(u.added).toBe(0); expect(u.missing).toEqual([]);
     expect(u.unchanged).toBe(plan.tasks.filter(t => !t.excluded && !t.external).length);
@@ -132,7 +165,7 @@ describe('MS Project XML', () => {
     for (const p of [...fresh.getElementsByTagName('PredecessorLink')]) p.remove();
     a.after(fresh);
     const before = plan.links.filter(l => l.to === task(keyOf(b)).id).length;
-    const u = updateCommand(parseMspdi(new XMLSerializer().serializeToString(doc)), plan), next = apply(plan, u.cmd).plan;
+    const u = updateCommand(matched(parseMspdi(new XMLSerializer().serializeToString(doc)), plan), plan), next = apply(plan, u.cmd).plan;
     expect(task(keyOf(a)).id).toBe(next.tasks.find(t => t.name === 'Renamed').id);
     expect(next.tasks.find(t => t.name === 'Renamed').duration).toBe(4800);
     expect(next.links.filter(l => l.to === task(keyOf(b)).id)).toEqual([]);

@@ -24,7 +24,7 @@ export function importCommand(parsed, plan, place = null) {
     if (ISO.test(t.snet ?? '')) task.snet = t.snet;
     if (ISO.test(t.deadline ?? '')) task.deadline = t.deadline;
     // Copied tasks keep their planning details (the add command validates nothing here; the fields are the planner's own).
-    for (const f of ['constraint', 'assignments', 'costs', 'taskType', 'effortDriven', 'work', 'priority', 'range', 'splits']) if (t[f] !== undefined) task[f] = structuredClone(t[f]);
+    for (const f of ['constraint', 'description', 'assignments', 'costs', 'taskType', 'effortDriven', 'work', 'priority', 'range', 'splits']) if (t[f] !== undefined) task[f] = structuredClone(t[f]);
     cmds.push({ kind: 'add', task });
   });
   // Parents in the file are summaries: only links between leaf tasks are scheduled.
@@ -93,7 +93,7 @@ export function updateCommand(parsed, plan) {
       const task = { id, name: String(t.name || 'Task').slice(0, 255), parent, order: order.get(id), duration: Math.max(0, Math.round(t.milestone ? 0 : t.duration || 0)), milestone: !!t.milestone, mode: t.mode === 'manual' && ISO.test(t.start ?? '') ? 'manual' : 'auto', progress: t.progress || 0 };
       if (task.mode === 'manual') task.start = t.start;
       for (const f of ['snet', 'deadline']) if (ISO.test(t[f] ?? '')) task[f] = t[f];
-      for (const f of ['constraint', 'assignments', 'costs', 'taskType', 'effortDriven', 'work', 'priority']) if (t[f] !== undefined) task[f] = structuredClone(t[f]);
+      for (const f of ['constraint', 'description', 'assignments', 'costs', 'taskType', 'effortDriven', 'work', 'priority']) if (t[f] !== undefined) task[f] = structuredClone(t[f]);
       cmds.push({ kind: 'add', task }); added++;
       continue;
     }
@@ -128,13 +128,43 @@ function fieldPatch(old, t, summary, notes) {
   if (mode === 'manual') set('start', t.start);
   set('taskType', t.taskType ?? 'fixed-units', old.taskType ?? 'fixed-units');
   set('effortDriven', !!t.effortDriven, !!old.effortDriven);
-  if (t.unmatched) notes.push('people on tasks with someone not in the resource directory: those tasks keep the people they have in the plan');
-  else set('assignments', t.assignments ?? [], old.assignments ?? []);
+  // MS Project has no roles: people already on the task keep theirs, and the same people and units are no change.
+  const roleOf = new Map((old.assignments ?? []).map(a => [a.resource, a.role])), mine = (t.assignments ?? []).map(a => ({ ...a, role: roleOf.get(a.resource) ?? 'contributor' }));
+  if (mine.length && !mine.some(a => a.role === 'primary')) mine[0].role = 'primary';
+  const people = list => JSON.stringify((list ?? []).map(a => [a.resource, a.units]).sort());
+  if (people(mine) !== people(old.assignments)) patch.assignments = mine;
   set('work', t.work ?? 0, old.work ?? workOf(old));
   // The export sums a task's cost items into one fixed cost: the items stay unless the total changed.
   const total = list => Math.round((list ?? []).reduce((a, c) => a + (c.amount ?? 0), 0) * 100);
   if (total(t.costs) !== total(old.costs)) { patch.costs = t.costs ?? []; notes.push('tasks whose cost changed: their cost items are replaced by the file\'s'); }
   return patch;
+}
+
+/**
+ * The file's people (placeholders `file:<name>`) → the resources chosen for them: `map` = { name: resource id | null }.
+ * Unchosen names stay placeholders; two names given the same person become one assignment (units added). The first stays primary.
+ */
+export function mapPeople(parsed, map) {
+  const tasks = parsed.tasks.map(t => {
+    if (!t.assignments) return t;
+    const out = [];
+    for (const a of t.assignments) {
+      const resource = (a.resource.startsWith('file:') && map[a.resource.slice(5)]) || a.resource, same = out.find(x => x.resource === resource);
+      if (same) same.units = Math.min(1000, same.units + a.units);
+      else out.push({ ...a, resource });
+    }
+    return { ...t, assignments: out.map((a, i) => ({ ...a, role: i ? 'contributor' : 'primary' })) };
+  });
+  return { ...parsed, tasks };
+}
+
+/**
+ * Who each name in a file most likely is: `saved` (this project's earlier choices, kept while that person is still offered),
+ * else a person named the same (any case), else a resource whose id is the name (an export without names). Returns { name: id | null }.
+ */
+export function autoMap(names, people, saved = {}) {
+  const ids = new Set(people.map(p => p.id)), byName = new Map(people.map(p => [String(p.name).trim().toLowerCase(), p.id]));
+  return Object.fromEntries(names.map(n => [n, (ids.has(saved[n]) ? saved[n] : null) ?? byName.get(n.trim().toLowerCase()) ?? (ids.has(n) ? n : null)]));
 }
 
 export const BACKUP_FORMAT = 'pm-planner-backup';

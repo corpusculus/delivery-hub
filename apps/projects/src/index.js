@@ -99,6 +99,16 @@ function makeJira(as = () => api.asUser()) {
     addWorklog: (id, body) => request(route`/rest/api/3/issue/${id}/worklog?notifyUsers=false&adjustEstimate=leave`, send('POST', body)),
     updateWorklog: (id, wid, body) => request(route`/rest/api/3/issue/${id}/worklog/${wid}?notifyUsers=false&adjustEstimate=leave`, send('PUT', body)),
     users: query => request(route`/rest/api/3/user/search?query=${query}&maxResults=20`),
+    /** People who can be assigned issues in the project (at most 5,000). */
+    async assignableUsers(projectId) {
+      const out = [];
+      for (let at = 0; at < 5000; at += 1000) {
+        const page = (await request(route`/rest/api/3/user/assignable/search?project=${projectId}&startAt=${at}&maxResults=1000`)) ?? [];
+        out.push(...page);
+        if (page.length < 1000) break;
+      }
+      return out;
+    },
     projects: async (query = '') => (await request(route`/rest/api/3/project/search?maxResults=100&orderBy=name&query=${query}`)).values ?? [],
     setPlanFields,
     setProjectProperty: (projectId, key, value) => request(route`/rest/api/3/project/${projectId}/properties/${key}`, send('PUT', value)),
