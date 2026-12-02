@@ -5,40 +5,69 @@ import { schedule } from './scheduler/schedule.js';
 import { apply } from './scheduler/commands.js';
 
 /** Most items per write call; the resolvers refuse larger chunks. */
-export const CHUNK = { create: 50, update: 25, link: 50 };
+// Creates are small: each carries a description and an assignee, and Forge stops a call after about 25 seconds.
+export const CHUNK = { create: 10, update: 25, link: 50 };
 const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, (i + 1) * n));
 
 /**
- * Returns { rev, plan, loaded, failed: [{ what, error }] }. Throws (code 'stale') only when someone else saved first;
- * a later failure is reported per chunk, so what did reach Jira is kept and never written twice.
+ * Returns { rev, plan, loaded, ids, failed: [{ what, error }], warnings: [{ what, error }], planned, created }. Throws (code 'stale') only
+ * when someone else saved first; a later failure is reported per chunk, so what did reach Jira is kept and never written twice.
+ * `planned` new tasks were to be created, `created` of them now are Jira issues.
  * `options` are the schedule options the user saw (absences), so Jira gets exactly the dates on screen.
+ * `accountOf(resource id)` → Jira account, for assignees (see changes()).
  */
-export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, options = {} }) {
-  const begin = await call('beginSave', { rev }), failed = [], ids = {};
+export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, options = {}, accountOf, wait = ms => new Promise(r => setTimeout(r, ms)) }) {
+  const begin = await call('beginSave', { rev }), failed = [], warnings = [], ids = {};
   /** Run one chunk; false when the call itself failed (its items stay pending). */
   const attempt = async (what, fn) => { try { await fn(); return true; } catch (e) { failed.push({ what, error: e.message }); return false; } };
-  let c = changes(loaded, plan, schedule(plan, options));
+  const diff = () => changes(loaded, plan, schedule(plan, options), { accountOf });
+  /** Issues Jira created for these new tasks in a call that never answered (timed out): taken instead of created again. */
+  const recover = async tmps => {
+    const want = new Set(tmps), got = {};
+    for (const f of (await call('findCreated')).found) if (want.has(f.tmp)) { got[f.tmp] = f.id; got[f.tmp + ':key'] = f.key; }
+    if (Object.keys(got).length) { plan = renameTasks(plan, got); Object.assign(ids, got); }
+    return got;
+  };
+  let c = diff();
+  const planned = c.create.length;
+  // An earlier save may have timed out after Jira created some of these: pick them up first, so pressing Save again never duplicates.
+  if (c.create.length) {
+    try { await recover(c.create.map(i => i.tmp)); } catch (e) { warnings.push({ what: 'Earlier saves', error: 'Could not check for issues an earlier save created: ' + e.message }); }
+    c = diff();
+  }
   // New issues are written twice: created, then updated with their dates.
   const total = 2 * c.create.length + c.update.length + c.linkAdd.length + c.linkRemove.length;
   let done = 0;
   const step = n => onProgress((done += n), total);
 
   for (const items of chunks(c.create, CHUNK.create)) {
-    await attempt(items.length + ' new issues', async () => {
-      const res = await call('createIssues', { rev: begin.rev, items });
+    try {
+      const res = await call('createIssues', { rev: begin.rev, items }), nameOf = tmp => items.find(i => i.tmp === tmp)?.name ?? 'New task';
       plan = renameTasks(plan, res.ids);
       Object.assign(ids, res.ids);
-      for (const f of res.failed) failed.push({ what: items.find(i => i.tmp === f.tmp)?.name ?? 'New task', error: f.error });
-    });
+      for (const f of res.failed) failed.push({ what: nameOf(f.tmp), error: f.error });
+      for (const w of res.warnings ?? []) warnings.push({ what: (res.ids[w.tmp + ':key'] ?? '') + ' ' + nameOf(w.tmp), error: w.error });
+    } catch (e) {
+      // No answer is not "not created": look for the issues before calling any of them failed.
+      let left = items;
+      for (const ms of [2000, 5000]) {
+        await wait(ms);
+        const got = await recover(left.map(i => i.tmp)).catch(() => ({}));
+        left = left.filter(i => !got[i.tmp]);
+        if (!left.length) break;
+      }
+      if (left.length) failed.push({ what: left.length + ' new issues (' + left.slice(0, 3).map(i => i.name).join(', ') + (left.length > 3 ? '…' : '') + ')', error: e.message + ' Save again: issues Jira created meanwhile are picked up, not created twice.' });
+    }
     step(items.length);
   }
   // New issues now have ids; their dates and planning data are ordinary updates.
-  c = changes(loaded, plan, schedule(plan, options));
+  c = diff();
   for (const items of chunks(c.update, CHUNK.update)) {
     await attempt(items.length + ' issue updates', async () => {
       const res = await call('updateIssues', { rev: begin.rev, items }), bad = new Set(res.failed.map(f => f.id));
       plan = markSaved(plan, items.filter(i => !bad.has(i.id)), []);
       for (const f of res.failed) failed.push({ what: f.key ?? f.id, error: f.error });
+      for (const w of res.warnings ?? []) warnings.push({ what: w.key ?? w.id, error: w.error });
     });
     step(items.length);
   }
@@ -59,7 +88,8 @@ export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, 
     if (!ok) stillInJira.push(...remove.map(r => loadedLink(r.jiraId)));
     step(part.length);
   }
-  return { rev: begin.rev, plan, ids, loaded: { ...plan, links: [...plan.links, ...stillInJira.filter(Boolean)] }, failed };
+  const created = Object.keys(ids).filter(k => !k.endsWith(':key')).length;
+  return { rev: begin.rev, plan, ids, loaded: { ...plan, links: [...plan.links, ...stillInJira.filter(Boolean)] }, failed, warnings, planned, created };
 }
 
 /** Task ids an edit touches (its task, a new parent, both ends of a link). */

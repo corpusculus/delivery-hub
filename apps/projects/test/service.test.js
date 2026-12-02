@@ -127,6 +127,96 @@ describe('saving', () => {
   });
 });
 
+describe('assignees, descriptions and large saves', () => {
+  const accountOf = id => (/^u\d+$/.test(id) ? id : null);
+  const addNew = (h, id, name, extra = {}) => h.run({ kind: 'add', task: { id, name, duration: 480, parent: null, order: 900 + Number(id.split(':').pop()), ...extra } });
+  const text = adf => adf.content.map(p => p.content.map(c => c.text).join('')).join('\n');
+
+  it('lists the project\'s people and remembers who the names in an imported file are', async () => {
+    const { call } = setup();
+    expect((await call('getPlan')).people).toContainEqual({ accountId: 'u2', name: 'Marko Babić' });
+    await call('saveImportPeople', { map: { 'Developer 1': 'u2', Tester: null } });
+    expect((await call('getPlan')).importPeople).toEqual({ 'Developer 1': 'u2', Tester: null });
+    expect((await call('saveImportPeople', { map: { x: 'not a person!' } })).error).toBeTruthy();
+  });
+
+  it('creates issues with their primary person as assignee and the description; one Jira will not assign is created unassigned', async () => {
+    const { call, data } = setup(), res = await call('getPlan'), h = history(res.plan);
+    addNew(h, 'new:a:1', 'Cable pull', { assignments: [{ resource: 'u3', units: 50, role: 'contributor' }, { resource: 'u2', units: 100, role: 'primary' }], description: 'Notes\nline two' });
+    addNew(h, 'new:a:2', 'Outsider', { assignments: [{ resource: 'u99', units: 100, role: 'primary' }] });
+    addNew(h, 'new:a:3', 'Placeholder', { assignments: [{ resource: 'file:Developer 1', units: 100, role: 'primary' }] });
+    const out = await saveAll({ call: async (n, p) => { const r = await call(n, p); if (r.error) throw new Error(r.error); return r; }, rev: res.rev, loaded: res.plan, plan: h.plan, accountOf });
+    expect(out).toMatchObject({ failed: [], planned: 3, created: 3 });
+    expect(out.warnings).toEqual([expect.objectContaining({ what: expect.stringContaining('Outsider'), error: expect.stringMatching(/without an assignee/) })]);
+    const issue = name => data.issues.find(i => i.fields.summary === name);
+    expect(issue('Cable pull').fields.assignee.accountId).toBe('u2');
+    expect(text(issue('Cable pull').fields.description)).toBe('Notes\nline two');
+    expect(issue('Outsider').fields.assignee).toBeNull();
+    expect(issue('Placeholder').fields.assignee).toBeNull();
+    // Saved: nothing left to write, and the people stay in the plan.
+    const again = await call('getPlan');
+    expect(changeCount(changes(again.plan, again.plan, schedule(again.plan), { accountOf }))).toBe(0);
+    expect(again.plan.tasks.find(t => t.name === 'Placeholder').assignments).toEqual([{ resource: 'file:Developer 1', units: 100, role: 'primary' }]);
+  });
+
+  it('writes an existing issue\'s assignee only when the plan\'s primary person changed, never undoing a reassignment made in Jira', async () => {
+    const { call, data } = setup(), res = await call('getPlan');
+    const [a, b] = res.plan.tasks.filter(t => t.assignments?.length && !t.done);
+    // Someone reassigns b in Jira; the plan does not touch b's people.
+    data.issues.find(i => i.id === b.id).fields.assignee = { accountId: 'u6', displayName: 'Tomislav Perić' };
+    const h = history(res.plan), other = ['u1', 'u2'].find(u => u !== a.assignments[0].resource);
+    h.run({ kind: 'set', id: a.id, field: 'assignments', value: [{ resource: other, units: 100, role: 'primary' }] });
+    h.run({ kind: 'set', id: b.id, field: 'duration', value: b.duration + 480 });
+    const c = changes(res.plan, h.plan, schedule(h.plan), { accountOf });
+    expect(c.update.find(u => u.id === a.id).assignee).toBe(other);
+    expect(c.update.find(u => u.id === b.id)).not.toHaveProperty('assignee');
+    // Without accountOf (the background sync) assignees are never written.
+    expect(changes(res.plan, h.plan, schedule(h.plan)).update.find(u => u.id === a.id)).not.toHaveProperty('assignee');
+    await saveAll({ call: async (n, p) => { const r = await call(n, p); if (r.error) throw new Error(r.error); return r; }, rev: res.rev, loaded: res.plan, plan: h.plan, accountOf });
+    expect(data.issues.find(i => i.id === a.id).fields.assignee.accountId).toBe(other);
+    expect(data.issues.find(i => i.id === b.id).fields.assignee.accountId).toBe('u6');
+  });
+
+  it('picks up issues Jira created in a call that timed out, and never creates them twice', async () => {
+    const { call, data } = setup(), res = await call('getPlan'), h = history(res.plan);
+    for (let i = 0; i < 23; i++) addNew(h, 'new:t:' + i, 'Imported ' + i);
+    const before = data.issues.length;
+    let lost = 0, lookups = true;
+    const flaky = async (n, p) => {
+      if (n === 'findCreated' && !lookups) throw new Error('Jira is slow');
+      const r = await call(n, p);
+      if (r.error) throw new Error(r.error);
+      // The second chunk reaches Jira, but its answer never comes back.
+      if (n === 'createIssues' && ++lost === 2) throw new Error('The request timed out.');
+      return r;
+    };
+    const out = await saveAll({ call: flaky, rev: res.rev, loaded: res.plan, plan: h.plan, wait: async () => {} });
+    expect(out).toMatchObject({ failed: [], planned: 23, created: 23 });
+    expect(data.issues.length).toBe(before + 23);
+    expect(out.plan.tasks.filter(t => t.id.startsWith('new:'))).toEqual([]);
+
+    // Worse: the lookup fails too. The chunk is reported, its tasks stay new, and the next Save picks them up instead of creating them.
+    const { call: call2, data: data2 } = setup(), res2 = await call2('getPlan'), h2 = history(res2.plan);
+    for (let i = 0; i < 12; i++) addNew(h2, 'new:u:' + i, 'Imported ' + i);
+    const before2 = data2.issues.length;
+    let creates = 0, lookupDown = true;
+    const broken = async (n, p) => {
+      if (n === 'findCreated' && lookupDown) throw new Error('Jira is slow');
+      const r = await call2(n, p);
+      if (r.error) throw new Error(r.error);
+      if (n === 'createIssues' && ++creates === 1) throw new Error('The request timed out.');
+      return r;
+    };
+    const one = await saveAll({ call: broken, rev: res2.rev, loaded: res2.plan, plan: h2.plan, wait: async () => {} });
+    lookupDown = false;
+    expect(one.failed).toEqual([expect.objectContaining({ what: expect.stringMatching(/^10 new issues/), error: expect.stringMatching(/Save again/) })]);
+    expect(one.created).toBe(2);
+    const two = await saveAll({ call: broken, rev: one.rev, loaded: one.loaded, plan: one.plan, wait: async () => {} });
+    expect(two).toMatchObject({ failed: [], planned: 10, created: 10 });
+    expect(data2.issues.length).toBe(before2 + 12);
+  });
+});
+
 describe('writes outside a save', () => {
   it('move the plan revision, so a planner opened before cannot save stale properties over them', async () => {
     const { call } = setup(), res = await call('getPlan'), gate = res.plan.tasks.find(t => t.name === 'Design approved');

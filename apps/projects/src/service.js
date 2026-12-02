@@ -3,7 +3,7 @@
 // Storage keys per project p: 'p:<id>:settings', ':rev' (plan revision), ':rev-claim:N' (save claims),
 // ':baselines' (list), ':baseline:<baselineId>:<chunk>', ':load' (what its people are planned for, read by other plans;
 // 'load:projects' lists the projects that published one). Per user: 'u:<accountId>:view'.
-import { toPlan, toRaid, toExternal, externalLinks, issueFields, PROPERTY, RAID_LABELS } from './jira-map.js';
+import { toPlan, toRaid, toExternal, externalLinks, issueFields, PROPERTY, RAID_LABELS, MAX_DESCRIPTION } from './jira-map.js';
 import { DEFAULT_CALENDAR, DAY_MS, createCalendar } from './scheduler/calendar.js';
 import { schedule } from './scheduler/schedule.js';
 import { createOrg, MAX_DOC, bytes } from './org.js';
@@ -17,6 +17,7 @@ export { UserError };
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v));
+const ACCOUNT = /^[\w:-]{1,128}$/;
 const MAX_ISSUES = 5000, MAX_BASELINES = 11, BASELINE_CHUNK = 2000, MAX_CLOSED = 100;
 
 /** Run async jobs on items, a few at a time; returns results in order ({ ok, value } | { ok: false, error }). */
@@ -157,6 +158,13 @@ export function createService({ store, jira, appJira = jira }) {
     return { issues, truncated: ids.length >= MAX_ISSUES && !!nextPageToken };
   }
 
+  /** People who can be assigned issues in the project: [{ accountId, name }]. A plan still opens when Jira refuses the list. */
+  async function projectPeople(ctx) {
+    try {
+      return (await jira.assignableUsers(ctx.projectId)).filter(u => u.active !== false && u.accountType !== 'app').map(u => ({ accountId: u.accountId, name: u.displayName ?? u.accountId }));
+    } catch (e) { console.error('assignableUsers', e); return []; }
+  }
+
   const api = {
     async getPlan(ctx) {
       const settings = await settingsOf(ctx);
@@ -173,8 +181,8 @@ export function createService({ store, jira, appJira = jira }) {
         more = !!nextPageToken && extIssues.length < extIds.length;
       }
       const externals = extIssues.map(i => toExternal(i, settings, cal)), seen = new Set(externals.map(t => t.id));
-      const [scenarios, sharedViews, directory] = await Promise.all([store.get(key(ctx, 'scenarios')), store.get(key(ctx, 'views')), org.directory(ctx)]);
-      return { rev, settings, plan: { projectStart: settings.projectStart, calendar: settings.calendar, scheduleFrom: settings.scheduleFrom, projectFinish: settings.projectFinish, tasks: [...tasks, ...externals], links: [...links, ...ext.filter(l => seen.has(l.from))] },
+      const [scenarios, sharedViews, directory, people, importPeople] = await Promise.all([store.get(key(ctx, 'scenarios')), store.get(key(ctx, 'views')), org.directory(ctx), projectPeople(ctx), store.get(key(ctx, 'import-people'))]);
+      return { rev, settings, people, importPeople: importPeople ?? {}, plan: { projectStart: settings.projectStart, calendar: settings.calendar, scheduleFrom: settings.scheduleFrom, projectFinish: settings.projectFinish, tasks: [...tasks, ...externals], links: [...links, ...ext.filter(l => seen.has(l.from))] },
         raid: toRaid(issues), baselines: baselines ?? [], view: view ?? null, sharedViews: sharedViews ?? [], scenarios: scenarios ?? [], ...directory, canAdmin, truncated };
     },
 
@@ -250,17 +258,63 @@ export function createService({ store, jira, appJira = jira }) {
       const typeOf = want => types.find(t => t.id === want) ?? types.find(t => !t.subtask && t.name === 'Task') ?? types.find(t => !t.subtask);
       const task = typeOf(settings.taskType), milestone = typeOf(settings.milestoneType ?? settings.taskType);
       if (!task) throw new UserError('This project has no issue type for tasks.');
-      const res = await jira.createIssues(items.map(i => ({ fields: { project: { id: String(ctx.projectId) }, issuetype: { id: (i.milestone ? milestone : task).id }, summary: String(i.name ?? '').slice(0, 255) || 'New task' } })));
-      // Jira returns created issues in request order, skipping failed elements.
-      const failedAt = new Map((res.errors ?? []).map(e => [e.failedElementNumber, Object.values(e.elementErrors?.errors ?? {}).join(' ') || (e.elementErrors?.errorMessages ?? []).join(' ') || 'Jira refused it.']));
-      const ids = {}, failed = [];
-      let k = 0;
-      items.forEach((item, n) => {
-        if (failedAt.has(n)) return failed.push({ tmp: item.tmp, error: failedAt.get(n) });
-        const issue = res.issues[k++];
-        ids[item.tmp] = String(issue.id); ids[item.tmp + ':key'] = issue.key;
+      for (const i of items) {
+        if (typeof i.tmp !== 'string' || !/^new:[\w:.-]{1,80}$/.test(i.tmp)) throw new UserError('Not a new task.');
+        if (i.assignee != null && !ACCOUNT.test(String(i.assignee))) throw new UserError('Not a Jira account.');
+        if (i.description != null && (typeof i.description !== 'string' || i.description.length > MAX_DESCRIPTION)) throw new UserError('A description is at most ' + MAX_DESCRIPTION + ' characters.');
+      }
+      // Each issue carries its task's temporary id, so findCreated can find it when this call times out after Jira created it.
+      const fieldsOf = (i, withAssignee) => ({
+        fields: { project: { id: String(ctx.projectId) }, issuetype: { id: (i.milestone ? milestone : task).id }, summary: String(i.name ?? '').slice(0, 255) || 'New task',
+          ...(i.description ? { description: adfOf(i.description) } : {}), ...(withAssignee && i.assignee ? { assignee: { accountId: String(i.assignee) } } : {}) },
+        properties: [{ key: PROPERTY, value: { v: 1, tmp: i.tmp } }]
       });
-      return { ids, failed };
+      const ids = {}, failed = [], warnings = [];
+      const create = async (list, withAssignee) => {
+        const res = await jira.createIssues(list.map(i => fieldsOf(i, withAssignee))), refused = [];
+        // Jira returns created issues in request order, skipping failed elements.
+        const failedAt = new Map((res.errors ?? []).map(e => [e.failedElementNumber, e.elementErrors ?? {}]));
+        let k = 0;
+        list.forEach((item, n) => {
+          const err = failedAt.get(n);
+          if (!err) { const issue = res.issues[k++]; ids[item.tmp] = String(issue.id); ids[item.tmp + ':key'] = issue.key; return; }
+          if (withAssignee && item.assignee && Object.keys(err.errors ?? {}).every(f => f === 'assignee')) return refused.push(item);
+          failed.push({ tmp: item.tmp, error: Object.values(err.errors ?? {}).join(' ') || (err.errorMessages ?? []).join(' ') || 'Jira refused it.' });
+        });
+        return refused;
+      };
+      // People Jira will not assign here (no "Assignable user" right) do not stop the issue: it is created unassigned.
+      const refused = await create(items, true);
+      if (refused.length) {
+        await create(refused, false);
+        for (const i of refused) if (ids[i.tmp]) warnings.push({ tmp: i.tmp, error: 'Created without an assignee: Jira does not let this person be assigned issues in the project.' });
+      }
+      return { ids, failed, warnings };
+    },
+
+    /**
+     * Issues an earlier save created but never heard back about (the call timed out after Jira created them): issues of this project
+     * the caller reported in the last 3 hours that still carry a task's temporary id. Returns { found: [{ tmp, id, key }] }.
+     */
+    async findCreated(ctx) {
+      const jql = 'project = ' + ctx.projectId + ' AND reporter = currentUser() AND created >= -180m ORDER BY created DESC', found = [];
+      for (let nextPageToken, n = 0; n < 20; n++) {
+        const page = await jira.search({ jql, fields: ['summary'], properties: [PROPERTY], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
+        for (const i of page.issues ?? []) { const tmp = i.properties?.[PROPERTY]?.tmp; if (typeof tmp === 'string' && tmp.startsWith('new:')) found.push({ tmp, id: String(i.id), key: i.key }); }
+        nextPageToken = page.nextPageToken;
+        if (!nextPageToken || page.isLast) break;
+      }
+      return { found };
+    },
+
+    /** This project's choices of who each name in an imported file is: { name: account or resource id | null }. */
+    async saveImportPeople(ctx, { map }) {
+      await needSaveRight(ctx);
+      const entries = Object.entries(map ?? {});
+      if (entries.length > 500 || !entries.every(([n, id]) => n.length <= 200 && (id === null || /^[\w:.-]{1,128}$/.test(String(id))))) throw new UserError('Too many names, or not a person.');
+      const merged = { ...(await store.get(key(ctx, 'import-people'))), ...Object.fromEntries(entries) };
+      await store.set(key(ctx, 'import-people'), sized(Object.fromEntries(Object.entries(merged).slice(-2000)), 'The list of matched people'));
+      return { ok: true };
     },
 
     async updateIssues(ctx, { rev, items }) {
@@ -275,13 +329,21 @@ export function createService({ store, jira, appJira = jira }) {
         const fields = { duedate: item.due ?? null };
         if (item.name != null) { if (!String(item.name).trim()) throw new UserError('A task needs a name.'); fields.summary = String(item.name).slice(0, 255); }
         if (settings.startField) fields[settings.startField] = item.start ?? null;
-        await jira.editIssue(item.id, { fields, properties: [{ key: PROPERTY, value: item.property }] }, { quiet });
+        const edit = f => jira.editIssue(item.id, { fields: f, properties: [{ key: PROPERTY, value: item.property }] }, { quiet });
+        if (!('assignee' in item)) return edit(fields);
+        if (item.assignee != null && !ACCOUNT.test(String(item.assignee))) throw new UserError('Not a Jira account.');
+        // A refused assignee must not cost the dates: save without it and say so.
+        try { await edit({ ...fields, assignee: item.assignee ? { accountId: String(item.assignee) } : null }); } catch (e) {
+          await edit(fields);
+          return { warning: 'Saved without changing the assignee: ' + (e.message || 'Jira refused it.') };
+        }
       });
       // The app's own read-only fields (Schedule status, Total slack) for JQL, on the issues the user just edited.
       const published = items.filter((it, i) => results[i].ok && it.property?.pub).map(it => ({ id: it.id, ...it.property.pub }));
       let warning;
       if (published.length && jira.setPlanFields) await jira.setPlanFields(published).catch(e => { console.error('setPlanFields', e); warning = 'Dates were saved, but the Schedule status and Total slack fields were not updated.'; });
-      return { failed: results.map((r, i) => (r.ok ? null : { id: items[i].id, key: items[i].key, error: r.error })).filter(Boolean), ...(warning ? { warning } : {}) };
+      const warnings = results.map((r, i) => (r.ok && r.value?.warning ? { id: items[i].id, key: items[i].key, error: r.value.warning } : null)).filter(Boolean);
+      return { failed: results.map((r, i) => (r.ok ? null : { id: items[i].id, key: items[i].key, error: r.error })).filter(Boolean), warnings, ...(warning ? { warning } : {}) };
     },
 
     async linkIssues(ctx, { rev, add = [], remove = [] }) {

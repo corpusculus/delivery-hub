@@ -135,21 +135,35 @@ export function propertyOf(task, links, inPlan) {
 /** JSON with object keys sorted: a property patched elsewhere (keys appended) is not a change. */
 const canonical = v => JSON.stringify(v, (k, x) => (isObject(x) ? Object.fromEntries(Object.keys(x).sort().map(n => [n, x[n]])) : x));
 
+/** The resource responsible for a task: its primary assignment, else the first. */
+export const primaryOf = assignments => (assignments?.find(a => a.role === 'primary') ?? assignments?.[0])?.resource ?? null;
+/** Longest description written to a new issue (Jira allows 32,767 characters). */
+export const MAX_DESCRIPTION = 30000;
+
 /**
  * What a save must write to Jira, comparing the plan as loaded with the plan now and its schedule.
- * New tasks are created first (name only); once they have issue ids they show up as updates.
- * Returns { create: [{ tmp, name, milestone }], update: [{ id, key, start, due, property, name? }], linkAdd: [{ from, to }], linkRemove: [{ jiraId }] }.
+ * New tasks are created first (name, assignee, description); once they have issue ids they show up as updates.
+ * `accountOf(resource id)` → the Jira account of a resource (null for placeholders and generic ones). Without it, assignees are left alone.
+ * An existing issue's assignee is written only when the plan's primary person changed since the last save, so a reassignment
+ * made in Jira is not undone by a plan that never touched it.
+ * Returns { create: [{ tmp, name, milestone, assignee?, description? }], update: [{ id, key, start, due, property, name?, assignee? }], linkAdd: [{ from, to }], linkRemove: [{ jiraId }] }.
  */
-export function changes(loaded, plan, result) {
+export function changes(loaded, plan, result, { accountOf } = {}) {
   const create = [], update = [], inPlan = new Set(plan.tasks.map(t => t.id));
   for (const t of plan.tasks) {
     if (t.external) continue; // other projects' issues are read, never written
-    if (t.id.startsWith('new:')) { create.push({ tmp: t.id, name: t.name, milestone: !!t.milestone }); continue; }
+    const primary = primaryOf(t.assignments), account = accountOf && primary ? accountOf(primary) ?? null : null;
+    if (t.id.startsWith('new:')) {
+      create.push({ tmp: t.id, name: t.name, milestone: !!t.milestone, ...(account ? { assignee: account } : {}), ...(t.description ? { description: String(t.description).slice(0, MAX_DESCRIPTION) } : {}) });
+      continue;
+    }
     const row = result.byId.get(t.id), pub = t.excluded ? null : publishedOf(t, row, plan.calendar.dayMinutes);
     const property = { ...propertyOf(t, plan.links, inPlan), ...(pub ? { pub } : {}) };
     const start = !t.excluded && row ? row.startDate : t.jira?.start ?? null, due = !t.excluded && row ? row.finishDate : t.jira?.due ?? null;
     const datesChanged = start !== (t.jira?.start ?? null) || due !== (t.jira?.due ?? null), renamed = t.name !== t.jira?.summary;
-    if (datesChanged || renamed || canonical(property) !== canonical(t.saved)) update.push({ id: t.id, key: t.key, start, due, property, ...(renamed ? { name: t.name } : {}) });
+    // A task created by this save got its assignee with the create (it has no saved property yet).
+    const reassigned = accountOf && !(t.jira?.created && !t.saved) && primary !== primaryOf(t.saved?.assignments);
+    if (datesChanged || renamed || canonical(property) !== canonical(t.saved)) update.push({ id: t.id, key: t.key, start, due, property, ...(renamed ? { name: t.name } : {}), ...(reassigned ? { assignee: account } : {}) });
   }
   const now = new Set(plan.links.map(l => l.jiraId).filter(Boolean));
   return {
@@ -167,7 +181,7 @@ export function renameTasks(plan, ids) {
   const r = id => ids[id] ?? id;
   return {
     ...plan,
-    tasks: plan.tasks.map(t => (ids[t.id] || ids[t.parent] ? { ...t, id: r(t.id), key: t.key ?? ids[t.id + ':key'], parent: t.parent == null ? t.parent : r(t.parent), jira: t.jira ?? { start: null, due: null, summary: t.name }, saved: t.saved ?? null } : t)),
+    tasks: plan.tasks.map(t => (ids[t.id] || ids[t.parent] ? { ...t, id: r(t.id), key: t.key ?? ids[t.id + ':key'], parent: t.parent == null ? t.parent : r(t.parent), jira: t.jira ?? { start: null, due: null, summary: t.name, created: true }, saved: t.saved ?? null } : t)),
     links: plan.links.map(l => (ids[l.from] || ids[l.to] ? { ...l, from: r(l.from), to: r(l.to) } : l))
   };
 }
@@ -177,7 +191,7 @@ export function markSaved(plan, updated, linksAdded) {
   const byId = new Map(updated.map(u => [u.id, u])), added = new Map(linksAdded.map(l => [l.from + '>' + l.to, l.jiraId]));
   return {
     ...plan,
-    tasks: plan.tasks.map(t => { const u = byId.get(t.id); return u ? { ...t, jira: { start: u.start, due: u.due, summary: u.name ?? t.jira?.summary }, saved: u.property } : t; }),
+    tasks: plan.tasks.map(t => { const u = byId.get(t.id); return u ? { ...t, jira: { ...t.jira, start: u.start, due: u.due, summary: u.name ?? t.jira?.summary }, saved: u.property } : t; }),
     links: plan.links.map(l => (!l.jiraId && added.has(l.from + '>' + l.to) ? { ...l, jiraId: added.get(l.from + '>' + l.to) } : l))
   };
 }
