@@ -18,6 +18,7 @@ export { UserError };
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
 const isIso = v => typeof v === 'string' && ISO.test(v) && !Number.isNaN(Date.parse(v));
 const ACCOUNT = /^[\w:-]{1,128}$/;
+export const SYNC_QUIET = 10 * 60000;
 const MAX_ISSUES = 5000, MAX_BASELINES = 11, BASELINE_CHUNK = 2000, MAX_CLOSED = 100;
 
 /** Run async jobs on items, a few at a time; returns results in order ({ ok, value } | { ok: false, error }). */
@@ -624,6 +625,8 @@ export function createService({ store, jira, appJira = jira }) {
       if (Date.now() > deadline) break;
       const dirty = await store.get('p:' + id + ':dirty'), last = lastOf.get(id);
       if (!dirty && last && now - Date.parse(last) < DAY_MS) continue;
+      // A save in progress keeps marking its plan changed (its own Jira edits): wait until the plan is quiet, so the sync never takes a running save's revision.
+      if (dirty && now - dirty < SYNC_QUIET) continue;
       try { done.push({ id, ...(await syncPlan(id, dirty)) }); } catch (e) { console.error('syncPlan', id, e); await store.set('p:' + id + ':sync', { at: new Date().toISOString(), error: e.message }); }
     }
     return { synced: done };

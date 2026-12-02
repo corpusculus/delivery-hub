@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createService } from '../src/service.js';
+import { createService, SYNC_QUIET } from '../src/service.js';
 import { createFakeJira, START_FIELD } from '../src/fake-jira.js';
 import { demoJira, demoSettings, demoSettings2, DEMO_PROJECT } from '../src/demo.js';
 import { changes, changeCount, renameTasks, markSaved, toPlan, toRaid, propertyOf } from '../src/jira-map.js';
@@ -529,22 +529,29 @@ describe('background sync', () => {
     const cfg = res.plan.tasks.find(t => t.name === 'Configure outage management');
     data.links.push({ id: '999', from: review.id, to: cfg.id, type: 'Blocks' });
     await service.noteChange('10000');
-    expect((await service.syncDue()).synced).toEqual([]); // not opted in
+    expect((await service.syncDue({ now: Date.now() + SYNC_QUIET })).synced).toEqual([]); // not opted in
     await call('saveSettings', { settings: { autoSync: true } });
     await service.noteChange('10000');
-    const { synced } = await service.syncDue();
+    const { synced } = await service.syncDue({ now: Date.now() + SYNC_QUIET });
     expect(synced[0]).toMatchObject({ id: '10000', updated: 0 }); // the new link does not move it (already later)
     // A change that moves dates: the design task becomes longer in its property (e.g. edited by another tool).
     data.issues.find(i => i.id === design.id).properties.pmplanner.duration += 5 * 480;
     await service.noteChange('10000');
-    const again = (await service.syncDue()).synced[0];
+    const again = (await service.syncDue({ now: Date.now() + SYNC_QUIET })).synced[0];
     expect(again.updated).toBeGreaterThan(3);
     const after = await call('getPlan');
     expect(changeCount(changes(after.plan, after.plan, schedule(after.plan)))).toBe(0);
     expect(after.rev).toBe(res.rev + 1);
     expect((await call('getAudit', {})).entries[0]).toMatchObject({ by: 'app', summary: expect.stringMatching(/Background sync/) });
     // Nothing changed since: the next hourly run skips it.
-    expect((await service.syncDue()).synced).toEqual([]);
+    expect((await service.syncDue({ now: Date.now() + SYNC_QUIET })).synced).toEqual([]);
+  });
+  it('waits while the plan is still changing, so it never takes over a save in progress', async () => {
+    const { call, service } = setup();
+    await call('saveSettings', { settings: { autoSync: true } });
+    await service.noteChange(DEMO_PROJECT);
+    expect((await service.syncDue({ now: Date.now() })).synced).toEqual([]);
+    expect((await service.syncDue({ now: Date.now() + SYNC_QUIET })).synced).toHaveLength(1);
   });
   it('keeps the changed marker of a change made while the sync ran', async () => {
     const { call, service, store, jira } = setup(), k = 'p:' + DEMO_PROJECT + ':dirty';
@@ -552,9 +559,9 @@ describe('background sync', () => {
     await store.set(k, 1);
     const search = jira.search;
     jira.search = async q => { await store.set(k, 2); jira.search = search; return search(q); }; // an edit in Jira while the sync reads the plan
-    await service.syncDue();
+    await service.syncDue({ now: Date.now() + SYNC_QUIET });
     expect(await store.get(k)).toBe(2);
-    expect((await service.syncDue()).synced).toHaveLength(1);
+    expect((await service.syncDue({ now: Date.now() + SYNC_QUIET })).synced).toHaveLength(1);
     expect(await store.get(k)).toBeUndefined();
   });
 });
@@ -576,7 +583,7 @@ describe('load shared between plans', () => {
     await call('publishLoad', { rev, key: 'ADMS', runs: {} });
     await call('saveSettings', { settings: { autoSync: true } });
     await service.noteChange(DEMO_PROJECT);
-    await service.syncDue();
+    await service.syncDue({ now: Date.now() + SYNC_QUIET });
     expect((await store.get('p:' + DEMO_PROJECT + ':load')).key).toBe('ADMS');
   });
 });
@@ -653,7 +660,7 @@ describe('audit fixes', () => {
       await store.set('p:' + id + ':dirty', 1);
     }
     await store.set('sync:projects', [DEMO_PROJECT, '10001']);
-    expect((await service.syncDue()).synced.map(s => s.id)).toEqual(['10001', DEMO_PROJECT]);
+    expect((await service.syncDue({ now: Date.now() + SYNC_QUIET })).synced.map(s => s.id)).toEqual(['10001', DEMO_PROJECT]);
   });
   it('has no unsaved change after a stage gate decision (the property gets the gate key last)', async () => {
     const { call } = setup(), gate = (await call('getPlan')).plan.tasks.find(t => t.name === 'Requirements signed off');
