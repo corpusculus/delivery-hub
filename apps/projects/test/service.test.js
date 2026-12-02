@@ -382,6 +382,15 @@ describe('phase 2 backend', () => {
     expect(most).toBe(5);
     for (const i of busy) expect(actuals.filter(a => a.issueId === i.id)).toHaveLength(25);
   });
+  it('returns worklogs a page of issues per call, so a mature plan never runs past a call\'s time', async () => {
+    const { call, data } = setup();
+    for (let i = 0; i < 150; i++) data.issues.push({ id: String(60000 + i), key: 'ADMS-' + (2000 + i), fields: { summary: 'Logged ' + i, labels: [], timespent: 3600 }, worklogs: [{ id: 'w' + i, author: { accountId: 'u1' }, started: '2026-11-20T09:00:00.000+0000', timeSpentSeconds: 3600 }] });
+    const first = await call('getActuals'), second = await call('getActuals', { pageToken: first.nextPageToken });
+    expect(first.nextPageToken).toBeTruthy();
+    expect(second.nextPageToken).toBeUndefined();
+    expect([...first.actuals, ...second.actuals].filter(a => a.issueId >= '60000')).toHaveLength(150);
+    expect(await call('getActuals', { pageToken: 7 })).toMatchObject({ error: expect.stringMatching(/page/) });
+  });
   it('keeps the change history per day, still reads the old monthly values and keeps a day added at the same moment', async () => {
     const { call, store } = setup(), k = 'p:' + DEMO_PROJECT + ':audit-months', day = new Date().toISOString().slice(0, 10);
     await store.set(k, ['2026-10']); await store.set('p:' + DEMO_PROJECT + ':audit:2026-10', [{ summary: 'old' }]);

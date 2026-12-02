@@ -207,7 +207,7 @@ export function createService({ store, jira, appJira = jira }) {
     /** After a save: a comment on each issue whose planned dates moved, so Jira tells its watchers. Only when the project turned it on. */
     async noticeDateChanges(ctx, { items }) {
       if (!(await settingsOf(ctx)).notifyDateChanges) return { sent: 0, failed: [] };
-      if (!Array.isArray(items) || items.length > MAX_ISSUES) throw new UserError('Too many issues.');
+      if (!Array.isArray(items) || items.length > CHUNK.notice) throw new UserError('Tell at most ' + CHUNK.notice + ' issues at a time.');
       for (const it of items) for (const d of [it.from?.start, it.from?.due, it.to?.start, it.to?.due]) if (d != null && !isIso(d)) throw new UserError('Dates must be YYYY-MM-DD.');
       await needPlanIssues(ctx, items.map(it => it.id));
       const part = (what, a, b) => (a !== b ? what + ' ' + (a ?? 'none') + ' → ' + (b ?? 'none') : null);
@@ -508,11 +508,12 @@ export function createService({ store, jira, appJira = jira }) {
     },
 
     /** Worklogs of the plan's issues (as the user): [{ issueId, accountId, date, minutes }]. */
-    async getActuals(ctx) {
+    /** One page (up to 100 issues) of the project's worklogs; the planner asks again with `nextPageToken` until there is none, so no call runs long. */
+    async getActuals(ctx, { pageToken } = {}) {
+      if (pageToken != null && (typeof pageToken !== 'string' || pageToken.length > 2000)) throw new UserError('Not a page of worklogs.');
       const out = [];
-      let nextPageToken;
-      do {
-        const page = await jira.search({ jql: 'project = ' + ctx.projectId + ' AND timespent > 0', fields: ['worklog'], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) });
+      {
+        const page = await jira.search({ jql: 'project = ' + ctx.projectId + ' AND timespent > 0', fields: ['worklog'], maxResults: 100, ...(pageToken ? { nextPageToken: pageToken } : {}) });
         // Imported hours are logged by the app; the person who charged them is in the worklog's property, which the search leaves out:
         // read for the whole page at once. Issues with more worklogs than the search lists are read per issue, a few at a time.
         const complete = w => (w?.total ?? 0) <= (w?.worklogs ?? []).length;
@@ -525,9 +526,9 @@ export function createService({ store, jira, appJira = jira }) {
           const logs = r ? r.value : (w.worklogs ?? []).map(l => withProps.get(String(l.id)) ?? l);
           for (const l of logs) out.push({ issueId: String(issue.id), accountId: l.properties?.find(x => x.key === PROPERTY)?.value?.person ?? l.author?.accountId ?? '', date: String(l.started ?? '').slice(0, 10), minutes: Math.round((l.timeSpentSeconds ?? 0) / 60) });
         }
-        nextPageToken = page.isLast === false || page.nextPageToken ? page.nextPageToken : undefined;
-      } while (nextPageToken && out.length < 100000);
-      return { actuals: out };
+        const next = page.isLast === false || page.nextPageToken ? page.nextPageToken : undefined;
+        return { actuals: out, ...(next ? { nextPageToken: next } : {}) };
+      }
     },
 
     // ---- RAID log and change requests: Jira issues with a label, details in the issue property ----

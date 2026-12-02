@@ -19,7 +19,7 @@ import { demoOutline } from '../../src/demo.js';
 import { payloadFromTable, checkHours, mergeHours, workItemBatches, MAX_RECORDS } from '../../src/ingest.js';
 import { createChart, COLUMNS, GROUPS, parsePredecessors, formatDays, linkText } from './gantt.js';
 import { parseDuration, isoAdd } from '../../src/scheduler/calendar.js';
-import { saveAll, rebaseEdits } from '../../src/save.js';
+import { saveAll, rebaseEdits, CHUNK } from '../../src/save.js';
 import { progressCommand } from '../../src/scheduler/progress.js';
 import { newDecisions } from '../common/bookings.js';
 
@@ -163,7 +163,7 @@ const app = {
   settings: () => S.settings, canAdmin: () => S.canAdmin, baseline: () => S.baseline, baselines: () => S.baselines, scenarios: () => S.scenarios,
   setScenarios: v => (S.scenarios = v), setBaselines: v => { S.baselines = v; drawBaselines(); }, selected: () => chart.selected(), fileBase: () => fileBase(),
   projectKey: () => plan().tasks.find(t => t.key && !t.external)?.key.split('-')[0] ?? 'Project',
-  actuals: async () => (S.actuals ??= (await call('getActuals')).actuals),
+  actuals: async () => (S.actuals ??= await allActuals()),
   reloadRaid: async () => { S.raid = (await call('getRaid')).raid; },
   goTo: id => { setTab('gantt'); chart.select(id); },
   newScenario: () => newScenario(), openScenario: id => openScenario(id)
@@ -463,7 +463,7 @@ async function save() {
     await saveImportedBaseline(out.ids);
     call('appendAudit', audit).catch(e => console.error('appendAudit', e)); // the save itself went through
     const refused = new Set(out.failed.map(f => f.what)), tell = moved.filter(m => !refused.has(m.key));
-    if (tell.length) call('noticeDateChanges', { items: tell }).then(r => r.failed?.length && toast(r.failed.length + ' issues did not get the comment about their new dates.', 'error'), e => toast('People were not told about the new dates: ' + e.message, 'error'));
+    if (tell.length) noticeDateChanges(tell).then(n => n && toast(n + ' issues did not get the comment about their new dates.', 'error'), e => toast('People were not told about the new dates: ' + e.message, 'error'));
     publishLoad();
     if (S.publishing) { call('decideScenario', { id: S.publishing, decision: 'published' }).then(r => (S.scenarios = r.scenarios)).catch(() => {}); S.publishing = null; }
     const made = out.planned ? '<p><b>' + out.created + '</b> of ' + out.planned + ' new tasks are now Jira issues.</p>' : '';
@@ -480,6 +480,22 @@ async function save() {
       else if (c === 'reload') { S.saving = false; return load(); }
     } else toast(e.message, 'error');
   } finally { S.saving = false; refresh(); }
+}
+
+/** Comments on issues whose dates moved, CHUNK.notice per call so a big reschedule never runs past a call's time. Returns how many failed. */
+async function noticeDateChanges(items) {
+  let failed = 0;
+  for (let i = 0; i < items.length; i += CHUNK.notice) failed += (await call('noticeDateChanges', { items: items.slice(i, i + CHUNK.notice) })).failed?.length ?? 0;
+  return failed;
+}
+/** All of the project's worklogs, a page per call. */
+async function allActuals() {
+  const out = [];
+  for (let pageToken; ;) {
+    const r = await call('getActuals', pageToken ? { pageToken } : {});
+    out.push(...r.actuals);
+    if (!(pageToken = r.nextPageToken)) return out;
+  }
 }
 
 /** Someone saved first: when we changed different tasks, take their plan and put my edits back on top. True when merged. */
