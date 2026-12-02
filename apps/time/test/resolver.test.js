@@ -186,6 +186,20 @@ test('logWork: needs "Work on issues" and stores nothing without it', async () =
   assert.equal(store.size, 0);
 });
 
+test('getIssueTime: needs "Browse projects" and returns no worklogs without it', async () => {
+  store.set('a', log('1'));
+  jiraRoutes['GET /rest/api/3/mypermissions'] = () => [200, { permissions: { BROWSE_PROJECTS: { havePermission: false } } }];
+  const res = await run('getIssueTime', { issueId: '1' });
+  assert.deepEqual(res, { error: 'You cannot see this issue.' });
+});
+
+test('setEstimate: needs "Edit issues" and writes nothing without it', async () => {
+  jiraRoutes['GET /rest/api/3/mypermissions'] = () => [200, { permissions: { EDIT_ISSUES: { havePermission: false } } }];
+  const res = await run('setEstimate', { issueId: '1', fieldId: 'customfield_1', originalEstimateSeconds: 60, remainingEstimateSeconds: 60 });
+  assert.deepEqual(res, { error: 'You need the "Edit issues" permission to change the estimate.' });
+  assert.ok(!calls.some((c) => c.includes(' PUT ')));
+});
+
 test('setEstimate: null clears an estimate, undefined keeps it', async () => {
   let sent;
   jiraRoutes['PUT /rest/api/3/app/field/'] = (body) => { sent = body.updates[0].value; return [204, null]; };
