@@ -4,6 +4,8 @@ import { toSlots, multiplier } from './estimate.js';
 import { monthlyLoad } from './capacity.js';
 
 export const DAY_MS = 86400000;
+/** The ISO date `days` after `iso`. */
+export const isoPlus = (iso, days) => new Date(Date.parse(iso + 'T00:00:00Z') + days * DAY_MS).toISOString().slice(0, 10);
 /** Weeks ahead, from today's week, that reserved time is worked out for. */
 export const RESERVE_WEEKS = 26;
 export class UserError extends Error {

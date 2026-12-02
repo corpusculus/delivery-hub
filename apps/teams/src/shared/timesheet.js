@@ -1,10 +1,8 @@
 // SAP timesheet export: half-month periods, cost center rules and one timesheet per person.
 // Pure functions, used by the backend (src/service.js) and the SAP export page (static/sap).
-import { UserError, LEAVE_REASONS } from './model.js';
+import { UserError, LEAVE_REASONS, isoPlus } from './model.js';
 
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const DAY_MS = 86400000;
-const isoPlus = (iso, days) => new Date(Date.parse(iso + 'T00:00:00Z') + days * DAY_MS).toISOString().slice(0, 10);
 const lastOfMonth = (y, m) => new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10); // m is 1-based
 
 /** A period: 'YYYY-MM-A' (1st to 20th) or 'YYYY-MM-B' (21st to the last day of the month). */

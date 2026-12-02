@@ -7,7 +7,7 @@
 // 'refreshed-at' (when Jira was last read; plans saved before it have the plan's refreshedAt, so a refresh that changes nothing saves no new revision).
 // Several teams: 'teams' lists them; the first team uses the keys above, team tN the same keys prefixed 'tN:'.
 // 'managers' (app-wide): app managers, Jira users and groups with a Jira administrator's rights in every team.
-import { createModel, normalize, emptyState, applyLogOp, leaveMode, absenceOf, absenceIssue, dateStatus, LEAVE_REASONS, UserError, DAY_MS } from './shared/model.js';
+import { createModel, normalize, emptyState, applyLogOp, leaveMode, absenceOf, absenceIssue, dateStatus, LEAVE_REASONS, UserError, DAY_MS, isoPlus } from './shared/model.js';
 import { sampleSettings, sampleState, liveSettings, sampleReleases, sampleSync } from './shared/defaults.js';
 import { validateSettings, validateManagers } from './shared/validate.js';
 import { mapIssues, historyFromIssues, mergeTasks, issueFields, projectOf, splitFields, matchValues, ignored } from './shared/jira-map.js';
@@ -21,7 +21,6 @@ const monthOf = iso => String(iso).slice(0, 7);
 /** Every 'YYYY-MM' from the month of `from` to the month of `to`. */
 const monthsBetween = (from, to) => { const out = []; for (let [y, m] = from.split('-').map(Number); `${y}-${String(m).padStart(2, '0')}` <= monthOf(to); m === 12 ? (y++, m = 1) : m++) out.push(`${y}-${String(m).padStart(2, '0')}`); return out; };
 const utcToday = () => new Date().toISOString().slice(0, 10);
-const isoPlus = (iso, days) => new Date(Date.parse(iso + 'T00:00:00Z') + days * DAY_MS).toISOString().slice(0, 10);
 
 /** The caller's local date when it is within a day of the server's UTC date (time zones), else the UTC date. */
 export function pickDay(client, server) {
