@@ -3,7 +3,7 @@ body{display:flex;flex-direction:column;overflow:hidden}
 .group{display:flex;gap:4px;align-items:center}
 .toolbar{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;padding:7px 12px;border-bottom:1px solid var(--line);background:#fff;box-shadow:0 2px 6px #163b310f;position:relative;z-index:5}
 body:not([data-tab=gantt]) .toolbar{display:none}
-.toolbar .grow{flex:1;min-width:240px}
+.toolbar .grow{flex:1 1 auto} /* never narrower than its filters: the toolbar wraps instead of overlapping */
 .toolbar .grow input{flex:1;min-width:120px}
 #viewMenu.on>summary{border-color:var(--teal);color:var(--teal)}
 #views:empty::after{content:"None yet.";color:var(--muted);padding:3px 10px;display:block}
