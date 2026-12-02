@@ -264,7 +264,8 @@ function createTeamService({ store, jira, today, forgetSap }) {
     if (me.demo || me.access === 'team') state.completed = (await store.get('history')) ?? []; // redact() empties it for everyone else
     state.refreshedAt = await refreshedAt(state);
     const period = rangeFor(range, ctx.today);
-    const { logs, warning } = await timesheets(settings, state, period, { me });
+    // Jira refuses the whole work log search when one project or issue in it is gone or hidden; the plan must still open.
+    const { logs, warning } = await timesheets(settings, state, period, { me }).catch(e => (console.error('timesheets', e), { logs: [], warning: 'Time logged in Jira could not be read. A connected project, the internal work issue or a time off issue may no longer exist, or you cannot see it. Check them in Delivery Hub Teams settings.' }));
     state.logs = logs;
     const undo = me.access === 'team' ? await store.get('plan-undo') : null, sync = !settings.sources?.length ? [] : settings.demo ? sampleSync() : me.access === 'team' ? (await store.get('sync')) ?? [] : []; // the demo lets anyone preview the manager's view
     const releases = settings.demo ? sampleReleases(settings, ctx.today) : (await store.get('releases')) ?? [];

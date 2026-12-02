@@ -1063,6 +1063,8 @@ describe('service', () => {
     expect((await svcWith(2500).handle('measureLoads', ctx('max'), {})).error).toMatch(/not measured: more than 2000 issues/);
     expect((await svcWith(400).handle('getWorkspace', ctx('max'), {})).logsWarning).toBe('');
     expect((await svcWith(600).handle('getWorkspace', ctx('max'), {})).logsWarning).toMatch(/More than 500 issues .* Choose a shorter period/);
+    const refused = createService({ store, jira: { search: async () => { throw new Error('HTTP 400'); } }, today: () => TODAY });
+    expect((await refused.handle('getWorkspace', ctx('max'), {})).logsWarning).toMatch(/could not be read/); // the plan still opens
     expect((await svcWith(600).handle('refresh', ctx('max'), {})).error).toMatch(/more than 500 open issues/);
     // Projects with their own JQL search apart; the limit is on all of them together. 500 from the first, 100 from the second.
     Object.assign(st.projects[0], { jql: 'project = PA' });
