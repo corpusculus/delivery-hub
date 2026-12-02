@@ -71,15 +71,24 @@ if ($OutFile) {
 }
 
 if ($HookUrl) {
-  foreach ($part in @(@{ name = 'workItems'; list = $workItems }, @{ name = 'hours'; list = $hours })) {
-    for ($i = 0; $i -lt $part.list.Count; $i += $BatchSize) {
-      $batch = @($part.list[$i..([Math]::Min($i + $BatchSize - 1, $part.list.Count - 1))])
-      $body = @{ source = $Source; $part.name = $batch } | ConvertTo-Json -Depth 5
+  # An issue's progress is the average of its work items in one request: they are sent together, at most $BatchSize issues (and 1000 items) a request.
+  $itemBatches = @(); $cur = @(); $issues = 0
+  foreach ($g in @($workItems | Group-Object { "$($_.issue)".Trim().ToUpper() })) {
+    if ($cur.Count -and ($issues -ge $BatchSize -or $cur.Count + $g.Count -gt 1000)) { $itemBatches += ,$cur; $cur = @(); $issues = 0 }
+    $cur += $g.Group; $issues++
+  }
+  if ($cur.Count) { $itemBatches += ,$cur }
+  $hourBatches = @(); for ($i = 0; $i -lt $hours.Count; $i += $BatchSize) { $hourBatches += ,@($hours[$i..([Math]::Min($i + $BatchSize - 1, $hours.Count - 1))]) }
+  foreach ($part in @(@{ name = 'workItems'; batches = $itemBatches }, @{ name = 'hours'; batches = $hourBatches })) {
+    $n = 0
+    foreach ($batch in $part.batches) {
+      $n++
+      $body = @{ source = $Source; $part.name = @($batch) } | ConvertTo-Json -Depth 5
       try {
         $res = Invoke-RestMethod -Method Post -Uri $HookUrl -Headers @{ Authorization = "Bearer $Token" } -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
-        Write-Host "$($part.name) $($i + 1)-$($i + $batch.Count):" ($res | ConvertTo-Json -Depth 5 -Compress)
+        Write-Host "$($part.name) batch $n ($(@($batch).Count) records):" ($res | ConvertTo-Json -Depth 5 -Compress)
       } catch {
-        Write-Error "$($part.name) $($i + 1)-$($i + $batch.Count) failed: $($_.ErrorDetails.Message) $($_.Exception.Message)"
+        Write-Error "$($part.name) batch $n failed: $($_.ErrorDetails.Message) $($_.Exception.Message)"
       }
     }
   }

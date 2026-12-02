@@ -66,7 +66,7 @@ There are two ways in, with the same data:
 
    The answer is a fixed message (imported, refused, wrong token...), so the app stays eligible for *Runs on Atlassian*;
    the counts and the reason a request was refused are in the app log: `forge logs -e production`.
-   At most 50 records per request. The web trigger reaches every project the app can see, so keep the URL and token secret.
+   At most 50 issues (all work items of one issue in the same request, counted once; at most 1,000 work items) or rows of hours per request. The web trigger reaches every project the app can see, so keep the URL and token secret.
    Set it up once per environment:
 
    ```

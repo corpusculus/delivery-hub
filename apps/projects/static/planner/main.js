@@ -16,7 +16,7 @@ import { parseCsv, toCsv, tableOf, parseTable, parseRecords } from '../../src/io
 import { toXlsx, readXlsx } from '../../src/io/xlsx.js';
 import { importCommand, updateCommand, backupOf, restoreCommand, mapPeople, autoMap, reviewedUpdate, suggestedIssueKeys } from '../../src/io/outline.js';
 import { demoOutline } from '../../src/demo.js';
-import { payloadFromTable, checkHours, mergeHours, MAX_RECORDS } from '../../src/ingest.js';
+import { payloadFromTable, checkHours, mergeHours, workItemBatches, MAX_RECORDS } from '../../src/ingest.js';
 import { createChart, COLUMNS, GROUPS, parsePredecessors, formatDays, linkText } from './gantt.js';
 import { parseDuration, isoAdd } from '../../src/scheduler/calendar.js';
 import { saveAll, rebaseEdits } from '../../src/save.js';
@@ -769,10 +769,11 @@ async function importExternal() {
     'Only issues of this project are touched, and Jira is updated right away. Importing the same file again changes nothing.</p>', [['cancel', 'Cancel'], ['ok', 'Import', true]]);
   if (c !== 'ok') return;
   const sum = { progress: { updated: 0, unchanged: 0 }, hours: { created: 0, updated: 0, unchanged: 0 }, skipped: [] };
-  // The server takes MAX_RECORDS at a time.
-  for (const [list, field] of [[items, 'workItems'], [hours, 'hours']])
-    for (let i = 0; i < list.length; i += MAX_RECORDS) {
-      const r = await call('importExternal', { payload: { source: data.source ?? 'file', [field]: list.slice(i, i + MAX_RECORDS) } });
+  // The server takes MAX_RECORDS issues or rows at a time; an issue's work items always go together.
+  const hourBatches = Array.from({ length: Math.ceil(hours.length / MAX_RECORDS) }, (_, i) => hours.slice(i * MAX_RECORDS, (i + 1) * MAX_RECORDS));
+  for (const [batches, field] of [[workItemBatches(items), 'workItems'], [hourBatches, 'hours']])
+    for (const batch of batches) {
+      const r = await call('importExternal', { payload: { source: data.source ?? 'file', [field]: batch } });
       for (const g of ['progress', 'hours']) for (const k of Object.keys(sum[g])) sum[g][k] += r[g][k];
       sum.skipped.push(...r.skipped);
     }

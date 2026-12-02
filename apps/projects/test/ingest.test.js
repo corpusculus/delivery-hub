@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { createFakeJira } from '../src/fake-jira.js';
 import { createService } from '../src/service.js';
 import { demoJira, demoOrg, DEMO_PROJECT } from '../src/demo.js';
-import { payloadFromTable, progressOf, checkPayload, checkHours, mergeHours, MAX_RECORDS } from '../src/ingest.js';
+import { payloadFromTable, progressOf, checkPayload, checkHours, mergeHours, workItemBatches, MAX_RECORDS } from '../src/ingest.js';
 import { parseRecords } from '../src/io/csv.js';
 
 function setup({ fail } = {}) {
@@ -16,6 +16,16 @@ function setup({ fail } = {}) {
 }
 
 describe('imports from TFS and a time-charging tool', () => {
+  it('sends all work items of an issue in one request, so its progress is the average of all of them', () => {
+    // 60 issues, KAN-1 with items at the start and the end of the file.
+    const items = [{ issue: 'KAN-1', state: 'Done' }, ...Array.from({ length: 59 }, (_, i) => ({ issue: 'KAN-' + (i + 2), state: 'New' })), { issue: 'kan-1', state: 'New' }];
+    const batches = workItemBatches(items);
+    expect(batches.map(b => new Set(b.map(r => r.issue.toUpperCase())).size)).toEqual([MAX_RECORDS, 10]);
+    expect(batches[0].filter(r => r.issue.toUpperCase() === 'KAN-1')).toHaveLength(2);
+    expect(progressOf(checkPayload({ workItems: batches[0] }).workItems.filter(r => r.issue === 'KAN-1'))).toBe(50);
+    // Many items of one issue count once.
+    expect(checkPayload({ workItems: Array.from({ length: 200 }, () => ({ issue: 'KAN-1', state: 'Done' })) }).workItems).toHaveLength(200);
+  });
   it('turns work item states and work into progress', () => {
     expect(progressOf([{ state: 'Closed' }])).toBe(100);
     expect(progressOf([{ state: 'Active', completed: 6, remaining: 2 }, { state: 'New' }])).toBe(38);

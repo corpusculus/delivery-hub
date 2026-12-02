@@ -6,7 +6,7 @@ import { PROPERTY } from './jira-map.js';
 import { text } from './org.js';
 
 // Each record costs at least one Jira call, one after another, inside a 25 s resolver call.
-export const MAX_RECORDS = 50;
+export const MAX_RECORDS = 50, MAX_WORK_ITEMS = 1000;
 const KEY = /^[A-Z][A-Z0-9_]+-\d+$/, ISO = /^\d{4}-\d{2}-\d{2}$/;
 const DONE = /^(done|closed|resolved|completed|removed)$/i, NEW = /^(new|to do|proposed|open)$/i;
 const num = v => (v === '' || v == null ? null : Number(String(v).replace(',', '.')));
@@ -39,7 +39,9 @@ export function checkPayload(p) {
   if (!p || typeof p !== 'object') fail('Send a JSON object with "workItems" and/or "hours".');
   const items = Array.isArray(p.workItems) ? p.workItems : [], hours = Array.isArray(p.hours) ? p.hours : [];
   if (!items.length && !hours.length) fail('Nothing to import: "workItems" and "hours" are both empty.');
-  if (items.length + hours.length > MAX_RECORDS) fail('Send at most ' + MAX_RECORDS + ' records at a time.');
+  // An issue's progress is the average of its work items in one request, so they travel together and count once (one edit per issue).
+  const issues = new Set(items.map(r => text(r?.issue, 40).toUpperCase())).size;
+  if (items.length > MAX_WORK_ITEMS || issues + hours.length > MAX_RECORDS) fail('Send at most ' + MAX_RECORDS + ' issues (all work items of an issue count once) or rows of hours, and at most ' + MAX_WORK_ITEMS + ' work items, at a time.');
   return {
     source: text(p.source, 40) || 'import',
     workItems: items.map((r, i) => {
@@ -50,6 +52,16 @@ export function checkPayload(p) {
     }),
     hours: hours.map(checkHours)
   };
+}
+
+/** Work items split into requests: all items of an issue in the same one (its progress is their average), at most MAX_RECORDS issues each. */
+export function workItemBatches(items) {
+  const out = [];
+  for (const g of group(items, r => String(r.issue ?? '').trim().toUpperCase()).values()) {
+    const last = out.at(-1);
+    if (last && last.issues < MAX_RECORDS && last.items.length + g.length <= MAX_WORK_ITEMS) { last.items.push(...g); last.issues++; } else out.push({ items: [...g], issues: 1 });
+  }
+  return out.map(b => b.items);
 }
 
 /** CSV rows (header first) → payload. A sheet with an "Hours" column is charged hours; one with State, Progress or Remaining is work items. */
