@@ -159,7 +159,8 @@ export function changes(loaded, plan, result, { accountOf } = {}) {
     }
     const row = result.byId.get(t.id), pub = t.excluded ? null : publishedOf(t, row, plan.calendar.dayMinutes);
     const property = { ...propertyOf(t, plan.links, inPlan), ...(pub ? { pub } : {}) };
-    const start = !t.excluded && row ? row.startDate : t.jira?.start ?? null, due = !t.excluded && row ? row.finishDate : t.jira?.due ?? null;
+    // Excluded and finished issues keep the dates they have in Jira.
+    const keep = t.excluded || t.done || !row, start = keep ? t.jira?.start ?? null : row.startDate, due = keep ? t.jira?.due ?? null : row.finishDate;
     const datesChanged = start !== (t.jira?.start ?? null) || due !== (t.jira?.due ?? null), renamed = t.name !== t.jira?.summary;
     // A task created by this save got its assignee with the create (it has no saved property yet).
     const reassigned = accountOf && !(t.jira?.created && !t.saved) && primary !== primaryOf(t.saved?.assignments);

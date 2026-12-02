@@ -101,7 +101,9 @@ export function schedule(plan, opts = {}) {
   const blocked = new Map(leaves.map(t => [t.id, blockedOf(t)]));
   const endOf = (t, es) => cal.advance(es, dur(t), blocked.get(t.id)) + gaps(t);
   const startOf = (t, lf) => cal.retreat(lf - gaps(t), dur(t), blocked.get(t.id));
-  const pinned = t => (t.mode === 'manual' && t.start) || ['MSO', 'MFO'].includes(constraintOf(t)?.type) || t.external;
+  // Finished work stays where Jira has it: it neither moves nor pushes its successors.
+  const finished = t => t.done && !t.external && (t.jira?.start || t.jira?.due);
+  const pinned = t => (t.mode === 'manual' && t.start) || ['MSO', 'MFO'].includes(constraintOf(t)?.type) || t.external || finished(t);
 
   // ---- forward pass: earliest dates ----
   const ES = new Map(), EF = new Map();
@@ -118,6 +120,7 @@ export function schedule(plan, opts = {}) {
     const t = byTask.get(id), d = dur(t) + gaps(t), byLinks = required(id, d, ES, EF), c = constraintOf(t);
     let es;
     if (t.external) es = cal.toWork(t.start);
+    else if (finished(t)) es = t.jira.due ? cal.toWorkEnd(t.jira.due) - d : cal.toWork(t.jira.start); // by its finish, as a milestone ends its day
     else if (t.mode === 'manual' && t.start) {
       es = cal.toWork(t.start);
       if (byLinks > es) warn(id, 'Manually scheduled before its predecessors allow (' + cal.dateOf(byLinks) + '). The date is kept.');

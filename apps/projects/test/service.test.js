@@ -60,6 +60,17 @@ describe('jira mapping', () => {
     expect(() => schedule(plan)).not.toThrow();
     expect(toRaid(issues)[0]).toMatchObject({ probability: null, impact: 3, tasks: [], mitigation: '' });
   });
+  it('leaves finished issues on their Jira dates: they neither move nor push their successors', () => {
+    const settings = demoSettings(), plan = { projectStart: '2026-12-01', calendar: settings.calendar, links: [{ from: '1', to: '2', type: 'FS', lag: 0 }], tasks: [
+      { id: '1', key: 'X-1', name: 'Done long ago', duration: 960, done: true, jira: { start: '2025-06-02', due: '2025-06-03', summary: 'Done long ago' }, saved: null },
+      { id: '2', key: 'X-2', name: 'Next', duration: 480, jira: { start: null, due: null, summary: 'Next' }, saved: null }] };
+    const r = schedule(plan);
+    expect([r.byId.get('1').startDate, r.byId.get('2').startDate]).toEqual(['2025-06-02', '2026-12-01']);
+    expect(changes(plan, plan, r).update.find(u => u.id === '1')).toMatchObject({ start: '2025-06-02', due: '2025-06-03' });
+    // Closed with a due date only: still kept.
+    plan.tasks[0].jira = { start: null, due: '2025-06-03', summary: 'Done long ago' };
+    expect(changes(plan, plan, schedule(plan)).update.find(u => u.id === '1')).toMatchObject({ start: null, due: '2025-06-03' });
+  });
   it('stores only non-default dependency details on the successor', () => {
     expect(propertyOf({ id: 'b', duration: 480 }, [{ from: 'a', to: 'b', type: 'FS', lag: 0 }, { from: 'c', to: 'b', type: 'FF', lag: -480 }])).toEqual({ v: 1, parent: null, order: 0, duration: 480, preds: { c: { type: 'FF', lag: -480 } } });
   });
