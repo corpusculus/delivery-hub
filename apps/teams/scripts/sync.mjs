@@ -12,7 +12,7 @@ const env = process.env, DAY = 86400000;
 
 /**
  * items: the original tool's tasks { id, title, url, open, changed (ISO) }.
- * cloud: Jira Cloud issues with this tool's label { key, extId, summary, done, resolved (ISO or null) }.
+ * cloud: Jira Cloud issues with this tool's label { key, extId, summary, done, resolved (ISO or null), updated (ISO) }.
  */
 export function planSync(items, cloud) {
   const byId = new Map(cloud.map(c => [c.extId, c])), out = { create: [], update: [], closeCloud: [], closeSource: [], conflicts: [] };
@@ -20,7 +20,8 @@ export function planSync(items, cloud) {
     const c = byId.get(it.id);
     if (!c) { if (it.open) out.create.push(it); continue; } // closed before it was ever copied: nothing to do
     if (c.summary !== it.title.slice(0, 250)) out.update.push({ key: c.key, item: it });
-    if (!it.open && !c.done) out.closeCloud.push({ key: c.key, item: it });
+    // Closed in the original: close the Cloud issue, unless someone changed it after (e.g. reopened it). Then a person decides.
+    if (!it.open && !c.done) (Date.parse(c.updated) > Date.parse(it.changed) ? out.conflicts : out.closeCloud).push({ key: c.key, item: it });
     // Done in Cloud: close the original, unless someone changed it after (e.g. reopened it). Then a person decides.
     if (it.open && c.done) (Date.parse(it.changed) <= Date.parse(c.resolved) ? out.closeSource : out.conflicts).push({ key: c.key, item: it });
   }
@@ -77,8 +78,8 @@ const cloud = () => {
       const out = [];
       let nextPageToken;
       do {
-        const page = await api('/search/jql', { method: 'POST', body: { jql: 'labels = "' + label + '"', fields: ['summary', 'status', 'resolutiondate', 'fixVersions'], properties: ['relay.original'], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) } });
-        for (const i of page.issues ?? []) out.push({ key: i.key, extId: String(i.properties?.['relay.original']?.id ?? ''), summary: i.fields.summary, done: i.fields.status?.statusCategory?.key === 'done', resolved: i.fields.resolutiondate ?? null, fixVersions: (i.fields.fixVersions ?? []).map(v => v.name) });
+        const page = await api('/search/jql', { method: 'POST', body: { jql: 'labels = "' + label + '"', fields: ['summary', 'status', 'resolutiondate', 'updated', 'fixVersions'], properties: ['relay.original'], maxResults: 100, ...(nextPageToken ? { nextPageToken } : {}) } });
+        for (const i of page.issues ?? []) out.push({ key: i.key, extId: String(i.properties?.['relay.original']?.id ?? ''), summary: i.fields.summary, done: i.fields.status?.statusCategory?.key === 'done', resolved: i.fields.resolutiondate ?? null, updated: i.fields.updated ?? null, fixVersions: (i.fields.fixVersions ?? []).map(v => v.name) });
         nextPageToken = page.isLast ? undefined : page.nextPageToken;
       } while (nextPageToken);
       return out;
@@ -201,7 +202,7 @@ async function syncOne(source, jc, dry) {
     for (const { key, item } of todo.closeCloud) await jc.close(key, 'Closed in ' + source.name + ': ' + item.url).then(() => run.closed++, e => problem('close ' + key, e));
     for (const { key, item } of todo.closeSource) await source.close(item.id, key).then(() => run.closed++, e => problem('close ' + item.id + ' in ' + source.name, e));
     run.conflicts = todo.conflicts.length;
-    if (run.conflicts && !run.note) run.note = 'Done in Jira Cloud but changed in ' + source.name + ' since: ' + todo.conflicts.map(c => c.key).slice(0, 5).join(', ');
+    if (run.conflicts && !run.note) run.note = 'Closed on one side but changed on the other since, a person decides: ' + todo.conflicts.map(c => c.key).slice(0, 5).join(', ');
   } catch (e) { problem('run', e); }
   if (!source.syncIssue) console.warn(source.name + ': no sync issue set, so Delivery Hub Teams cannot show this run.');
   else await jc.heartbeat(source.syncIssue, run).catch(e => console.error(source.name, 'sync issue', e.message));

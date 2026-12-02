@@ -12,16 +12,18 @@ it('copies new open tasks once, keeps titles current, and closes on whichever si
     item('4', { open: false }),                                  // closed in the original → close in Cloud
     item('5'),                                                   // done in Cloud, untouched since → close the original
     item('6', { changed: '2026-11-25T10:00:00Z' }),              // done in Cloud, but changed in the original after → a person decides
-    item('7')                                                    // already in step → nothing
+    item('7'),                                                   // already in step → nothing
+    item('9', { open: false })                                   // closed in the original, but reopened in Cloud after → a person decides
   ], [
     cloud('C-3', '3'), cloud('C-4', '4'), cloud('C-5', '5', { done: true, resolved: '2026-11-21T09:00:00Z' }),
-    cloud('C-6', '6', { done: true, resolved: '2026-11-21T09:00:00Z' }), cloud('C-7', '7')
+    cloud('C-6', '6', { done: true, resolved: '2026-11-21T09:00:00Z' }), cloud('C-7', '7'),
+    cloud('C-9', '9', { updated: '2026-11-22T10:00:00Z' })
   ]);
   expect(plan.create.map(x => x.id)).toEqual(['1']);
   expect(plan.update.map(x => [x.key, x.item.title])).toEqual([['C-3', 'Renamed']]);
   expect(plan.closeCloud.map(x => x.key)).toEqual(['C-4']);
   expect(plan.closeSource.map(x => x.item.id)).toEqual(['5']);
-  expect(plan.conflicts.map(x => x.key)).toEqual(['C-6']);
+  expect(plan.conflicts.map(x => x.key)).toEqual(['C-6', 'C-9']);
   const long = 'x'.repeat(300); // Jira keeps the first 250 characters
   expect(planSync([item('8', { title: long })], [cloud('C-8', '8', { summary: long.slice(0, 250) })]).update).toEqual([]);
 });

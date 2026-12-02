@@ -19,7 +19,7 @@ Jira Server┘   every 15 min      └─ INT-9 "Bugzilla sync"   the script rec
 | Title, open or closed | Assignee, estimate, due date and Team date, work logs, comments |
 
 Status goes both ways, once:
-- **Closed in the original** → the script moves the Cloud issue to Done.
+- **Closed in the original** → the script moves the Cloud issue to Done, unless someone changed the Cloud issue after (for example reopened it): then it reports it as *needs a look*.
 - **Done in Jira Cloud** → the script closes the original (Bugzilla: `RESOLVED FIXED`; Jira Server: the first transition to a done status), with a comment naming the Cloud issue.
   If someone changed the original after the Cloud issue was resolved (for example reopened it), the script does nothing and reports it as *needs a look* in Delivery Hub Teams, so a person decides.
 
