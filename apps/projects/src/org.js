@@ -93,8 +93,10 @@ export function createOrg({ store, jira }) {
       const next = { managers: people('managers', 'Resource managers'), finance: people('finance', 'Finance viewers'), portfolio: people('portfolio', 'Portfolio managers'),
         appManagers: people('appManagers', 'App managers', 50), appManagerGroups: groups('appManagerGroups', 'App manager groups'),
         managerGroups: groups('managerGroups', 'Resource manager groups'), financeGroups: groups('financeGroups', 'Finance viewer groups'), portfolioGroups: groups('portfolioGroups', 'Portfolio manager groups') };
-      const ids = [...new Set(['managers', 'finance', 'portfolio', 'appManagers'].flatMap(k => next[k]))], known = ids.length ? await jira.userNames(ids) : {};
-      const unknown = ids.filter(id => !known[id]);
+      // The format check above already stops names and emails; a failed lookup only skips the "is this a real user" check.
+      const ids = [...new Set(['managers', 'finance', 'portfolio', 'appManagers'].flatMap(k => next[k]))];
+      const known = ids.length ? await jira.userNames(ids).catch(e => { console.error('userNames', e); return null; }) : {};
+      const unknown = known ? ids.filter(id => !known[id]) : [];
       if (unknown.length) throw new UserError('Not Jira users, remove them: ' + unknown.join(', ') + '.');
       await store.set('org:settings', next);
       return { settings: next };
