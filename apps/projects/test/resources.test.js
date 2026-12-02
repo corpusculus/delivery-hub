@@ -79,6 +79,14 @@ describe('resources', () => {
     expect(dates(r, 'c')).toEqual(['2026-12-04', '2026-12-04']);
     expect(overallocations(resourceLoad(leveled, r, [ana]))).toEqual([]);
   });
+  it('at equal priority and start, delays the task with slack, not the critical one', () => {
+    // a (critical, c follows it) and b (3 days of slack) both need Ana on the first two days.
+    const p = plan([{ id: 'a', duration: 2 * D, assignments: [{ resource: 'ana', units: 100 }] }, { id: 'b', duration: 2 * D, assignments: [{ resource: 'ana', units: 100 }] }, { id: 'c', duration: 3 * D }],
+      [{ from: 'a', to: 'c', type: 'FS' }]);
+    const { delays } = level(p, [ana]);
+    expect([...delays]).toEqual([['b', 2 * D]]);
+    expect(schedule({ ...p, tasks: p.tasks.map(t => ({ ...t, levelDelay: delays.get(t.id) ?? 0 })) }).finish).toBe(schedule(p).finish);
+  });
   it('levels a plan whose links loop, without the link that closes the loop', () => {
     const p = plan([{ id: 'a', assignments: [{ resource: 'ana', units: 100 }] }, { id: 'b' }, { id: 'c' }, { id: 'd', assignments: [{ resource: 'ana', units: 100 }] }],
       [{ from: 'a', to: 'b', type: 'FS' }, { from: 'b', to: 'a', type: 'FS' }, { from: 'b', to: 'c', type: 'FS' }]);

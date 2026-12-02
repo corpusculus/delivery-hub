@@ -164,7 +164,7 @@ export function level(plan, resources, { today, absences, taken, booked } = {}) 
   const preds = new Map(leaves.map(id => [id, []])), succs = new Map(leaves.map(id => [id, []]));
   for (const l of links) { preds.get(l.to).push(l); succs.get(l.from).push(l); }
   const fixed = t => t.done || (t.progress ?? 0) > 0 || t.mode === 'manual' || ['MSO', 'MFO'].includes(t.constraint?.type) || t.external;
-  const rank = id => { const t = byId.get(id), r = result.byId.get(id); return [-(t.projectPriority ?? 500), -(t.priority ?? 500), r.start, -r.ts, id]; };
+  const rank = id => { const t = byId.get(id), r = result.byId.get(id); return [-(t.projectPriority ?? 500), -(t.priority ?? 500), r.start, r.ts, id]; }; // placed first = keeps its dates: less slack goes first
   const cmp = (a, b) => { const x = rank(a), y = rank(b); for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return 0; };
   const used = new Map(); // resource → Map(date → minutes)
   const capacity = (res, d) => { const [a, b] = cal.bounds(d); return capacityOn(cap.get(res) ?? { id: res }, d, b - a, away.get(res), { taken, booked }); };
