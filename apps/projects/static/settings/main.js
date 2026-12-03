@@ -40,6 +40,7 @@ async function load() {
     field('Scope (JQL)', '<input type="text" name="jql" value="' + esc(s.jql) + '" placeholder="issuetype != Bug" style="width:100%">', 'Added to "project = this project". Leave empty to plan every issue.') +
     field('Dependency link type', '<select name="linkType">' + options(o.linkTypes.map(t => [t.name, t.name + ' (' + t.outward + ')']), s.linkType) + '</select>', 'Predecessor "' + esc(o.linkTypes.find(t => t.name === s.linkType)?.outward ?? 'blocks') + '" successor.') +
     field('Start date field', '<select name="startField">' + options([['', 'None (write Due date only)'], ...o.dateFields.map(f => [f.id, f.name])], s.startField ?? '') + '</select>', 'Planned finish is written to Due date. Both fields must be on the issue edit screen.') +
+    field('Team date field', '<select name="teamDateField" aria-label="Team date field">' + options([['auto', 'Detect Team date'], ['', 'Off'], ...o.dateFields.filter(f => /^customfield_\d+$/.test(f.id)).map(f => [f.id, f.name])], s.teamDateField ?? 'auto') + '</select>', 'Choose the same date field as Delivery Hub Teams if it uses a custom name.') +
     field('Issue type for new tasks', '<select name="taskType">' + options([['', 'Task (default)'], ...o.issueTypes.map(t => [t.id, t.name])], s.taskType ?? '') + '</select>') +
     field('Issue type for milestones', '<select name="milestoneType">' + options([['', 'Same as tasks'], ...o.issueTypes.map(t => [t.id, t.name])], s.milestoneType ?? '') + '</select>')) +
     '<div class="actions"><button class="primary">Save settings</button></div>';
@@ -47,7 +48,7 @@ async function load() {
     e.preventDefault();
     const f = new FormData($('form')), min = v => Math.round(Number(v) * 60), [h, m] = String(f.get('dayStart')).split(':').map(Number);
     const next = {
-      projectStart: f.get('projectStart'), jql: f.get('jql'), linkType: f.get('linkType'), startField: f.get('startField') || null,
+      projectStart: f.get('projectStart'), jql: f.get('jql'), linkType: f.get('linkType'), startField: f.get('startField') || null, teamDateField: f.get('teamDateField'),
       taskType: f.get('taskType') || null, milestoneType: f.get('milestoneType') || null,
       autoSync: f.get('autoSync') === 'on', scheduleFrom: f.get('scheduleFrom'), projectFinish: f.get('projectFinish') || null, requireApproval: f.get('requireApproval') === 'on', notifyDateChanges: f.get('notifyDateChanges') === 'on', priority: Number(f.get('priority')) || 0,
       budget: f.get('budget') === '' ? null : Number(f.get('budget')), costCode: f.get('costCode'),

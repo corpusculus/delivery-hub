@@ -5,7 +5,7 @@ const list = s => String(s || '').split(',').map(x => x.trim().toLowerCase()).fi
 
 export function issueFields(settings) {
   const g = settings.general;
-  return ['summary', 'project', 'issuetype', 'components', 'labels', 'assignee', 'timeoriginalestimate', 'issuelinks', 'timespent', 'resolutiondate', 'duedate', ...splitFields(settings), g.storyPointsField, g.teamDateField].filter(Boolean);
+  return ['summary', 'project', 'issuetype', 'components', 'labels', 'assignee', 'timeoriginalestimate', 'issuelinks', 'timespent', 'resolutiondate', 'duedate', 'priority', 'created', ...splitFields(settings), g.storyPointsField, g.teamDateField].filter(Boolean);
 }
 
 /** Custom fields that split a shared Jira project, tell task types apart or switch on factors; they must be read with each issue. */
@@ -98,10 +98,14 @@ export function mapIssues(issues, settings, completed, todayIso) {
     const blockers = (f.issuelinks || []).filter(l => l.type?.name?.toLowerCase() === linkType && l.inwardIssue).map(l => 'jira-' + l.inwardIssue.id);
     const labels = (f.labels ?? []).map(l => String(l).toLowerCase()), src = (settings.sources ?? []).find(x => labels.includes(x.label))?.name;
     const prefer = f.assignee ? person(f.assignee.accountId) : -1, asked = String(f.duedate ?? '').slice(0, 10), promised = g.teamDateField ? String(f[g.teamDateField] ?? '').slice(0, 10) : '';
+    const priority = String(f.priority?.name ?? '').trim().slice(0, 40), created = String(f.created ?? '').slice(0, 10);
+    const troubleshooting = /^(bug|incident)$/i.test(f.issuetype?.name ?? '');
     tasks.push({
       id: 'jira-' + issue.id, key: issue.key, name: base.summary || issue.key, p, s, type, factors,
       work: Math.max(1, toSlots(est.hours, g.slotHours)), buffer: toSlots(est.buffer, g.slotHours), source: est.source,
       deps: blockers, ready: 0, assignee: f.assignee ? { id: f.assignee.accountId, name: f.assignee.displayName } : null, ...(prefer >= 0 ? { prefer } : {}),
+      ...(priority ? { priority } : {}), ...(/^\d{4}-\d{2}-\d{2}$/.test(created) && Number.isFinite(Date.parse(created)) ? { created } : {}),
+      ...(troubleshooting ? { troubleshooting } : {}),
       ...(asked ? { asked } : {}), ...(promised ? { promised } : {}), ...(src ? { src } : {})
     });
   }

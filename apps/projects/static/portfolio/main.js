@@ -1,6 +1,6 @@
 // Portfolio page (Jira global page): every project the user can browse that belongs to the portfolio, scheduled with the same engine.
 // Cross-project views: health, timeline and milestones, consolidated resources, capacity vs demand, prioritization, OKRs, scenarios.
-import { call, openPage } from '../common/backend.js';
+import { call, openPage, plannerLocation } from '../common/backend.js';
 import { decideBooking, bookingActions } from '../common/bookings.js';
 import { $, esc, options, dialog, toast, fmtDate, markTab, isoOf } from '../common/ui.js';
 import { chart, heatmap, tiles, badge, meter, STATUS } from '../common/charts.js';
@@ -26,6 +26,7 @@ const confirmRemove = async what => (await dialog('Remove', '<p>Remove ' + esc(w
 async function load() {
   const [pf, org, list] = await Promise.all([call('getPortfolio'), call('getOrg'), call('listProjects', { query: '' })]);
   Object.assign(P, { portfolio: pf.portfolio, roles: pf.roles, org, all: list.projects });
+  $('enablePlan').hidden = !P.roles.managePortfolio || !P.all.length;
   const ids = [...new Set(P.portfolio.nodes.flatMap(n => n.projects))];
   const pick = ids.length ? ids : list.projects.slice(0, 20).map(p => p.id);
   // One project per call (each reads its whole plan, and a big one can fill a call's time), the calls side by side; results stay in order.
@@ -48,7 +49,23 @@ async function load() {
 }
 /** A project name that opens its plan (clicks are handled once, on the view). */
 const planLink = (key, html) => '<button class="link" data-plan="' + esc(key) + '" title="Open the project plan">' + html + '</button>';
-$('view').addEventListener('click', e => { const b = e.target.closest('[data-plan]'); if (b) openPage('pm-planner', b.dataset.plan); });
+$('view').addEventListener('click', e => { const b = e.target.closest('[data-plan]'); if (b) openPage('pm-planner', b.dataset.plan).catch(err => toast(err.message, 'error')); });
+$('enablePlan').onclick = async () => {
+  const known = new Set(P.projects.filter(p => p.settings.showPage).map(p => p.id));
+  const projects = P.all.filter(p => !known.has(p.id));
+  if (!projects.length) return toast('Project plans are enabled for these projects.');
+  const control = '<label>Jira project <select id="enableProject">' + options(projects.map(p => [p.id, p.key + ' · ' + p.name])) + '</select></label>';
+  if ((await dialog('Enable project plan', '<p>Add the Project plan tab to a Jira project.</p>' + control, [['cancel', 'Cancel'], ['enable', 'Enable plan', true]])) !== 'enable') return;
+  const p = projects.find(p => p.id === $('enableProject').value);
+  if (!p) return;
+  $('enablePlan').disabled = true;
+  try {
+    await call('enableProjectPlan', { projectId: p.id });
+    if (P.projects.some(x => x.id === p.id)) P.projects.find(x => x.id === p.id).settings.showPage = true;
+    if ((await dialog('Project plan enabled', '<p>' + esc(p.name) + ' now has a Project plan tab in Jira.</p>', [['close', 'Done'], ['open', 'Open project plan', true]])) === 'open') await openPage('pm-planner', p.key);
+  } catch (e) { toast(e.message, 'error'); }
+  finally { $('enablePlan').disabled = false; }
+};
 const notice = text => { $('notice').hidden = !text; $('notice').textContent = text ?? ''; };
 const nodeOf = projectId => P.portfolio.nodes.find(n => n.projects.includes(projectId));
 async function savePortfolio(next) {
@@ -392,5 +409,8 @@ function draw() {
 $('tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) { P.tab = b.dataset.tab; enter(); draw(); } };
 /** Plays the entrance animation for a tab change, not for the redraws after each edit. */
 function enter() { const v = $('view'); v.classList.add('enter'); clearTimeout(v.enterTimer); v.enterTimer = setTimeout(() => v.classList.remove('enter'), 900); }
-if (Object.hasOwn(VIEWS, location.hash.slice(1))) P.tab = location.hash.slice(1);
-load().catch(e => { notice(e.message); $('view').innerHTML = ''; });
+plannerLocation().then(loc => {
+  const tab = new URLSearchParams(loc.search).get('tab') ?? loc.hash.slice(1);
+  if (Object.hasOwn(VIEWS, tab)) P.tab = tab;
+  return load();
+}).catch(e => { notice(e.message); $('view').innerHTML = ''; });

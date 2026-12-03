@@ -10,12 +10,12 @@
 <body data-tab="gantt">
 <header class="bar">
   <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#c2e9bb"/><g fill="#1d4740"><rect x="6" y="8" width="11" height="4" rx="2"/><rect x="10" y="14" width="12" height="4" rx="2"/><rect x="14" y="20" width="7" height="4" rx="2"/></g><path d="M24.5 19.2l2.8 2.8-2.8 2.8-2.8-2.8z" fill="#964222"/></svg><span class="brand">Project plan</span>
-  <nav class="tabs" id="tabs" aria-label="Planner views"><button data-tab="gantt" data-icon="gantt" class="active">Gantt</button><button data-tab="network" data-icon="network">Network</button><button data-tab="resources" data-icon="people">Resources (this project)</button><button data-tab="costs" data-icon="coins">Costs</button><button data-tab="risks" data-icon="risk">Risks &amp; gates</button><button data-tab="reports" data-icon="chart">Reports</button><button data-tab="history" data-icon="clock">History &amp; approvals</button></nav>
+  <nav class="tabs" id="tabs" aria-label="Planner views"><button data-tab="gantt" data-icon="gantt" class="active">Gantt</button><button data-tab="dates" id="datesTab" hidden>Team dates</button><button data-tab="network" data-icon="network">Network</button><button data-tab="resources" data-icon="people">Resources (this project)</button><button data-tab="costs" data-icon="coins">Costs</button><button data-tab="risks" data-icon="risk">Risks &amp; gates</button><button data-tab="reports" data-icon="chart">Reports</button><button data-tab="history" data-icon="clock">History &amp; approvals</button></nav>
   <div class="group">
     <button id="portfolioLink" data-icon="grid" title="All projects: health, timeline, people across projects">Portfolio</button>
     <button id="undo" class="icon" data-icon="undo" title="Undo (Ctrl+Z)" aria-label="Undo"></button>
     <button id="redo" class="icon" data-icon="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"></button>
-    <button id="save" class="primary" title="Write changes to Jira (Ctrl+S)">Save</button>
+    <button id="save" class="primary" title="Write changes to Jira (Ctrl+S)" disabled>Save to Jira</button>
     <details class="menu right"><summary class="button" data-icon="transfer">Import / Export</summary>
       <div class="menu-pop"><div class="cols">
         <div><h4>Import</h4><button data-import="xml">MS Project XML</button><button data-import="xlsx">Excel (.xlsx)</button><button data-import="csv">CSV</button><button data-import="json">Restore JSON backup</button><button data-import="template">From a template</button><button data-import="external">TFS work items / charged hours</button><button data-import="demo">Demo project</button></div>

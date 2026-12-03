@@ -40,7 +40,7 @@ const adf = text => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', c
 const mentionDoc = (ids, text) => ({ type: 'doc', version: 1, content: [{ type: 'paragraph', content: [...ids.flatMap(id => [{ type: 'mention', attrs: { id } }, { type: 'text', text: ' ' }]), { type: 'text', text }] }] });
 
 /** What a caller may not see of a task: its Jira title, key, assignee and blocker text. `prod` (noFriday factor ids) stays: the caller's plan must skip Fridays as the server's does. */
-const hideTask = (t, name, prod) => ({ ...t, name, key: undefined, factors: (t.factors ?? []).filter(id => prod.has(id)), source: '', assignee: null, wait: t.wait ? { who: t.wait.who, reason: '', shared: false } : undefined });
+const hideTask = (t, name, prod) => ({ ...t, name, key: undefined, priority: undefined, created: undefined, troubleshooting: undefined, factors: (t.factors ?? []).filter(id => prod.has(id)), source: '', assignee: null, wait: t.wait ? { who: t.wait.who, reason: '', shared: false } : undefined });
 
 // Forge storage holds at most 240 KB per key; the plan stays under it with room for the save's own fields.
 const PLAN_LIMIT = 230 * 1024;
@@ -453,7 +453,7 @@ function createTeamService({ store, jira, today, forgetSap }) {
         logChange(next, me.name, fresh ? 'Reset the demo plan and settings' : 'Reset the demo plan');
       } else {
         // Previews are calculated against a revision; refuse to apply one that is out of date.
-        if ((op.kind === 'draft' || op.kind === 'scenario') && op.baseRev !== state.rev) throw new UserError('Someone else changed the plan. Review the change again.', 'stale');
+        if ((op.kind === 'draft' || op.kind === 'scenario' || (op.kind === 'start' && op.baseRev != null)) && op.baseRev !== state.rev) throw new UserError('Someone else changed the plan. Review the change again.', 'stale');
         ({ next, summary } = model.applyOp(state, op, me));
         logChange(next, me.name, summary);
       }
@@ -494,7 +494,8 @@ function createTeamService({ store, jira, today, forgetSap }) {
       // The person planned for it, or the team manager, can answer the asked date right here (answerDate checks it again).
       const me = identify(settings, ctx.accountId), mine = me?.access === 'team' || (me?.access === 'member' && x.who === me.person);
       const answer = mine && liveTime(settings) && t.key && t.actual == null && settings.general.teamDateField
-        ? { taskId: t.id, asked: t.asked ?? '', suggest: Number.isFinite(x.end) ? M.cal.isoOfDay(Math.floor((x.end - 1) / M.spd)) : t.asked ?? ctx.today } : null;
+        ? { taskId: t.id, asked: t.asked ?? '', ...(t.asked && x.end > (M.cal.dayIndex(t.asked) + 1) * M.spd ? { atRisk: true } : {}),
+          suggest: Number.isFinite(x.end) ? M.cal.isoOfDay(Math.floor((x.end - 1) / M.spd)) : t.asked ?? ctx.today } : null;
       return {
         answer,
         src: t.src ?? '', likely: M.fmt(likely.end - 1), latest: M.fmt(x.end - 1), asked: iso(t.asked), promised: iso(t.promised), dateStatus: ds, missesFinal: M.missesFinal(t, x),
@@ -502,6 +503,21 @@ function createTeamService({ store, jira, today, forgetSap }) {
         work: M.hrs(M.effectiveWork(t)), buffer: M.hrs(M.duration(t) - M.effectiveWork(t)), waiting: t.wait ? (t.wait.shared ? t.wait.reason : 'Waiting') : '',
         project: p?.name ?? '', projectForecast: M.fmt(M.finish(state, plan, t.p)), due: p ? M.dueText(p) : ''
       };
+    },
+
+    async projectPlanLink(ctx, { taskId }) {
+      const { settings, state } = await load(ctx.today, false);
+      const me = identify(settings, ctx.accountId), task = state.tasks.find(t => t.id === taskId);
+      if (!jira || !task?.key || !me || (me.access !== 'team' && !(me.access === 'pm' && me.pmProjects.includes(task.p)))) {
+        throw new UserError('Open a Jira issue in one of your projects to review its plan.');
+      }
+      const issueId = task.id.slice('jira-'.length);
+      if (!/^\d+$/.test(issueId) || !(await jira.canBrowse([issueId])).has(issueId)) throw new UserError('Jira does not let you open this issue.');
+      const projectKey = task.key.split('-')[0];
+      const page = await jira.projectPlanPage(projectKey).catch(() => null);
+      const match = /^\/jira\/[a-z-]+\/projects\/([A-Z][A-Z0-9_]*)\/apps\/[\w-]+\/[\w-]+\/?$/.exec(page?.path);
+      return { path: page?.enabled && match?.[1] === projectKey
+        ? page.path + '?task=' + encodeURIComponent(task.key) : '/browse/' + encodeURIComponent(task.key) };
     },
 
     /** Team manager: set the Jira assignee to the planned owner. (The Jira due date is the project manager's: see answerDate.) */
@@ -671,7 +687,24 @@ function createTeamService({ store, jira, today, forgetSap }) {
     async jiraFields(ctx) {
       await configure(ctx, await settingsOf());
       if (!jira) return { fields: [] };
-      return { fields: (await jira.fields()).filter(f => f.custom).map(f => ({ id: f.id, name: f.name })).sort((a, b) => a.name.localeCompare(b.name)) };
+      return { fields: (await jira.fields()).filter(f => f.custom).map(f => ({ id: f.id, name: f.name, type: f.schema?.type })).sort((a, b) => a.name.localeCompare(b.name)) };
+    },
+
+    async checkTeamDateField(ctx, { project, field }) {
+      const settings = await settingsOf();
+      await configure(ctx, settings);
+      if (!jira || settings.demo) throw new UserError('Switch to live Jira data to check a field.');
+      if (!/^customfield_\d{1,10}$/.test(field) || !/^[A-Z][A-Z0-9_]{0,19}$/.test(project) || !settings.projects.some(p => !p.archived && p.jiraKey === project)) {
+        throw new UserError('Choose a date field and a saved Jira project.');
+      }
+      const fields = await jira.fields();
+      if (!fields.some(f => f.id === field && f.schema?.type === 'date')) throw new UserError('Choose a Jira Date picker field.');
+      const { issues } = await jira.search({ jql: 'project = "' + project + '" AND statusCategory != Done ORDER BY updated DESC', fields: [field], maxResults: 1 });
+      const sample = issues?.[0];
+      if (!sample) throw new UserError('No open Jira issue is visible in this project.');
+      const editable = await jira.issueEditFields(sample.key);
+      if (!Object.hasOwn(editable ?? {}, field)) throw new UserError('The field is unavailable for editing on ' + sample.key + '. Check its Jira field context, edit screen, and your Edit Issues permission.');
+      return { issue: sample.key };
     },
 
     /** People assigned to recent work in these Jira projects (open, or resolved in the last 90 days), to add a team in one go. */

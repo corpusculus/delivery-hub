@@ -1,5 +1,5 @@
 // Planner page: holds the plan, runs every edit as a command, recalculates with the engine and redraws.
-import { call, openIssue, openPage, isLocal } from '../common/backend.js';
+import { call, openIssue, openPage, isLocal, plannerLocation, sharePlanRoute } from '../common/backend.js';
 import { $, esc, options, dialog, toast, download, pickFile, fmtDate, markTab, isoOf } from '../common/ui.js';
 import { schedule, tree, LINK_TYPES } from '../../src/scheduler/schedule.js';
 import { history, apply, CONSTRAINTS } from '../../src/scheduler/commands.js';
@@ -8,7 +8,7 @@ import { effortPatch, TASK_TYPES, ROLES } from '../../src/scheduler/effort.js';
 import { taskCosts } from '../../src/scheduler/cost.js';
 import { compile } from '../../src/scheduler/formula.js';
 import { occurrences, recurringCommand } from '../../src/scheduler/recurrence.js';
-import { VIEWS, evmMetrics } from './views.js';
+import { VIEWS as PLAN_VIEWS, evmMetrics } from './views.js';
 import { changes, changeCount } from '../../src/jira-map.js';
 import { bulkCommand } from '../../src/bulk.js';
 import { parseMspdi, toMspdi } from '../../src/io/mspdi.js';
@@ -22,7 +22,9 @@ import { parseDuration, isoAdd } from '../../src/scheduler/calendar.js';
 import { saveAll, rebaseEdits, CHUNK } from '../../src/save.js';
 import { progressCommand } from '../../src/scheduler/progress.js';
 import { newDecisions } from '../common/bookings.js';
+import { proposalsIn, previewTeamDate, dateImpact } from '../../src/plan-review.js';
 
+const VIEWS = { ...PLAN_VIEWS, dates: drawTeamDates };
 const today = () => isoOf(new Date());
 const S = { notes: new Map(), rev: 0, settings: null, loaded: null, hist: null, result: null, pending: null, baselines: [], baseline: null, baselineId: '', view: null, canAdmin: false, drawer: null, saving: false,
   raid: [], resources: [], people: [], importPeople: {}, roles: {}, bookings: [], elsewhere: [], scenarios: [], sharedViews: [], absences: new Map(), actuals: null, scenario: null, liveHist: null, tab: 'gantt', ui: {} };
@@ -30,6 +32,18 @@ const plan = () => S.hist.plan;
 const per = () => plan().calendar.dayMinutes;
 const task = id => plan().tasks.find(t => t.id === id);
 const label = id => { const t = task(id); return t?.key || t?.name || id; };
+const stagedDates = new Map();
+let latestDates = new Map();
+const planWithTeamDates = () => {
+  const current = plan();
+  return latestDates.size ? { ...current, tasks: current.tasks.map(t => latestDates.has(t.id)
+    ? { ...t, jira: { ...t.jira, teamDate: latestDates.get(t.id) } } : t) } : current;
+};
+const route = plannerLocation();
+const remember = () => {
+  if (!S.projectKey) return;
+  try { localStorage.setItem('delivery-hub:projects:' + S.projectKey, JSON.stringify({ tab: S.tab, search: $('filterText').value, quick: $('quick').value })); } catch { /* storage can be disabled */ }
+};
 const chart = createChart($('gantt'), {
   command: run,
   error: msg => toast(msg, 'error'),
@@ -48,9 +62,13 @@ const chart = createChart($('gantt'), {
 // ---------------------------------------------------------------- load / refresh
 
 async function load(given) {
-  const res = given ?? (await call('getPlan'));
+  const [res, loc] = await Promise.all([given ?? call('getPlan'), route]);
+  latestDates = new Map();
   Object.assign(S, { rev: res.rev, settings: res.settings, loaded: res.plan, hist: history(res.plan), baselines: res.baselines, canAdmin: res.canAdmin, baseline: null, baselineId: '',
     notes: new Map(), raid: res.raid, resources: res.resources, people: res.people ?? [], importPeople: res.importPeople ?? {}, roles: res.roles, scenarios: res.scenarios, sharedViews: res.sharedViews, absences: absenceMap(res.resources), actuals: null, scenario: null, liveHist: null });
+  S.projectKey = res.projectKey ?? res.plan.tasks.find(t => t.key && !t.external)?.key.split('-')[0];
+  S.teamDateAvailable = res.teamDateAvailable;
+  if (!given) sharePlanRoute(S.projectKey).catch(e => console.warn('Project plan link', e.message));
   S.view = { columns: COLUMNS.filter(c => c.on).map(c => c.name), zoom: 'week', groupBy: '', formulas: [], saved: [], ...res.view };
   Promise.all([reloadOrg(), call('getLoadElsewhere').then(r => (S.elsewhere = r.loads))]).then(refresh, () => {});
   publishLoad();
@@ -63,8 +81,21 @@ async function load(given) {
   if (res.truncated) notes.push('This plan shows the first 5,000 issues only. Narrow the scope in the planner settings.');
   setNotice(notes.join(' '));
   drawBaselines();
-  refresh();
-  if (VIEWS[location.hash.slice(1)]) setTab(location.hash.slice(1));
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem('delivery-hub:projects:' + S.projectKey)) ?? {}; } catch { /* use defaults */ }
+  const query = new URLSearchParams(loc.search), target = !given && (query.get('task') ?? query.get('issue'));
+  if (!given) {
+    $('filterText').value = saved.search ?? '';
+    $('quick').value = saved.quick ?? '';
+  }
+  const requestedTab = query.get('tab') ?? (loc.hash.slice(1) || saved.tab);
+  setTab(target ? 'gantt' : requestedTab, false);
+  if (S.tab !== 'gantt') refresh();
+  if (target) {
+    const match = plan().tasks.find(t => t.id === target || t.key === target);
+    if (match) focusTask(match.id);
+    else toast('This issue is outside this project plan. It may be outside its Jira filter.');
+  }
 }
 
 function refresh() {
@@ -75,7 +106,11 @@ function refresh() {
   const formulas = S.view.formulas.map(f => { try { return { name: f.name, fn: compile(f.expr) }; } catch { return { name: f.name, fn: { evaluate: () => '#ERR' } }; } });
   chart.render({ plan: plan(), result: S.result, baseline: S.baseline, critical: $('critical').checked, visible: visibleSet(), columns: cols,
     extra: { resName, cost: id => costs?.get(id)?.total ?? 0, formulas, formulaRow, groupBy: S.view.groupBy } });
-  $('save').textContent = S.scenario ? 'Save scenario' : needsApproval() ? 'Submit for approval' : 'Save';
+  $('save').textContent = S.scenario ? 'Save scenario' : needsApproval() ? 'Submit for approval' : 'Save to Jira';
+  const count = proposalsIn(planWithTeamDates()).length;
+  $('datesTab').hidden = !S.teamDateAvailable && !count;
+  $('datesTab').textContent = count ? 'Team dates · ' + count : 'Team dates';
+  updateApprovalTab();
   $('save').toggleAttribute('data-count', n > 0);
   if (n) $('save').dataset.count = n;
   $('save').disabled = S.saving;
@@ -87,6 +122,13 @@ function refresh() {
   if (S.drawer) drawDrawer();
   if (S.tab !== 'gantt') drawTab();
   if ($('scFinish')) $('scFinish').textContent = fmtDate(S.result.finishDate);
+}
+
+function updateApprovalTab() {
+  const waiting = S.canAdmin ? S.scenarios.filter(s => s.status === 'submitted').length : 0;
+  const button = $('tabs').querySelector('[data-tab="history"]');
+  button.textContent = 'History & approvals' + (waiting ? ' · ' + waiting + ' waiting' : '');
+  return waiting;
 }
 
 /** Everyone a task can get: the resource directory, then the project's Jira people who are not in it. */
@@ -109,24 +151,55 @@ function formulaRow(t, r) {
 
 // ---------------------------------------------------------------- tabs
 
-function setTab(name) {
+function setTab(name, persist = true) {
+  if (!Object.hasOwn(VIEWS, name) || (name === 'dates' && !S.teamDateAvailable)) name = 'gantt';
   S.tab = name;
   markTab($('tabs'), name);
   document.body.dataset.tab = name; // the Gantt's tool row shows on its tab only
   enter($('view'));
   $('gantt').hidden = name !== 'gantt'; $('view').hidden = name === 'gantt';
   if (name === 'gantt') refresh(); else drawTab();
+  if (persist) remember();
+}
+
+function focusTask(id) {
+  const current = task(id);
+  if (!current) return toast('This issue is outside the plan.', 'error');
+  if (!visibleSet().has(id)) {
+    $('filterText').value = '';
+    $('quick').value = current.excluded ? 'excluded' : '';
+    $('person').value = '';
+  }
+  if (S.result.byId.get(id)?.summary && S.view.groupBy) {
+    S.view.groupBy = '';
+    $('groupBy').value = '';
+  }
+  setTab('gantt');
+  chart.select(id);
+  openDrawer(id);
+  $('drawerClose')?.focus();
 }
 /** Plays the entrance animation for what is drawn next (a tab change), not for the redraws after each edit. */
 function enter(el) { el.classList.add('enter'); clearTimeout(el.enterTimer); el.enterTimer = setTimeout(() => el.classList.remove('enter'), 900); }
 let tabTimer;
 function drawTab() {
   clearTimeout(tabTimer); // edits in a burst redraw once
+  const tab = S.tab;
   tabTimer = setTimeout(async () => {
-    try { if (S.tab === 'reports') S.ui.evm = await evmMetrics(app); await VIEWS[S.tab]($('view'), app); } catch (e) { $('view').innerHTML = '<div class="section notice error">' + esc(e.message) + '</div>'; }
+    try {
+      if (tab === 'reports') S.ui.evm = await evmMetrics(app);
+      if (S.tab === tab) await VIEWS[tab]($('view'), app);
+    } catch (e) {
+      if (S.tab === tab) $('view').innerHTML = '<div class="section notice error">' + esc(e.message) + '</div>';
+    }
   }, 0);
 }
-$('tabs').onclick = e => { const b = e.target.closest('button[data-tab]'); if (b) setTab(b.dataset.tab); };
+$('tabs').onclick = e => {
+  const b = e.target.closest('button[data-tab]');
+  if (!b || !S.hist) return;
+  if (b.dataset.tab === 'history' && updateApprovalTab()) S.ui.approvalsOnly = true;
+  setTab(b.dataset.tab);
+};
 
 /** Tell other plans what this plan's people are planned for, as Jira holds it now (after opening or saving). */
 function publishLoad() {
@@ -162,8 +235,8 @@ const app = {
   S, ui: S.ui, plan, result: () => S.result, run, refresh, call, task, label, per, today, openIssue, patchLocal, reloadOrg,
   resources: () => S.resources, resName, roles: () => S.roles, bookings: () => S.bookings, capacityOpts, absences: () => S.absences, raid: () => S.raid,
   settings: () => S.settings, canAdmin: () => S.canAdmin, baseline: () => S.baseline, baselines: () => S.baselines, scenarios: () => S.scenarios,
-  setScenarios: v => (S.scenarios = v), setBaselines: v => { S.baselines = v; drawBaselines(); }, selected: () => chart.selected(), fileBase: () => fileBase(),
-  projectKey: () => plan().tasks.find(t => t.key && !t.external)?.key.split('-')[0] ?? 'Project',
+  setScenarios: v => { S.scenarios = v; updateApprovalTab(); }, setBaselines: v => { S.baselines = v; drawBaselines(); }, selected: () => chart.selected(), fileBase: () => fileBase(),
+  projectKey: () => S.projectKey ?? 'Project',
   actuals: async () => (S.actuals ??= await allActuals()),
   reloadRaid: async () => { S.raid = (await call('getRaid')).raid; },
   goTo: id => { setTab('gantt'); chart.select(id); },
@@ -193,11 +266,20 @@ function drawStatus(progress) {
     '<span>Start <b>' + fmtDate(plan().projectStart) + '</b></span>',
     '<span>Finish <b>' + fmtDate(r.finishDate) + '</b></span>',
     '<span><b>' + [...r.byId.values()].filter(x => x.critical && !x.summary).length + '</b> critical</span>',
-    warn ? '<span><b>' + warn + '</b> with warnings</span>' : '',
+    warn ? '<button type="button" class="status-link" data-show-warnings><b>' + warn + '</b> with warnings</button>' : '',
     '<span>' + (progress ?? (S.scenario ? 'Scenario: <b>' + S.hist.log.length + '</b> edits, kept out of Jira' : n ? '<b>' + n + '</b> unsaved change' + (n === 1 ? '' : 's') + ' (Jira not updated yet)' : 'All changes are in Jira')) + '</span>',
     '<span class="keys" aria-label="Bar colors"><span><i style="background:#d5e2ee;border-color:#8aa7c2"></i>planned</span><span><i style="background:#94afc9;border-color:#8aa7c2"></i>progress</span><span><i style="background:#dcefe6;border-color:#3a9e7e"></i>done</span><span><i style="border-color:#b5553c;box-shadow:inset 0 -3px 0 #b5553c"></i>critical</span></span>'
   ].join('');
 }
+$('status').addEventListener('click', e => {
+  if (!e.target.closest('[data-show-warnings]')) return;
+  $('filterText').value = '';
+  $('person').value = '';
+  $('quick').value = 'warn';
+  setTab('gantt');
+  if (S.result.warnings.length) setNotice(S.result.warnings.join(' '));
+  $('quick').focus();
+});
 
 function setNotice(text, kind = '') {
   $('notice').hidden = !text;
@@ -228,8 +310,8 @@ function visibleSet() {
   for (const t of p.tasks) if (!t.excluded && match(t)) for (let x = t; x && !shown.has(x.id); x = byId.get(x.parent)) shown.add(x.id);
   return shown;
 }
-$('filterText').addEventListener('input', () => chart.filter(visibleSet()));
-$('quick').addEventListener('change', () => chart.filter(visibleSet()));
+$('filterText').addEventListener('input', () => { chart.filter(visibleSet()); remember(); });
+$('quick').addEventListener('change', () => { chart.filter(visibleSet()); remember(); });
 $('updateProgress').onclick = () => updateProgress().catch(e => toast(e.message, 'error'));
 $('person').addEventListener('change', () => chart.filter(visibleSet()));
 // The list follows the plan's assignments, so it is filled when opened.
@@ -334,7 +416,7 @@ async function loadNotes(id) {
 }
 function openDrawer(id) { S.drawer = id ?? chart.selected(); if (!S.drawer) return toast('Select a task first.'); $('drawer').hidden = false; drawDrawer(); }
 function drawDrawer() {
-  const t = task(S.drawer), el = $('drawer');
+  const t = task(S.drawer), el = $('drawer'), teamDate = latestDates.has(t?.id) ? latestDates.get(t.id) : t?.jira?.teamDate;
   if (!t) { el.hidden = true; S.drawer = null; return; }
   const r = S.result.byId.get(t.id), p = per(), b = S.baseline?.get(t.id), summary = !!r?.summary;
   const row = (name, html) => '<div class="row"><span>' + name + '</span><div>' + html + '</div></div>';
@@ -348,6 +430,8 @@ function drawDrawer() {
     '<h3>' + esc(t.name) + '</h3>' + (t.external ? '<p class="notice">From another project: shown with its published Jira dates and never changed from here.</p>' : '') + '<div class="muted">' + (t.key ? '<button class="link" id="openIssue">' + esc(t.key) + '</button> · ' : 'Created in Jira when you save · ') + esc([t.type, t.status, t.assignee].filter(Boolean).join(' · ')) + '</div>' +
     // What the schedule says about the task comes first; the fields to change it follow.
     (facts ? '<div class="facts">' + facts + '</div>' : '') +
+    (teamDate ? '<div class="facts">' + row('Requested finish', fmtDate(t.jira.due) || '—') + row('Team date', fmtDate(teamDate)) +
+      (t.jira.due !== teamDate && !S.scenario && !t.done && !t.excluded && !t.external ? '<button id="reviewTeamDate">Review proposed date</button>' : '') + '</div>' : '') +
     (r?.warnings.length ? r.warnings.map(w => '<div class="warn">⚠ ' + esc(w) + '</div>').join('') : '') +
     sec('schedule', 'Schedule', row('Name', '<input type="text" data-f="name" value="' + esc(t.name) + '">') +
       (summary ? '' :
@@ -451,26 +535,103 @@ function setConstraint(t, type, date) {
 
 // ---------------------------------------------------------------- save
 
+function impactTable(items) {
+  return '<div class="impact-scroll"><table class="data"><thead><tr><th>Task</th><th>Current finish</th><th>New finish</th><th>Impact</th></tr></thead><tbody>' +
+    items.slice(0, 15).map(item => '<tr><td>' + esc(item.name) + '</td><td>' + (fmtDate(item.from) || '—') + '</td><td>' + (fmtDate(item.to) || '—') + '</td><td>' +
+      (item.breaksAgreement ? '<strong>Agreed date changes</strong>' : item.milestone ? 'Milestone' : item.startChanged ? 'Start changes' : 'Finish changes') + '</td></tr>').join('') +
+    '</tbody></table></div>' + (items.length > 15 ? '<p>' + (items.length - 15) + ' more tasks change dates.</p>' : '');
+}
+
+function drawTeamDates(el) {
+  const pending = proposalsIn(planWithTeamDates());
+  el.innerHTML = '<div class="row-actions"><h2>Team date proposals</h2><button type="button" data-refresh-team-dates>Refresh proposals</button></div>' + (pending.length
+    ? '<p>Review proposed finishes and their effect on the schedule.</p><div class="impact-scroll"><table class="data"><thead><tr><th>Task</th><th>Requested finish</th><th>Team proposed</th><th>Plan forecast</th><th>Actions</th></tr></thead><tbody>' +
+      pending.map(t => '<tr><td>' + esc(t.key + ' · ' + t.name) + '</td><td>' + (fmtDate(t.jira.due) || '—') + '</td><td><strong>' + fmtDate(t.jira.teamDate) + '</strong></td><td>' + (fmtDate(S.result.byId.get(t.id)?.finishDate) || '—') + '</td><td>' +
+        '<button data-review-date="' + esc(t.id) + '">' + (stagedDates.get(t.id) === t.jira.teamDate && S.result.byId.get(t.id)?.finishDate === t.jira.teamDate ? 'Review staged date' : 'Review proposal') + '</button> <button data-focus-task="' + esc(t.id) + '">Open task</button></td></tr>').join('') +
+      '</tbody></table></div>' : '<p>No team date proposals to review.</p>');
+}
+
+async function reviewTeamDate(id) {
+  if (S.saving || S.scenario) return toast('Return to the live plan to review Team dates.');
+  const reviewedPlan = plan(), withDates = planWithTeamDates(), t = withDates.tasks.find(t => t.id === id);
+  const options = { absences: S.absences, today: today() }, preview = previewTeamDate(withDates, id, options);
+  if (preview.reason) {
+    if (await dialog('Review proposed date', '<p>' + esc(preview.reason) + '</p>', [['cancel', 'Close'], ['task', 'Open task', true]]) === 'task') focusTask(id);
+    return;
+  }
+  const p = preview.command ? apply(withDates, preview.command).plan : withDates;
+  const impact = dateImpact(p, preview.result, changes(S.loaded, p, preview.result, { accountOf }).update);
+  const answer = await dialog('Review ' + label(id), '<div class="date-summary"><div><small>Requested finish</small><strong>' + (fmtDate(t.jira.due) || '—') + '</strong></div><div><small>Team proposed</small><strong>' + fmtDate(t.jira.teamDate) + '</strong></div><div><small>Project finish after change</small><strong>' + fmtDate(preview.result.finishDate) + '</strong></div></div>' +
+    '<p>' + impact.length + ' task' + (impact.length === 1 ? '' : 's') + ' will have new dates in Jira.</p>' + impactTable(impact) + '<p class="muted">Stage the change, then ' + (needsApproval() ? 'submit the plan for approval.' : 'save the plan to Jira.') + '</p>', [['cancel', 'Cancel'], ['stage', 'Stage proposed date', true]]);
+  if (answer !== 'stage' || plan() !== reviewedPlan) return;
+  if (preview.command && !run(preview.command)) return;
+  stagedDates.set(id, t.jira.teamDate);
+  refresh();
+  toast('Proposed date staged. ' + (needsApproval() ? 'Submit for approval when ready.' : 'Save to Jira when ready.'));
+}
+
+$('view').addEventListener('click', e => {
+  const review = e.target.closest('[data-review-date]'), focus = e.target.closest('[data-focus-task]');
+  const reload = e.target.closest('[data-refresh-team-dates]');
+  if (reload && !S.saving) {
+    reload.disabled = true;
+    reload.textContent = 'Refreshing…';
+    call('getTeamDates').then(({ dates }) => {
+      latestDates = new Map(dates);
+      refresh();
+      toast('Team dates refreshed.');
+    }).catch(err => toast(err.message, 'error')).finally(() => { reload.disabled = false; reload.textContent = 'Refresh proposals'; });
+  }
+  if (review) reviewTeamDate(review.dataset.reviewDate).catch(err => toast(err.message, 'error'));
+  if (focus) focusTask(focus.dataset.focusTask);
+});
+$('drawer').addEventListener('click', e => {
+  if (e.target.closest('#reviewTeamDate')) reviewTeamDate(S.drawer).catch(err => toast(err.message, 'error'));
+});
+
 async function save() {
-  if (S.saving) return;
+  if (S.saving || !S.hist) return;
   if (S.scenario) return saveScenario();
   if (!changeCount(S.pending)) return toast('Nothing to save: Jira already has this plan.');
-  if (needsApproval()) return submitForApproval();
   S.saving = true; refresh();
   try {
+    const scheduled = S.pending.update;
+    const accepted = scheduled.filter(u => stagedDates.get(u.id) && stagedDates.get(u.id) === u.due).map(u => ({ id: u.id, date: u.due }));
+    const impact = dateImpact(planWithTeamDates(), S.result, scheduled);
+    const newTasks = S.pending.create.length;
+    if (newTasks > 1 || impact.length > 1 || impact.some(i => i.milestone || i.breaksAgreement)) {
+      const action = needsApproval() ? 'Submit for approval' : 'Save to Jira';
+      const summary = '<div class="date-summary"><div><small>Dates changed</small><strong>' + impact.length + '</strong></div>' +
+        (newTasks ? '<div><small>New Jira issues</small><strong>' + newTasks + '</strong></div>' : '') +
+        '<div><small>Project finish</small><strong>' + fmtDate(S.result.finishDate) + '</strong></div></div>';
+      if ((await dialog('Review schedule changes', summary + (impact.length ? impactTable(impact) : ''),
+        [['cancel', 'Keep editing'], ['save', action, true]])) !== 'save') return;
+    }
+    for (let i = 0; i < accepted.length; i += 100) {
+      const { changed } = await call('checkTeamDates', { proposals: accepted.slice(i, i + 100) });
+      if (changed.length) {
+        setTab('dates');
+        toast('The Team date changed for ' + changed.map(label).join(', ') + '. Refresh proposals and review the latest date.', 'error');
+        return;
+      }
+    }
+    if (needsApproval()) return await submitForApproval(accepted);
     const audit = auditOf(S.pending), moved = S.settings.notifyDateChanges ? movedDates(S.pending) : [];
-    const out = await saveAll({ call, rev: S.rev, loaded: S.loaded, plan: plan(), options: { absences: S.absences }, accountOf, onProgress: (done, total) => drawStatus('Saving to Jira… ' + done + ' / ' + total) });
+    const out = await saveAll({ call, rev: S.rev, loaded: S.loaded, plan: plan(), options: { absences: S.absences }, accountOf, teamDates: new Map(accepted.map(p => [p.id, p.date])), onProgress: (done, total) => drawStatus('Saving to Jira… ' + done + ' / ' + total) });
     S.rev = out.rev; S.loaded = out.loaded; S.hist.reset(out.plan);
+    for (const t of out.loaded.tasks) if (stagedDates.get(t.id) === t.jira?.due) stagedDates.delete(t.id);
     await saveImportedBaseline(out.ids);
     call('appendAudit', audit).catch(e => console.error('appendAudit', e)); // the save itself went through
     const refused = new Set(out.failed.map(f => f.what)), tell = moved.filter(m => !refused.has(m.key));
     if (tell.length) noticeDateChanges(tell).then(n => n && toast(n + ' issues did not get the comment about their new dates.', 'error'), e => toast('People were not told about the new dates: ' + e.message, 'error'));
     publishLoad();
-    if (S.publishing) { call('decideScenario', { id: S.publishing, decision: 'published' }).then(r => (S.scenarios = r.scenarios)).catch(() => {}); S.publishing = null; }
+    if (S.publishing && !out.failed.length) { call('decideScenario', { id: S.publishing, decision: 'published' }).then(r => (S.scenarios = r.scenarios)).catch(() => {}); S.publishing = null; }
     const made = out.planned ? '<p><b>' + out.created + '</b> of ' + out.planned + ' new tasks are now Jira issues.</p>' : '';
-    const items = list => '<ul>' + list.slice(0, 50).map(f => '<li><b>' + esc(f.what) + '</b>: ' + esc(f.error) + '</li>').join('') + '</ul>' + (list.length > 50 ? '<p>…and ' + (list.length - 50) + ' more.</p>' : '');
+    const items = list => '<ul>' + list.slice(0, 50).map(f => '<li><b>' + esc(f.what) + '</b> · ' + esc(f.error) +
+      (f.id && task(f.id) ? ' <button value="task|' + esc(f.id) + '">Open task</button>' : '') + '</li>').join('') + '</ul>' + (list.length > 50 ? '<p>…and ' + (list.length - 50) + ' more.</p>' : '');
     if (out.failed.length) {
-      await dialog('Some changes were not saved', made + '<p>Jira refused these. They stay as unsaved changes; fix the cause and save again.</p>' + items(out.failed) + (out.warnings.length ? '<p>Saved, but worth a look:</p>' + items(out.warnings) : ''));
+      const choice = await dialog('Some changes were not saved', made + '<p>Open a task to fix the issue, then save again. Your pending changes are still in the plan.</p>' + items(out.failed) + (out.warnings.length ? '<p>Other changes saved with warnings.</p>' + items(out.warnings) : ''));
+      if (choice?.startsWith('task|')) focusTask(choice.slice(5));
     } else if (out.warnings.length) await dialog('Saved to Jira', made + '<p>Saved, but worth a look:</p>' + items(out.warnings));
     else toast(out.planned ? 'Saved to Jira: all ' + out.planned + ' new tasks are Jira issues.' : 'Saved to Jira.');
   } catch (e) {
@@ -545,11 +706,12 @@ const touched = cmds => [...new Set(cmds.flatMap(c => (c.kind === 'batch' ? touc
 /** The fields of the tasks a list of edits touches, as Jira holds them now: the base of a three-way merge. */
 const baseOf = cmds => Object.fromEntries(touched(cmds).map(id => S.loaded.tasks.find(t => t.id === id)).filter(Boolean).map(t => [t.id, Object.fromEntries(FIELDS3.map(f => [f, t[f] ?? null]).concat([['links', S.loaded.links.filter(l => l.to === t.id).map(l => l.from + l.type + l.lag).sort().join()]]))]));
 
-async function submitForApproval() {
+async function submitForApproval(teamDates) {
   const c = await dialog('Submit for approval', '<p>Changes to this plan need a project admin\'s approval. Your ' + S.hist.log.length + ' edits are kept as a change request until approved; Jira is not changed yet.</p><label>Name <input id="crName" value="Change ' + today() + '"></label><label>Why <textarea id="crNote"></textarea></label>', [['cancel', 'Cancel'], ['ok', 'Submit', true]]);
   if (c !== 'ok') return;
   try {
-    const cmds = S.hist.log, r = await call('saveScenario', { scenario: { name: $('crName').value, note: $('crNote').value, cmds, base: baseOf(cmds), status: 'submitted', baseRev: S.rev } });
+    const cmds = S.hist.log, r = await call('saveScenario', { scenario: { name: $('crName').value, note: $('crNote').value, cmds, base: baseOf(cmds), status: 'submitted', baseRev: S.rev, teamDates } });
+    for (const { id } of teamDates) stagedDates.delete(id);
     S.scenarios = r.scenarios; S.hist.reset(S.loaded); refresh();
     toast('Submitted for approval. Find it under History & approvals.');
   } catch (e) { toast(e.message, 'error'); }
@@ -588,7 +750,7 @@ function drawScenarioBar(failed = []) {
 }
 async function saveScenario(status) {
   try {
-    const cmds = S.hist.log, r = await call('saveScenario', { scenario: { id: S.scenario.id, name: S.scenario.name, cmds, base: S.scenario.base && Object.keys(S.scenario.base).length ? { ...baseOf(cmds), ...S.scenario.base } : baseOf(cmds), status: typeof status === 'string' ? status : S.scenario.status, baseRev: S.rev } });
+    const cmds = S.hist.log, r = await call('saveScenario', { scenario: { id: S.scenario.id, name: S.scenario.name, cmds, base: S.scenario.base && Object.keys(S.scenario.base).length ? { ...baseOf(cmds), ...S.scenario.base } : baseOf(cmds), status: typeof status === 'string' ? status : S.scenario.status, baseRev: S.rev, teamDates: S.scenario.teamDates } });
     S.scenarios = r.scenarios; S.scenario = { ...S.scenario, ...r.scenario }; drawScenarioBar(); toast('Scenario saved (not in Jira).');
   } catch (e) { toast(e.message, 'error'); }
 }
@@ -600,10 +762,11 @@ async function publishScenario() {
     (conflicts.length ? '<p><b>' + conflicts.length + ' tasks changed in the live plan since this scenario started:</b> ' + esc(conflicts.map(label).join(', ')) + '. Choose whether the scenario\'s edits to them win.</p>' : '<p>No conflicts: nothing it touches changed in the live plan.</p>'),
     conflicts.length ? [['cancel', 'Cancel'], ['skip', 'Keep live values for those'], ['ok', 'Scenario wins', true]] : [['cancel', 'Cancel'], ['ok', 'Apply', true]]);
   if (c !== 'ok' && c !== 'skip') return;
-  const skip = new Set(c === 'skip' ? conflicts : []), id = S.scenario.id;
+  const skip = new Set(c === 'skip' ? conflicts : []), id = S.scenario.id, teamDates = S.scenario.teamDates ?? [];
   exitScenario();
   const failed = [];
   for (const cmd of cmds) { if (touched([cmd]).some(x => skip.has(x))) continue; try { S.hist.run(cmd); } catch (e) { failed.push(e.message); } }
+  for (const p of teamDates) if (!skip.has(p.id)) stagedDates.set(p.id, p.date);
   S.publishing = id;
   refresh();
   toast('Applied ' + (cmds.length - failed.length) + ' edits' + (failed.length ? ' (' + failed.length + ' no longer apply)' : '') + '. Review, then Save to publish to Jira.');
@@ -1083,7 +1246,8 @@ addEventListener('keydown', e => {
 });
 $('portfolioLink').onclick = async () => {
   if (S.pending && changeCount(S.pending) && (await dialog('Unsaved changes', '<p>Your changes to this plan are not saved to Jira yet. Leave anyway?</p>', [['cancel', 'Stay'], ['ok', 'Leave', true]])) !== 'ok') return;
-  openPage('pm-planner-portfolio');
+  const bookings = S.roles?.manageResources && S.bookings.some(b => b.status === 'requested');
+  openPage('pm-planner-portfolio', undefined, bookings ? { tab: 'resources' } : {}).catch(e => toast(e.message, 'error'));
 };
 addEventListener('beforeunload', e => { if (S.pending && changeCount(S.pending)) e.preventDefault(); });
 

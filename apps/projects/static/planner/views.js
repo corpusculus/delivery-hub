@@ -301,10 +301,12 @@ function printable(app) {
 async function historyView(el, app) {
   el.innerHTML = '<div class="section"><p class="muted">Loading…</p></div>';
   const audit = await app.call('getAudit', { month: app.ui.auditMonth });
-  const bl = app.baselines(), sc = app.scenarios(), admin = app.canAdmin();
+  const bl = app.baselines(), all = app.scenarios(), admin = app.canAdmin();
+  const sc = app.ui.approvalsOnly ? all.filter(x => x.status === 'submitted') : all;
   el.innerHTML = '<div class="section">' +
     '<div class="panel-grid"><div><h3>Scenarios and change requests</h3><p class="muted">A scenario keeps edits apart from the live plan. Open one to edit or compare it; a project admin publishes it into the plan.' + (app.settings().requireApproval ? ' This project requires approval: other users\' saves become change requests here.' : '') + '</p>' +
-    '<div class="row-actions"><button id="newScenario">New scenario from the live plan</button></div>' +
+    '<div class="row-actions"><button id="newScenario">New scenario from the live plan</button>' +
+    (admin ? '<label class="check"><input type="checkbox" id="approvalsOnly"' + (app.ui.approvalsOnly ? ' checked' : '') + '> Awaiting approval</label>' : '') + '</div>' +
     (sc.length ? '<table class="data"><tr><th class="l">Name</th><th>Changes</th><th class="l">Status</th><th>Saved</th><th></th></tr>' + sc.map(x => '<tr><td class="l">' + esc(x.name) + (x.note ? '<br><span class="muted">' + esc(x.note) + '</span>' : '') + '</td><td>' + x.count + '</td><td class="l">' + badge(x.status === 'approved' || x.status === 'published' ? 'green' : x.status === 'rejected' ? 'red' : 'amber', x.status) + '</td><td>' + fmtDate(x.at) + '</td><td>' +
       '<button data-sc="open:' + x.id + '">Open</button>' + (admin && x.status === 'submitted' ? '<button data-sc="approved:' + x.id + '">Approve</button><button data-sc="rejected:' + x.id + '">Reject</button>' : '') + '<button data-sc="delete:' + x.id + '">Delete</button></td></tr>').join('') + '</table>' : '<p class="muted">No scenarios yet.</p>') +
     '</div><div><h3>Baselines</h3>' + (bl.length ? '<table class="data"><tr><th class="l">Name</th><th>Saved</th><th>Tasks</th><th class="l">Approval</th><th></th></tr>' + bl.map(b => '<tr><td class="l">' + esc(b.name) + '</td><td>' + fmtDate(b.at) + '</td><td>' + b.count + '</td><td class="l">' + (b.approvedBy ? badge('green', 'approved ' + fmtDate(b.approvedAt)) : badge('amber', 'draft')) + '</td><td>' + (admin ? '<button data-bl="' + b.id + ':' + (b.approvedBy ? 0 : 1) + '">' + (b.approvedBy ? 'Withdraw approval' : 'Approve') + '</button>' : '') + '</td></tr>').join('') + '</table>' +
@@ -313,6 +315,7 @@ async function historyView(el, app) {
     (audit.entries.length ? '<table class="data"><tr><th class="l">When</th><th class="l">Who</th><th class="l">What</th></tr>' + audit.entries.map(e => '<tr><td class="l">' + fmtDate(e.at) + ' ' + e.at.slice(11, 16) + '</td><td class="l">' + esc(app.resName(e.by)) + '</td><td class="l">' + esc(e.summary) + (e.changes.length ? '<br><span class="muted">' + esc(e.changes.slice(0, 12).map(c => c.key + ' ' + c.field + ': ' + c.from + ' → ' + c.to).join('; ')) + (e.changes.length > 12 ? ' …' : '') + '</span>' : '') + '</td></tr>').join('') + '</table>' : '<p class="muted">No saves recorded yet.</p>') + '</div>';
 
   if (el.querySelector('#auditMonth')) el.querySelector('#auditMonth').onchange = e => { app.ui.auditMonth = e.target.value; historyView(el, app); };
+  if (el.querySelector('#approvalsOnly')) el.querySelector('#approvalsOnly').onchange = e => { app.ui.approvalsOnly = e.target.checked; historyView(el, app); };
   el.querySelector('#newScenario').onclick = () => app.newScenario();
   el.querySelectorAll('[data-sc]').forEach(b => (b.onclick = async () => {
     const [what, id] = b.dataset.sc.split(':');

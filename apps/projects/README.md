@@ -43,8 +43,12 @@ web trigger for TFS work items and charged hours; its URL and token land in `.im
 To update: `git pull`, then the same `npm run setup` command again. It skips what is already done and upgrades the installation.
 Keep your own `app.id` line in `manifest.yml` if a pull touches it. `--env development` or `--env staging` installs a test copy.
 
-After installing: add the projects to a portfolio or program (**Apps → Delivery Hub Projects → Directory & access → Portfolio structure**). The app appears only in those projects:
-adding one turns on its **Project plan** tab, issue panel and settings; removing it hides them. A project admin can still hide the tab in **Project settings → Apps → Delivery Hub Projects**.
+After installing, portfolio managers can choose **Apps → Delivery Hub Projects → Enable project plan**.
+A Jira project admin can also turn the tab on under **Project settings → Apps → Delivery Hub Projects**.
+Adding a project to a portfolio or program enables its plan and includes it in portfolio reporting.
+
+When Teams and Projects use the same Jira Date picker field, **Team dates** shows open proposals. Review a proposal to see its
+schedule impact, then stage it and choose **Save to Jira** or **Submit for approval**. **Refresh proposals** keeps edits in progress.
 
 See [ADMIN.md](ADMIN.md) for what the app needs from Jira.
 

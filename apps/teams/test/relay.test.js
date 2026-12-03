@@ -12,6 +12,42 @@ const TODAY = '2026-11-26';
 const memStore = (init = {}) => { const m = new Map(Object.entries(init)); return { get: async k => structuredClone(m.get(k)), set: async (k, v) => void m.set(k, structuredClone(v)), claim: async k => !m.has(k) && !!m.set(k, 1), m }; };
 
 describe('scheduler', () => {
+  it('gives each task one queue lane and explains what is keeping upcoming work from starting', () => {
+    const settings = sampleSettings();
+    settings.projects[0].back = null;
+    const model = createModel(settings, '2026-11-30');
+    const state = emptyState(settings), task = (id, rank, rest = {}) => ({ id, name: id, p: 0, s: 0, type: 0, rank, work: 1, buffer: 0, ready: 0, deps: [], ...rest });
+    const prep = task('Prepare upgrade', 0), install = task('Install upgrade', 1, { deps: [prep.id] });
+    const fix = task('Check sensors', 2), waiting = task('Wait for access', 3, { wait: { who: 0, reason: 'Access requested' } });
+    const done = task('Review scope', 4, { actual: 1 });
+    state.tasks = [prep, install, fix, waiting, done];
+    const schedule = model.schedule(state);
+    expect(state.tasks.map(t => model.queueLane(state, schedule, t))).toEqual(['ready', 'upcoming', 'ready', 'waiting', 'done']);
+    expect(model.startConstraint(state, schedule, install)).toMatchObject({ kind: 'dependency', task: prep, text: expect.stringContaining('Prepare upgrade') });
+    const started = model.applyOp(state, { kind: 'start', taskId: prep.id }, { person: 0 }).next;
+    const updated = model.schedule(started);
+    expect(model.queueLane(started, updated, started.tasks[0])).toBe('running');
+    expect(model.queueLane(started, updated, fix)).toBe('ready');
+    expect(() => model.applyOp(started, { kind: 'start', taskId: install.id }, { person: 0 })).toThrow(/cannot start yet/);
+    const parallel = model.applyOp(started, { kind: 'start', taskId: fix.id }, { person: 0 });
+    expect(parallel.next.tasks.filter(t => t.started).map(t => t.id)).toEqual([prep.id, fix.id]);
+    expect(parallel.slots.get(prep.id).who).toBe(parallel.slots.get(fix.id).who);
+    expect(parallel.slots.get(prep.id).at).not.toContain(parallel.slots.get(fix.id).at[0]);
+  });
+  it('lets unstarted work wait without recording work or inventing a blocker, then returns it to its calculated lane', () => {
+    const settings = sampleSettings(), model = createModel(settings, TODAY);
+    const state = sampleState(settings), task = state.tasks.find(t => t.id === 'b12');
+    const slots = model.schedule(state);
+    expect(model.queueLane(state, slots, task)).toBe('upcoming');
+    const paused = model.makeDraft(state, slots, { kind: 'pause', taskId: task.id });
+    const waiting = paused.next.tasks.find(t => t.id === task.id);
+    expect(waiting).toEqual({ ...task, wait: { who: slots.get(task.id).who, reason: 'Reason to be added', shared: false } });
+    expect(model.queueLane(paused.next, paused.slots, waiting)).toBe('waiting');
+    const updated = model.makeDraft(paused.next, paused.slots, { kind: 'pause', taskId: task.id, reason: 'Customer approval', shareReason: true });
+    expect(updated.next.tasks.find(t => t.id === task.id)).toEqual({ ...waiting, wait: { ...waiting.wait, reason: 'Customer approval', shared: true } });
+    const resumed = model.makeDraft(updated.next, updated.slots, { kind: 'resume', taskId: task.id, resumeDay: model.now });
+    expect(model.queueLane(resumed.next, resumed.slots, resumed.next.tasks.find(t => t.id === task.id))).toBe('upcoming');
+  });
   it('plans the demo portfolio in 4h slots', () => {
     const settings = sampleSettings(), M = createModel(settings, TODAY), state = sampleState(settings);
     const plan = M.schedule(state);
@@ -30,6 +66,35 @@ describe('scheduler', () => {
     const settings = sampleSettings(), M = createModel(settings, '2026-12-09'), state = sampleState(settings);
     const plan = M.schedule(state), now = 7 * M.spd; // Wed 9 Dec is workday 7
     for (const t of state.tasks) if (!t.started && Number.isFinite(plan.get(t.id).start)) expect(plan.get(t.id).start).toBeGreaterThanOrEqual(now);
+  });
+
+  it('keeps an earlier fixed booking when starting another task and reschedules overlapping active forecasts', () => {
+    const settings = sampleSettings();
+    settings.projects[0].back = null;
+    const model = createModel(settings, '2026-11-30');
+    const state = emptyState(settings);
+    const task = (id, rank) => ({ id, name: id, p: 0, s: 0, type: 0, rank, work: 1, buffer: 0, ready: 0, deps: [] });
+    state.tasks = [task('meeting', 0), task('check', 1)];
+    state.fixed = [{ taskId: 'meeting', start: model.now, preferred: 0 }];
+    const initiallyBooked = model.schedule(state).get('meeting');
+    const check = model.applyOp(state, { kind: 'start', taskId: 'check' }, { person: 0 });
+    expect(check.slots.get('meeting')).toEqual(initiallyBooked);
+    const both = model.applyOp(check.next, { kind: 'start', taskId: 'meeting' }, { person: 0 });
+    const grown = model.makeDraft(both.next, both.slots, { kind: 'revise', taskId: 'meeting', hours: 2 * model.slotH });
+    expect(grown.slots.get('check').start).toBeGreaterThanOrEqual(grown.slots.get('meeting').end);
+    expect(grown.next.tasks.find(t => t.id === 'check').started).toEqual(check.next.tasks[1].started);
+  });
+
+  it('keeps work with a future availability or agreed date in Upcoming', () => {
+    const settings = sampleSettings(), model = createModel(settings, '2026-11-30');
+    const state = emptyState(settings);
+    const task = (id, ready) => ({ id, name: id, p: 0, s: 0, type: 0, rank: ready, work: 1, buffer: 0, ready, deps: [] });
+    state.tasks = [task('available later', model.now + model.spd), task('agreed later', model.now)];
+    state.fixed = [{ taskId: 'agreed later', start: model.now + 2 * model.spd, preferred: 0 }];
+    const plan = model.schedule(state);
+    expect(state.tasks.map(t => model.queueLane(state, plan, t))).toEqual(['upcoming', 'upcoming']);
+    expect(state.tasks.map(t => model.startConstraint(state, plan, t)?.kind)).toEqual(['date', 'fixed']);
+    for (const t of state.tasks) expect(() => model.applyOp(state, { kind: 'start', taskId: t.id }, { person: 0 })).toThrow(/cannot start yet/);
   });
 
   it('moves a task before or after another in the priority order', () => {
@@ -280,6 +345,38 @@ describe('service', () => {
   };
   const ctx = (accountId, admin = false) => ({ accountId, isAdmin: async () => admin });
 
+  it('takes the project manager to the exact Jira plan task and falls back safely when the plan is disabled', async () => {
+    const store = liveStore(), plan = await store.get('plan');
+    plan.tasks[0] = { ...plan.tasks[0], id: 'jira-100', key: 'PA-1' };
+    await store.set('plan', plan);
+    let enabled = true, browse = true;
+    const path = '/jira/software/projects/PA/apps/projects-app/test-env';
+    const jira = { projectPlanPage: async () => ({ enabled, path }), canBrowse: async ids => new Set(browse ? ids : []) };
+    const svc = createService({ store, jira, today: () => TODAY });
+    expect(await svc.handle('projectPlanLink', ctx('pia'), { taskId: 'jira-100' })).toEqual({ path: path + '?task=PA-1' });
+    enabled = false;
+    expect(await svc.handle('projectPlanLink', ctx('pia'), { taskId: 'jira-100' })).toEqual({ path: '/browse/PA-1' });
+    browse = false;
+    expect((await svc.handle('projectPlanLink', ctx('pia'), { taskId: 'jira-100' })).error).toMatch(/does not let you open/);
+  });
+
+  it('checks whether the selected date field is editable on a Jira issue without writing to it', async () => {
+    const store = liveStore(), settings = await store.get('settings');
+    settings.projects[0].jiraKey = 'PA';
+    await store.set('settings', settings);
+    const field = 'customfield_10050';
+    let editable = true;
+    const jira = {
+      fields: async () => [{ id: field, name: 'Team date', custom: true, schema: { type: 'date' } }],
+      search: async ({ jql }) => { expect(jql).toContain('project = "PA"'); return { issues: [{ key: 'PA-7' }] }; },
+      issueEditFields: async key => { expect(key).toBe('PA-7'); return editable ? { [field]: {} } : {}; }
+    };
+    const svc = createService({ store, jira, today: () => TODAY });
+    expect(await svc.handle('checkTeamDateField', ctx('max'), { project: 'PA', field })).toEqual({ issue: 'PA-7' });
+    editable = false;
+    expect((await svc.handle('checkTeamDateField', ctx('max'), { project: 'PA', field })).error).toMatch(/unavailable for editing on PA-7/);
+  });
+
   it('enforces roles on changes', async () => {
     const svc = createService({ store: liveStore(), jira: null, today: () => TODAY });
     const urgent = { kind: 'draft', baseRev: 3, v: { kind: 'urgent', p: 0, s: 1, type: 1, name: 'X', hours: 8, buffer: 0, start: 0 } };
@@ -347,11 +444,11 @@ describe('service', () => {
 
   it('hides issues a PM cannot browse in Jira', async () => {
     const store = liveStore(), plan = await store.get('plan');
-    plan.tasks[0] = { ...plan.tasks[0], id: 'jira-100', key: 'PA-1' };
+    plan.tasks[0] = { ...plan.tasks[0], id: 'jira-100', key: 'PA-1', priority: 'Critical', created: TODAY, troubleshooting: true };
     await store.set('plan', plan);
     const jira = { canBrowse: async ids => (expect(ids).toEqual(['100']), new Set()) };
     const ws = await createService({ store, jira, today: () => TODAY }).handle('getWorkspace', ctx('pia'), {});
-    expect(ws.state.tasks[0]).toMatchObject({ name: 'Restricted issue', key: undefined });
+    expect(ws.state.tasks[0]).toMatchObject({ name: 'Restricted issue', key: undefined, priority: undefined, created: undefined, troubleshooting: undefined });
   });
 
   it('stores time entries by month, outside the plan, once per entry id', async () => {
@@ -1348,7 +1445,7 @@ describe('reserved time', () => {
   });
 
   it('starts a production task fixed on a Friday before that was refused on its first planned slot', () => {
-    const { M, state } = setup({}, { tasks: [task('p', 2, { factors: ['prod'] })], fixed: [{ taskId: 'p', start: 8, preferred: 0 }] });
+    const { M, state } = setup({}, { tasks: [task('p', 2, { factors: ['prod'] })], fixed: [{ taskId: 'p', start: 8, preferred: 0 }] }, '2026-12-07');
     expect(M.schedule(state).get('p')).toMatchObject({ who: 0, start: 10, at: [10, 11] }); // Monday
     const { next } = M.applyOp(state, { kind: 'start', taskId: 'p' }, { person: 0 });
     expect(M.schedule(next).get('p')).toMatchObject({ start: 10, at: [10, 11] });

@@ -16,7 +16,7 @@ const chunks = (list, n) => Array.from({ length: Math.ceil(list.length / n) }, (
  * `options` are the schedule options the user saw (absences), so Jira gets exactly the dates on screen.
  * `accountOf(resource id)` → Jira account, for assignees (see changes()).
  */
-export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, options = {}, accountOf, wait = ms => new Promise(r => setTimeout(r, ms)) }) {
+export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, options = {}, accountOf, teamDates = new Map(), wait = ms => new Promise(r => setTimeout(r, ms)) }) {
   const begin = await call('beginSave', { rev }), failed = [], warnings = [], ids = {};
   /** Run one chunk; false when the call itself failed (its items stay pending). */
   const attempt = async (what, fn) => { try { await fn(); return true; } catch (e) { failed.push({ what, error: e.message }); return false; } };
@@ -45,7 +45,7 @@ export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, 
       const res = await call('createIssues', { rev: begin.rev, items }), nameOf = tmp => items.find(i => i.tmp === tmp)?.name ?? 'New task';
       plan = renameTasks(plan, res.ids);
       Object.assign(ids, res.ids);
-      for (const f of res.failed) failed.push({ what: nameOf(f.tmp), error: f.error });
+      for (const f of res.failed) failed.push({ id: f.tmp, what: nameOf(f.tmp), error: f.error });
       for (const w of res.warnings ?? []) warnings.push({ what: (res.ids[w.tmp + ':key'] ?? '') + ' ' + nameOf(w.tmp), error: w.error });
     } catch (e) {
       // No answer is not "not created": look for the issues before calling any of them failed.
@@ -64,9 +64,10 @@ export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, 
   c = diff();
   for (const items of chunks(c.update, CHUNK.update)) {
     await attempt(items.length + ' issue updates', async () => {
-      const res = await call('updateIssues', { rev: begin.rev, items }), bad = new Set(res.failed.map(f => f.id));
+      const pending = items.map(it => teamDates.get(it.id) === it.due ? { ...it, proposedDate: it.due } : it);
+      const res = await call('updateIssues', { rev: begin.rev, items: pending }), bad = new Set(res.failed.map(f => f.id));
       plan = markSaved(plan, items.filter(i => !bad.has(i.id)), []);
-      for (const f of res.failed) failed.push({ what: f.key ?? f.id, error: f.error });
+      for (const f of res.failed) failed.push({ id: f.id, what: f.key ?? f.id, error: f.error });
       for (const w of res.warnings ?? []) warnings.push({ what: w.key ?? w.id, error: w.error });
     });
     step(items.length);
@@ -81,7 +82,7 @@ export async function saveAll({ call, rev, loaded, plan, onProgress = () => {}, 
       plan = markSaved(plan, [], res.added);
       const key = id => plan.tasks.find(t => t.id === id)?.key ?? id;
       for (const f of res.failed) {
-        failed.push({ what: 'Link ' + key(f.from) + ' → ' + key(f.to), error: f.error });
+        failed.push({ id: f.to, what: 'Link ' + key(f.from) + ' → ' + key(f.to), error: f.error });
         if (f.jiraId) stillInJira.push(loadedLink(f.jiraId));
       }
     });

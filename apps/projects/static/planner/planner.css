@@ -15,6 +15,11 @@ body:not([data-tab=gantt]) .toolbar{display:none}
 .loading{padding:24px;color:var(--muted)}
 .status{display:flex;gap:18px;padding:6px 14px;color:#c4d4cd;background:var(--dark);white-space:nowrap;overflow:hidden;font-size:12px}
 .status b{color:#fff;font-variant-numeric:tabular-nums}
+.status-link{background:transparent;color:inherit;border:0;box-shadow:none;padding:0;text-decoration:underline}
+.impact-scroll{overflow:auto;max-width:100%}
+.date-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:10px;margin-bottom:14px}
+.date-summary>div{display:grid;gap:4px;padding:10px 12px;border:1px solid var(--line);border-radius:8px}
+.date-summary small{color:var(--muted)}
 .status .keys{margin-left:auto;display:flex;gap:12px}
 body:not([data-tab=gantt]) .status .keys{display:none}
 .status .keys i{display:inline-block;width:14px;height:8px;border-radius:2px;border:1px solid;margin-right:5px;background:#fff}

@@ -41,6 +41,7 @@ Hours round up to slots (default 4h, so at most 2 tasks per person per day).
 
 Agreed dates, per Jira issue: the Jira due date is what the project manager asks for, the Jira *Team date* field (settings) what the person doing
 the work or the team manager answers in Delivery Hub Teams. Final when both are the same; Delivery Hub Teams then flags forecasts and changes that miss it. Delivery Hub Teams never sets the due date.
+Choose and check the field under **Settings → Start → Agree dates with projects**. Project managers find proposals in **Project outlook → Dates to agree** and can open the linked Projects plan for review.
 
 Capacity (`src/shared/capacity.js`, team manager): per person and month from today, gross hours − time off and holidays = net,
 against planned work with buffers, private time, other Jira work (open issues of the settings' *Other Jira projects* assigned

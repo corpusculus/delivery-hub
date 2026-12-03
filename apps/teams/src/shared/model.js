@@ -125,11 +125,12 @@ export function createModel(settings, todayIso) {
     return (withHolidays && holidays.has(d)) || !(p?.days ?? [0, 1, 2, 3, 4]).includes(((d % 5) + 5) % 5) || slot - d * spd >= Math.ceil((p?.hoursPerDay ?? g.workdayHours) / slotH);
   }
   /** The first n slots person w works, from `start` on, also skipping slots for which `skip(slot)` is true. */
-  function take(w, start, n, skip) {
+  function take(w, start, n, skip, occupiedUntil = start) {
     const out = [];
+    const limit = Math.max(start, occupiedUntil) + (n + 50) * weekSlots;
     for (let s = start; out.length < n; s++) {
       // A week per slot wanted, plus 50: a long task for someone with little free time (part time, Fridays skipped) still fits.
-      if (s - start > (n + 50) * weekSlots) throw new UserError(who(w).short + ' has no working time. Check their working days and hours in Delivery Hub Teams settings.');
+      if (s > limit) throw new UserError(who(w).short + ' has no working time. Check their working days and hours in Delivery Hub Teams settings.');
       if (!off(w, s) && !skip?.(s)) out.push(s);
     }
     return out;
@@ -222,7 +223,6 @@ export function createModel(settings, todayIso) {
         occupied[block.who].add(d);
       }
     }
-    const away = occupied.map(set => new Set(set)); // time off and private time only
     const reservations = new Map(), availableFrom = people.map(() => 0), unplaced = new Map();
     for (const t of state.tasks) for (const h of t.history || []) {
       for (let day = h.start; day < h.end; day++) {
@@ -248,15 +248,16 @@ export function createModel(settings, todayIso) {
       if (n) overflow.push({ who: w, week: r.week, hours: n * slotH });
     }
     const skip = (w, t) => { const fri = fridays(w, t); return s => held[w].has(s) || !!fri?.(s); };
-    for (const t of state.tasks.filter(t => t.started)) {
-      // A started task is not dropped for time off, private or reserved time: it pauses over them and ends later.
-      const { who: w, start } = t.started, sk = skip(w, t), work = take(w, start, remaining(t), s => away[w].has(s) || sk(s)), end = work.at(-1) + 1;
-      for (const d of work) {
-        if (occupied[w].has(d)) throw new UserError(who(w).short + ' has a conflict on ' + fmt(d) + ' with ' + t.name + '. Check the recorded work or availability.');
-        occupied[w].add(d);
-      }
-      reservations.set(t.id, { who: w, start, end, at: work });
-      availableFrom[w] = Math.max(availableFrom[w], end);
+    const activeUntil = availableFrom.slice(), queueFrom = availableFrom.slice();
+    for (const t of state.tasks.filter(t => t.started).sort((a, b) => a.started.start - b.started.start || a.rank - b.rank)) {
+      // Several tasks can be in progress. Book each person's remaining time once, around recorded work and other bookings.
+      const { who: w, start } = t.started, sk = skip(w, t);
+      const work = take(w, start, remaining(t), s => occupied[w].has(s) || sk(s), activeUntil[w]), end = work.at(-1) + 1;
+      for (const d of work) occupied[w].add(d);
+      reservations.set(t.id, { who: w, start: work[0], end, at: work });
+      activeUntil[w] = Math.max(activeUntil[w], end);
+      // Today's active work leads the flexible queue. Later bookings only reserve their own slots.
+      if (start < now + spd) queueFrom[w] = Math.max(queueFrom[w], end);
     }
     for (const fixed of state.fixed) {
       const task = state.tasks.find(t => t.id === fixed.taskId);
@@ -299,7 +300,7 @@ export function createModel(settings, todayIso) {
       const ready = Math.max(prereq, now, unplaced.get(t.id) ?? 0);
       let best = null;
       for (const w of eligible(t)) {
-        let work = take(w, Math.max(ready, availableFrom[w]), remaining(t), skip(w, t)), clash;
+        let work = take(w, Math.max(ready, queueFrom[w]), remaining(t), skip(w, t)), clash;
         while ((clash = work.find(d => occupied[w].has(d))) !== undefined) work = take(w, clash + 1, remaining(t), skip(w, t));
         // Earliest finish wins, so a part-time contact does not get work a full-time one would finish sooner.
         if (!best || work.at(-1) < best.work.at(-1)) best = { who: w, work };
@@ -318,12 +319,23 @@ export function createModel(settings, todayIso) {
 
   function finish(st, pl, p) { return Math.max(...st.tasks.filter(t => t.p === p).map(t => pl.get(t.id).end - 1)); }
 
-  function startBlocker(state, plan, t) {
-    const x = plan.get(t.id);
-    if (t.wait) return 'Resolve the blocker to return this task to the queue.';
-    if (state.tasks.some(a => (t.deps ?? []).includes(a.id) && a.actual == null)) return 'Complete the prerequisites first.';
-    if (state.tasks.some(a => a.id !== t.id && plan.get(a.id).who === x.who && a.actual == null && (a.started || plan.get(a.id).start < x.start))) return 'An earlier assignment for ' + who(x.who).short + ' is still open.';
-    return '';
+  function startConstraint(state, plan, t) {
+    if (t.wait) return { kind: 'waiting', text: 'Resolve the blocker to return this task to the queue.' };
+    const prerequisite = state.tasks.find(a => (t.deps ?? []).includes(a.id) && a.actual == null);
+    if (prerequisite) return { kind: 'dependency', task: prerequisite, text: 'Requires “' + projects[prerequisite.p].name + ' / ' + prerequisite.name + '” to finish.' };
+    const fixed = t.firstStart == null ? state.fixed.find(f => f.taskId === t.id)?.start : null;
+    if (fixed != null && fixed >= now + spd) return { kind: 'fixed', text: 'Agreed start on ' + fmt(fixed) + '.' };
+    if (t.ready >= now + spd) return { kind: 'date', text: 'Available from ' + fmt(t.ready) + '.' };
+    if (!Number.isFinite(plan.get(t.id)?.start)) return { kind: 'availability', text: 'This task needs a planned work window before it can start.' };
+    return null;
+  }
+  const startBlocker = (state, plan, task) => startConstraint(state, plan, task)?.text ?? '';
+
+  function queueLane(state, plan, task) {
+    if (task.actual != null) return 'done';
+    if (task.wait) return 'waiting';
+    if (task.started) return 'running';
+    return startBlocker(state, plan, task) ? 'upcoming' : 'ready';
   }
 
   // --- input parsing for changes (this is the trust boundary for client-sent forms) ---
@@ -355,16 +367,19 @@ export function createModel(settings, todayIso) {
       return t;
     };
     if (v.kind === 'pause') {
-      const t = task(v.taskId), x = plan.get(t.id), used = slotsOf(v.used), reason = text(v.reason, 200);
-      if (!t.started || t.actual != null || !reason || used > x.at.length) throw new UserError('Enter the blocker and the hours already spent in this assignment.');
-      t.firstStart ??= x.start;
-      t.history ??= [];
-      // The slots worked are the first planned ones: the work paused over time off, private and reserved time, so record each run.
-      for (const s of x.at.slice(0, used)) t.history.at(-1)?.end === s && t.history.at(-1).who === x.who ? t.history.at(-1).end++ : t.history.push({ who: x.who, start: s, end: s + 1 });
-      t.ready = used ? x.at[used - 1] + 1 : x.start;
+      const t = task(v.taskId), x = plan.get(t.id), used = slotsOf(v.used ?? 0), reason = text(v.reason, 200) || 'Reason to be added';
+      if (t.actual != null) throw new UserError('Only open tasks can be moved to Waiting.');
+      if (used > (t.started ? x.at.length : 0)) throw new UserError('Enter the hours already spent since this task last started, up to its planned hours.');
+      if (t.started) {
+        t.firstStart ??= t.started.start;
+        t.history ??= [];
+        // The slots worked are the first planned ones: the work paused over time off, private and reserved time, so record each run.
+        for (const s of x.at.slice(0, used)) t.history.at(-1)?.end === s && t.history.at(-1).who === x.who ? t.history.at(-1).end++ : t.history.push({ who: x.who, start: s, end: s + 1 });
+        t.ready = used ? x.at[used - 1] + 1 : x.start;
+        delete t.started;
+        t.revised = Math.max(effectiveWork(t), spent(t) + 1);
+      }
       t.wait = { who: x.who, reason, shared: !!v.shareReason };
-      delete t.started;
-      t.revised = Math.max(effectiveWork(t), spent(t) + 1);
       summary = t.name + ' · Waiting for ' + t.wait.reason;
     } else if (v.kind === 'resume') {
       const t = task(v.taskId);
@@ -416,7 +431,8 @@ export function createModel(settings, todayIso) {
         id: 'u' + crypto.randomUUID().slice(0, 8), p, s, type, name,
         work: slotsOf(v.hours, 1), buffer: slotsOf(v.buffer), source: text(v.source, 120) || 'Entered in Delivery Hub Teams',
         rank: v.kind === 'urgent' ? (ranks.length ? Math.min(...ranks) : 0) - 1 : (ranks.length ? Math.max(...ranks) : 0) + 1,
-        deps: [], ready: slotIdx(v.start), ...(v.prefer != null && v.prefer !== '' && people[Number(v.prefer)] ? { prefer: Number(v.prefer) } : {}),
+        deps: [], ready: slotIdx(v.start), created: todayIso, ...(v.kind === 'urgent' ? { priority: 'High' } : {}),
+        ...(v.prefer != null && v.prefer !== '' && people[Number(v.prefer)] ? { prefer: Number(v.prefer) } : {}),
         ...(v.production && noFriday.size ? { factors: [[...noFriday][0]] } : {})
       };
       next.tasks.push(t);
@@ -460,16 +476,23 @@ export function createModel(settings, todayIso) {
     } else throw new UserError('Unknown change.');
     const slots = schedule(next);
     if (v.kind === 'rank') summary += rankNote(next, plan, slots, v.taskId);
-    // A change may not take the slots of an agreed start, or push a prerequisite past it; ones already at risk stay so.
-    const lost = next.fixed.find(f => slots.get(f.taskId)?.unplaced != null && plan.get(f.taskId)?.unplaced !== f.start);
-    if (lost) throw unplaceable(task(lost.taskId), lost.start);
-    const slipped = next.fixed.find(f => slots.get(f.taskId)?.late && !plan.get(f.taskId)?.late);
-    if (slipped) throw new UserError('The prerequisite for ' + (projects[task(slipped.taskId).p]?.name ?? 'this task') + ' would finish after its fixed start date on ' + fmt(slipped.start) + '. Adjust the proposed change.');
+    checkFixedStarts(next, plan, slots);
     const moved = state.tasks.filter(t => {
       const a = plan.get(t.id), b = slots.get(t.id);
       return b && (a.start !== b.start || a.end !== b.end || a.who !== b.who);
     });
     return { next, slots, moved, summary };
+  }
+
+  /** Preserve agreed starts that still fit before the proposed change. */
+  function checkFixedStarts(next, before, after) {
+    const lost = next.fixed.find(f => after.get(f.taskId)?.unplaced != null && before.get(f.taskId)?.unplaced !== f.start);
+    if (lost) throw unplaceable(next.tasks.find(t => t.id === lost.taskId), lost.start);
+    const slipped = next.fixed.find(f => after.get(f.taskId)?.late && !before.get(f.taskId)?.late);
+    if (slipped) {
+      const task = next.tasks.find(t => t.id === slipped.taskId);
+      throw new UserError('The prerequisite for ' + (projects[task.p]?.name ?? 'this task') + ' would finish after its fixed start date on ' + fmt(slipped.start) + '. Adjust the proposed change.');
+    }
   }
 
   /** Why a priority move leaves the task's own dates as they were ('' when they moved), so a preview with no changes makes sense. */
@@ -510,10 +533,12 @@ export function createModel(settings, todayIso) {
       message = 'Scenario applied. The schedule and milestone forecasts are updated.';
     } else if (op.kind === 'start') {
       const t = state.tasks.find(t => t.id === op.taskId);
-      if (!t || t.started || t.actual != null || startBlocker(state, plan, t)) throw new UserError('This task cannot start yet.');
+      if (!t || t.started || t.actual != null) throw new UserError('This task cannot start yet.');
+      const blocker = startBlocker(state, plan, t);
+      if (blocker) throw new UserError('This task cannot start yet. ' + blocker);
       const x = plan.get(t.id);
       next.tasks.find(a => a.id === t.id).started = { who: x.who, start: x.start };
-      for (const f of next.fixed) if (f.taskId === t.id) f.start = x.start; // a Friday fixed start (production) began Monday: keep the two equal
+      if (t.firstStart == null) for (const f of next.fixed) if (f.taskId === t.id) f.start = x.start; // keep the first recorded start and the agreed start in sync
       message = 'Started ' + t.name + ' on ' + fmt(x.start) + '.';
     } else if (op.kind === 'releasePrivate') {
       const b = state.privateTime.find(x => x.id === op.id);
@@ -559,13 +584,14 @@ export function createModel(settings, todayIso) {
       next.notes[p] = text(op.text, 800);
       message = 'Shared project note saved.';
     } else throw new UserError('Unknown change.');
-    schedule(next);
-    return { next, message, summary: summary ?? message };
+    const slots = schedule(next);
+    if (op.kind === 'start') checkFixedStarts(next, plan, slots);
+    return { next, slots, message, summary: summary ?? message };
   }
 
   return {
-    settings, people, projects, systems, types, cal, spd, slotH, weekSlots, now,
+    settings, people, projects, systems, types, cal, spd, slotH, weekSlots, now, todayIso,
     fmt, span, slotLabel, hrs, leaveText, daysLate, dueText, who, fmtIso, missesFinal,
-    effectiveWork, duration, spent, remaining, statusOf, eligible, schedule, likelySchedule, finish, startBlocker, makeDraft, applyOp, off, isHoliday, take, production, reserve: reserveOf
+    effectiveWork, duration, spent, remaining, statusOf, eligible, schedule, likelySchedule, finish, startConstraint, startBlocker, queueLane, makeDraft, applyOp, off, isHoliday, take, production, reserve: reserveOf
   };
 }

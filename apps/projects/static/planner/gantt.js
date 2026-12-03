@@ -360,7 +360,13 @@ export function createChart(el, on) {
       return gantt.getSelectedId() == null ? [] : [String(gantt.getSelectedId())];
     },
     clearPicked() { picked.clear(); markPicked(); on.pick?.(0); },
-    select(id) { if (gantt.isTaskExists(id)) { gantt.selectTask(id); gantt.showTask(id); } },
+    select(id) {
+      if (!gantt.isTaskExists(id)) return;
+      const parents = [];
+      for (let parent = gantt.getParent(id); gantt.isTaskExists(parent); parent = gantt.getParent(parent)) parents.push(parent);
+      for (const parent of parents.reverse()) gantt.open(parent);
+      gantt.selectTask(id); gantt.showTask(id);
+    },
     // After the toolbar click has finished, or the button keeps focus and the editor closes at once.
     editName(id) { if (gantt.isTaskExists(id)) { gantt.showTask(id); setTimeout(() => gantt.ext.inlineEditors.startEdit(id, 'text'), 50); } },
     /** Which tasks are shown: a Set of ids, or null for all. */

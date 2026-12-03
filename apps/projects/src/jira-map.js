@@ -25,7 +25,7 @@ function trusted(p) {
 const linkDetail = extra => ({ type: LINK_TYPES.includes(extra?.type) ? extra.type : 'FS', lag: finiteOr(extra?.lag, 0) });
 
 /** Jira fields the planner reads. */
-export const issueFields = settings => ['project', 'summary', 'status', 'assignee', 'parent', 'duedate', 'issuetype', 'timeoriginalestimate', 'timespent', 'issuelinks', 'labels', 'resolutiondate', 'components', 'fixVersions', 'priority', 'created', ...(settings.startField ? [settings.startField] : [])];
+export const issueFields = settings => [...new Set(['project', 'summary', 'status', 'assignee', 'parent', 'duedate', 'issuetype', 'timeoriginalestimate', 'timespent', 'issuelinks', 'labels', 'resolutiondate', 'components', 'fixVersions', 'priority', 'created', settings.startField, settings.teamDateField !== 'auto' && settings.teamDateField].filter(Boolean))];
 /** Planning fields kept in the issue property besides the basics. */
 const EXTRA = ['constraint', 'taskType', 'effortDriven', 'work', 'assignments', 'splits', 'levelDelay', 'costs', 'budget', 'priority', 'gate', 'range'];
 /** Labels that make an issue a RAID item or change request instead of a scheduled task. */
@@ -66,7 +66,7 @@ export function toPlan(issues, settings) {
       resolved: f.resolutiondate ? String(f.resolutiondate).slice(0, 10) : null, created: f.created ? String(f.created).slice(0, 10) : null,
       ...(!p && !start && due ? { constraint: { type: 'FNET', date: due } } : {}),
       ...Object.fromEntries(EXTRA.filter(k => p?.[k] !== undefined).map(k => [k, p[k]])),
-      jira: { start, due, summary: f.summary ?? issue.key }, saved: p
+      jira: { start, due, teamDate: isoOrNull(f[settings.teamDateField]), summary: f.summary ?? issue.key }, saved: p
     };
   });
   const links = [];

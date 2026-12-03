@@ -44,6 +44,8 @@ export function validateSettings(input, prev) {
   if (typeof s.jql !== 'string' || s.jql.length > 2000) fail('The scope filter is too long.');
   if (typeof s.linkType !== 'string' || !s.linkType) fail('Choose the Jira link type used for dependencies.');
   if (s.startField != null && !/^[\w.-]+$/.test(s.startField)) fail('Choose the Start date field.');
+  const teamDateField = s.teamDateField ?? 'auto';
+  if (!/^(auto|customfield_\d+)?$/.test(teamDateField) || (teamDateField && teamDateField === s.startField)) fail('Choose a separate Jira field for Team date.');
   const scheduleFrom = s.scheduleFrom === 'finish' ? 'finish' : 'start', projectFinish = s.projectFinish || null;
   if (scheduleFrom === 'finish' && !(isIso(projectFinish) && projectFinish > s.projectStart)) fail('Scheduling from a finish date needs a finish date after the project start.');
   const priority = s.priority ?? 500, budget = s.budget ?? null;
@@ -52,7 +54,7 @@ export function validateSettings(input, prev) {
   const rules = s.healthRules ?? null;
   if (rules !== null && !(Array.isArray(rules) && rules.length <= 30 && rules.every(r => r && /^\w+$/.test(r.metric) && ['<', '<=', '>', '>='].includes(r.op) && Number.isFinite(r.value) && ['amber', 'red'].includes(r.status) && String(r.label ?? '').length <= 100))) fail('Each health rule needs a metric, a comparison, a value and amber or red.');
   return { projectStart: s.projectStart, calendar: { week: cal.week, dayStart: cal.dayStart, dayMinutes: cal.dayMinutes, holidays: [...new Set(cal.holidays)].sort() }, jql: s.jql.trim(), linkType: s.linkType, startField: s.startField ?? null, taskType: s.taskType ?? null, milestoneType: s.milestoneType ?? null,
-    scheduleFrom, projectFinish, priority, budget, requireApproval: s.requireApproval === true, healthRules: rules, costCode: String(s.costCode ?? '').slice(0, 60), autoSync: s.autoSync === true, showPage: s.showPage === true, notifyDateChanges: s.notifyDateChanges === true };
+    scheduleFrom, projectFinish, teamDateField, priority, budget, requireApproval: s.requireApproval === true, healthRules: rules, costCode: String(s.costCode ?? '').slice(0, 60), autoSync: s.autoSync === true, showPage: s.showPage === true, notifyDateChanges: s.notifyDateChanges === true };
 }
 
 /** Plain text of an Atlassian document (description, comment): paragraphs and list items on their own lines. */
@@ -89,9 +91,33 @@ export function createService({ store, jira, appJira = jira }) {
    */
   async function setAvailable(projectId, on) {
     const ctx = { projectId: String(projectId) };
-    await appJira.setProjectProperty(ctx.projectId, 'pmplanner-available', { enabled: on });
-    await appJira.setProjectProperty(ctx.projectId, 'pmplanner-page', { enabled: on });
-    await store.set(key(ctx, 'settings'), { ...(await settingsOf(ctx)), showPage: on });
+    return org.alone(key(ctx, 'settings'), async () => {
+      await appJira.setProjectProperty(ctx.projectId, 'pmplanner-available', { enabled: on });
+      await writePage(ctx, on);
+      await store.set(key(ctx, 'settings'), { ...(await settingsOf(ctx)), showPage: on });
+    });
+  }
+
+  async function writePage(ctx, enabled) {
+    const client = (await ctx.projectAdmin?.()) ? jira : appJira;
+    await client.setProjectProperty(ctx.projectId, 'pmplanner-page', { enabled });
+  }
+
+  async function dateFields(settings) {
+    if (settings.teamDateField != null && settings.teamDateField !== 'auto') return settings;
+    const fields = await jira.fields().catch(() => []);
+    const found = fields.filter(f => /^customfield_\d+$/.test(f.id) && f.id !== settings.startField && f.schema?.type === 'date' && f.name?.trim().toLowerCase() === 'team date');
+    return { ...settings, teamDateField: found.length === 1 ? found[0].id : '' };
+  }
+
+  async function changedTeamDates(ctx, proposals, settings) {
+    const { teamDateField } = await dateFields(settings);
+    if (!teamDateField || !Array.isArray(proposals) || proposals.length > 100 || proposals.some(p => !/^\d+$/.test(p.id) || !isIso(p.date))) {
+      throw new UserError('The Team date field or proposal is unavailable. Reopen the plan to check the latest dates.');
+    }
+    const issues = await jira.issuesById(proposals.map(p => p.id), ['project', teamDateField]);
+    const current = new Map(issues.filter(i => String(i.fields?.project?.id) === String(ctx.projectId)).map(i => [String(i.id), i.fields[teamDateField]]));
+    return proposals.filter(p => current.get(p.id) !== p.date).map(p => p.id);
   }
 
   /** Settings of the project; the first visit stores defaults so the project start stays put. */
@@ -150,7 +176,7 @@ export function createService({ store, jira, appJira = jira }) {
     if (!(await ctx.canAdmin())) throw new UserError('Only administrators of this Jira project can change its planner settings.');
   }
 
-  async function searchAll(settings, ctx, and = '') {
+  async function searchAll(settings, ctx, and = '', fields = issueFields(settings)) {
     const jql = 'project = ' + ctx.projectId + (settings.jql ? ' AND (' + settings.jql + ')' : '') + and + ' ORDER BY key ASC';
     // Ids first (Jira lists up to 5,000 a page when only ids are asked for), then the issues, 100 per request and a few requests at a time.
     const ids = [];
@@ -160,7 +186,7 @@ export function createService({ store, jira, appJira = jira }) {
       ids.push(...(page.issues ?? []).map(i => String(i.id)));
       nextPageToken = page.isLast === false || page.nextPageToken ? page.nextPageToken : undefined;
     } while (nextPageToken && ids.length < MAX_ISSUES);
-    const wanted = ids.slice(0, MAX_ISSUES), read = await pool(Array.from({ length: Math.ceil(wanted.length / 100) }, (_, i) => wanted.slice(i * 100, (i + 1) * 100)), 5, part => jira.issuesById(part, issueFields(settings)));
+    const wanted = ids.slice(0, MAX_ISSUES), read = await pool(Array.from({ length: Math.ceil(wanted.length / 100) }, (_, i) => wanted.slice(i * 100, (i + 1) * 100)), 5, part => jira.issuesById(part, fields));
     const bad = read.find(r => !r.ok);
     if (bad) throw new UserError(bad.error);
     const byId = new Map(read.flatMap(r => r.value).map(i => [String(i.id), i]));
@@ -179,8 +205,9 @@ export function createService({ store, jira, appJira = jira }) {
   const api = {
     async getPlan(ctx) {
       const settings = await settingsOf(ctx);
-      const [{ issues, truncated }, rev, baselines, view, canAdmin] = await Promise.all([searchAll(settings, ctx), revOf(ctx), store.get(key(ctx, 'baselines')), store.get('u:' + ctx.accountId + ':view'), ctx.canAdmin()]);
-      const { tasks, links } = toPlan(issues, settings), cal = createCalendar(settings.calendar, settings.projectStart);
+      const readSettings = await dateFields(settings);
+      const [{ issues, truncated }, rev, baselines, view, canAdmin] = await Promise.all([searchAll(readSettings, ctx), revOf(ctx), store.get(key(ctx, 'baselines')), store.get('u:' + ctx.accountId + ':view'), ctx.canAdmin()]);
+      const { tasks, links } = toPlan(issues, readSettings), cal = createCalendar(settings.calendar, settings.projectStart);
       // Predecessors in other projects are read (as the user, so only browsable ones) and shown as fixed tasks.
       const ext = externalLinks(issues, settings), extIds = [...new Set(ext.map(l => l.from))].slice(0, 200);
       const extIssues = [];
@@ -188,7 +215,7 @@ export function createService({ store, jira, appJira = jira }) {
       for (let i = 0; i < extIds.length; i += 100) extIssues.push(...(await jira.issuesById(extIds.slice(i, i + 100), ['summary', 'status', 'duedate', ...(settings.startField ? [settings.startField] : [])])));
       const externals = extIssues.map(i => toExternal(i, settings, cal)), seen = new Set(externals.map(t => t.id));
       const [scenarios, sharedViews, directory, people, importPeople] = await Promise.all([store.get(key(ctx, 'scenarios')), store.get(key(ctx, 'views')), org.directory(ctx, new Set(tasks.flatMap(t => (t.assignments ?? []).map(a => a.resource)))), projectPeople(ctx), store.get(key(ctx, 'import-people'))]);
-      return { rev, settings, people, importPeople: importPeople ?? {}, plan: { projectStart: settings.projectStart, calendar: settings.calendar, scheduleFrom: settings.scheduleFrom, projectFinish: settings.projectFinish, tasks: [...tasks, ...externals], links: [...links, ...ext.filter(l => seen.has(l.from))] },
+      return { rev, settings, projectKey: ctx.projectKey, teamDateAvailable: !!readSettings.teamDateField, people, importPeople: importPeople ?? {}, plan: { projectStart: settings.projectStart, calendar: settings.calendar, scheduleFrom: settings.scheduleFrom, projectFinish: settings.projectFinish, tasks: [...tasks, ...externals], links: [...links, ...ext.filter(l => seen.has(l.from))] },
         raid: toRaid(issues), baselines: baselines ?? [], view: view ?? null, sharedViews: sharedViews ?? [], scenarios: scenarios ?? [], ...directory, canAdmin, truncated };
     },
 
@@ -225,7 +252,7 @@ export function createService({ store, jira, appJira = jira }) {
 
     async getIssue(ctx) {
       if (!/^\d+$/.test(String(ctx.issueId ?? ''))) throw new UserError('Open this from a Jira issue.');
-      const settings = await settingsOf(ctx);
+      const settings = await dateFields(await settingsOf(ctx));
       const jql = 'project = ' + ctx.projectId + (settings.jql ? ' AND (' + settings.jql + ')' : '') + ' AND id in (' + Number(ctx.issueId) + ')';
       const [{ issues = [] }, { resources }] = await Promise.all([jira.search({ jql, fields: issueFields(settings), properties: [PROPERTY], maxResults: 1 }), org.directory(ctx)]);
       const links = (issues[0]?.fields?.issuelinks ?? []).filter(l => l.type?.name === settings.linkType);
@@ -328,8 +355,11 @@ export function createService({ store, jira, appJira = jira }) {
       if (!Array.isArray(items) || items.length > CHUNK.update) throw new UserError('Update at most ' + CHUNK.update + ' issues at a time.');
       // Silent edits are for project admins (and the app); others go straight to a normal edit.
       const [settings, quiet] = await Promise.all([settingsOf(ctx), ctx.accountId === 'app' || ctx.canAdmin()]);
+      const reviewed = items.filter(it => it.proposedDate != null).map(it => ({ id: it.id, date: it.proposedDate }));
+      const changed = new Set(reviewed.length ? await changedTeamDates(ctx, reviewed, settings) : []);
       const results = await pool(items, 5, async item => {
         if (!/^\d+$/.test(String(item.id))) throw new UserError('Not a Jira issue.');
+        if (changed.has(item.id) || (item.proposedDate != null && item.proposedDate !== item.due)) throw new UserError('The proposed Team date changed. Reopen the plan and review the latest date.');
         for (const d of [item.start, item.due]) if (d != null && !isIso(d)) throw new UserError('Dates must be YYYY-MM-DD.');
         if (bytes(item.property ?? null) > 30000) throw new UserError('Too much planning data on one issue.');
         const fields = { duedate: item.due ?? null };
@@ -381,13 +411,31 @@ export function createService({ store, jira, appJira = jira }) {
       const next = validateSettings(settings ?? {}, await settingsOf(ctx));
       // The Project plan tab's display condition reads this project property; written first so a refusal leaves the settings unchanged.
       // App managers who are not project admins may not write project properties in Jira, so the app writes it for them.
-      await ((await ctx.projectAdmin()) ? jira : appJira).setProjectProperty(ctx.projectId, 'pmplanner-page', { enabled: next.showPage });
+      await writePage(ctx, next.showPage);
       await store.set(key(ctx, 'settings'), next);
       // The background job only visits projects that opted in.
       const synced = (await store.get('sync:projects')) ?? [], id = String(ctx.projectId);
       const list = next.autoSync ? [...new Set([...synced, id])] : synced.filter(x => x !== id);
       if (list.length !== synced.length) await store.set('sync:projects', list);
       return { settings: next };
+    },
+    async sharePlanRoute(ctx, { path }) {
+      const match = /^\/jira\/[a-z-]+\/projects\/([A-Z][A-Z0-9_]*)\/apps\/([\w-]+)\/([\w-]+)\/?$/.exec(path);
+      if (!match || match[1] !== ctx.projectKey || match[2] !== ctx.appId || match[3] !== ctx.environmentId) return {};
+      if (await store.get(key(ctx, 'route')) === path) return {};
+      if (!(await jira.canBrowseProject(ctx.projectId)) || !(await settingsOf(ctx)).showPage) return {};
+      await appJira.setProjectProperty(ctx.projectId, 'pmplanner-route', { path });
+      await store.set(key(ctx, 'route'), path);
+      return {};
+    },
+    async checkTeamDates(ctx, { proposals }) {
+      return { changed: await changedTeamDates(ctx, proposals, await settingsOf(ctx)) };
+    },
+    async getTeamDates(ctx) {
+      const settings = await dateFields(await settingsOf(ctx)), field = settings.teamDateField;
+      if (!field) throw new UserError('Choose a Jira Team date field in the Project plan settings.');
+      const { issues } = await searchAll(settings, ctx, '', ['project', field]);
+      return { dates: issues.map(i => [String(i.id), isIso(i.fields[field]) ? i.fields[field] : null]) };
     },
     async jiraOptions(ctx) {
       await needAdmin(ctx);
@@ -462,10 +510,12 @@ export function createService({ store, jira, appJira = jira }) {
       const list = (await store.get(key(ctx, 'scenarios'))) ?? [], old = list.find(x => x.id === scenario?.id);
       const name = String(scenario?.name ?? '').trim().slice(0, 80);
       if (!name || !Array.isArray(scenario.cmds)) throw new UserError('A scenario needs a name and its changes.');
+      const teamDates = scenario.teamDates ?? [];
+      if (!Array.isArray(teamDates) || teamDates.length > MAX_ISSUES || teamDates.some(p => !/^\d+$/.test(p?.id) || !isIso(p.date))) throw new UserError('The scenario has invalid Team dates.');
       if (old && old.by !== ctx.accountId && !(await ctx.canAdmin())) throw new UserError('Only its author or a project admin can change this scenario.');
       const status = ['draft', 'submitted'].includes(scenario.status) ? scenario.status : 'draft';
       const meta = { id: old?.id ?? Date.now().toString(36), name, by: old?.by ?? ctx.accountId, at: new Date().toISOString(), baseRev: scenario.baseRev ?? 0, status, count: scenario.cmds.length, note: String(scenario.note ?? '').slice(0, 1000) };
-      await store.set(key(ctx, 'scenario:' + meta.id), sized({ cmds: scenario.cmds, base: scenario.base ?? {} }, 'This scenario'));
+      await store.set(key(ctx, 'scenario:' + meta.id), sized({ cmds: scenario.cmds, base: scenario.base ?? {}, ...(teamDates.length ? { teamDates } : {}) }, 'This scenario'));
       return { scenario: meta, scenarios: await setScenarios(ctx, [...list.filter(x => x.id !== meta.id), meta]) };
     },
     async getScenario(ctx, { id }) {
@@ -681,7 +731,7 @@ export function createService({ store, jira, appJira = jira }) {
   }
 
   // These read a plan's list, change it and write it back: one writer at a time per plan, so two people at once never drop an edit.
-  for (const [list, names] of [['baselines', ['saveBaseline', 'deleteBaseline', 'approveBaseline']], ['scenarios', ['saveScenario', 'decideScenario', 'deleteScenario']], ['import-people', ['saveImportPeople']]])
+  for (const [list, names] of [['baselines', ['saveBaseline', 'deleteBaseline', 'approveBaseline']], ['scenarios', ['saveScenario', 'decideScenario', 'deleteScenario']], ['import-people', ['saveImportPeople']], ['settings', ['saveSettings']]])
     for (const name of names) { const fn = api[name]; api[name] = (ctx, payload) => org.alone(key(ctx, list), () => fn(ctx, payload)); }
 
   /** Resolver entry: errors meant for the user come back as { error, code }; others are logged. */
@@ -692,6 +742,20 @@ export function createService({ store, jira, appJira = jira }) {
       ctx = { ...ctx, projectAdmin, canAdmin: once(async () => (await projectAdmin()) || manager()), isSiteAdmin: once(async () => (await siteAdmin()) || manager()), ...(ctx.groups ? { groups: once(ctx.groups) } : {}) };
       if (Object.hasOwn(org.api, name)) return await org.api[name](ctx, payload);
       if (name === 'getProjectsData') return await getProjectsData(ctx, payload);
+      if (name === 'enableProjectPlan') {
+        const projectId = String(payload.projectId ?? '');
+        if (!/^\d+$/.test(projectId) || !(await jira.canBrowseProject(projectId))) throw new UserError('Choose a Jira project you can open.');
+        const manager = (await org.roles(ctx)).managePortfolio;
+        const admin = !manager && await jira.canAdmin(projectId);
+        if (!manager && !admin) throw new UserError('Ask a portfolio manager or Jira project administrator to enable this plan.');
+        const project = { projectId, projectAdmin: () => admin };
+        return await org.alone(key(project, 'settings'), async () => {
+          const settings = await settingsOf(project);
+          await writePage(project, true);
+          await store.set(key(project, 'settings'), { ...settings, showPage: true });
+          return { enabled: true };
+        });
+      }
       if (!Object.hasOwn(api, name)) throw new UserError('Unknown request.');
       needProject(ctx);
       return await api[name](ctx, payload);
@@ -703,5 +767,5 @@ export function createService({ store, jira, appJira = jira }) {
       return { error: 'Something went wrong. Nothing was changed by the failed step; try again.' };
     }
   }
-  return { ...api, handle, noteChange, syncDue, syncPlan, importFromHook, names: [...Object.keys(api), ...Object.keys(org.api), 'getProjectsData'] };
+  return { ...api, handle, noteChange, syncDue, syncPlan, importFromHook, names: [...Object.keys(api), ...Object.keys(org.api), 'getProjectsData', 'enableProjectPlan'] };
 }

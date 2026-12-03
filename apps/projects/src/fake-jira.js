@@ -2,6 +2,7 @@
 // `data` = { issues: [{ id, key, fields, properties, worklogs? }], links: [{ id, from, to, type }], projects?, users?, next }.
 // `save` is called after each change. Issues without fields.project belong to the first project.
 export const START_FIELD = 'customfield_10015';
+export const TEAM_DATE_FIELD = 'customfield_10050';
 const LINK_TYPES = [{ name: 'Blocks', inward: 'is blocked by', outward: 'blocks' }, { name: 'Relates', inward: 'relates to', outward: 'relates to' }];
 const ISSUE_TYPES = [{ id: '10001', name: 'Task' }, { id: '10002', name: 'Epic' }, { id: '10003', name: 'Milestone' }, { id: '10004', name: 'Sub-task', subtask: true }];
 
@@ -68,7 +69,8 @@ export function createFakeJira(data, { save = () => {}, fail = new Set(), projec
       data.links = data.links.filter(l => l.id !== id);
       changed();
     },
-    fields: async () => [{ id: START_FIELD, name: 'Start date', schema: { type: 'date' } }, { id: 'duedate', name: 'Due date', schema: { type: 'date' } }, { id: 'customfield_10020', name: 'Target end', schema: { type: 'date' } }],
+    fields: async () => [{ id: START_FIELD, name: 'Start date', schema: { type: 'date' } }, { id: TEAM_DATE_FIELD, name: 'Team date', schema: { type: 'date' } },
+      { id: 'duedate', name: 'Due date', schema: { type: 'date' } }, { id: 'customfield_10020', name: 'Target end', schema: { type: 'date' } }],
     linkTypes: async () => LINK_TYPES,
     issueTypes: async () => ISSUE_TYPES,
     canBrowse: async ids => new Set(ids.map(String)),

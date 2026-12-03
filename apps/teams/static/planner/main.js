@@ -2,9 +2,10 @@
 import { createModel, leaveMode, absenceIssue, slotCounts, dateStatus, LEAVE_REASONS, SCENARIO_KINDS } from '../../src/shared/model.js';
 import { estimate, toSlots } from '../../src/shared/estimate.js';
 import { call, openIssue, openLink, isLocal, session } from '../common/backend.js';
-import { $, esc, options, modal } from '../common/ui.js';
+import { $, esc, options, modal as showModal } from '../common/ui.js';
 import { rulesHtml } from '../common/rules.js';
 import { capacity, slotKinds, health } from '../../src/shared/capacity.js';
+import { recommendWork, reviewWork } from '../../src/shared/recommend.js';
 
 const colors = [['#248275', '#d8eee8', '#184e46'], ['#7460a8', '#e9e3f5', '#493c69'], ['#ad7331', '#f5e9d4', '#6e4d24'], ['#4676a4', '#dfeaf5', '#304e70'], ['#aa626b', '#f6e4e5', '#6b3c44'], ['#68813f', '#e8efd9', '#455827'],
   ['#a04f93', '#f3e1ef', '#662f5d'], ['#2f8fa3', '#d9eef2', '#1d5a67'], ['#b5553c', '#f7e2db', '#74331f'], ['#5560b8', '#e1e4f7', '#353d7a'], ['#4d9150', '#deefdd', '#2d5c30'], ['#9c8a1f', '#f3efcf', '#5f5410'],
@@ -20,6 +21,61 @@ let spd, slotH, weekSlots, timeInJira = false, logsWarning = '', refreshFailed =
 let role = 'member', pmProject = 0, member = 2;
 try { const last = sessionStorage.getItem('relay.preview.role'); if (['member', 'team', 'pm'].includes(last)) role = last; const w = sessionStorage.getItem('relay.preview.member'); if (w !== null) member = Number(w); } catch {}
 let horizon = 6, capMonth = 0, accuracyBy = 'type', period = null, pmCal = 'all', personFilter = 'all', tab = role === 'pm' ? 'outlook' : 'home', filter = 'all', showAll = false, draft = null, formValues = null, busy = false, booted = false;
+let queueLayout = 'board';
+let taskPanel = null;
+const activeTaskPanel = () => $('modal').open ? taskPanel : null;
+
+function showPanel(title, html) {
+  $('dialogFooter').replaceChildren();
+  showModal(title, html);
+  $('body').scrollTop = 0;
+}
+
+function modal(title, html) {
+  taskPanel = null;
+  showPanel(title, html);
+}
+
+function taskAction(id, title, html, panel = activeTaskPanel()) {
+  const task = id && state.tasks.find(t => t.id === id);
+  if (!task || panel?.id !== id) return modal(title, (task ? '<p class="sub">' + esc(task.name) + '</p>' : '') + html);
+  taskPanel = panel;
+  panel.editing = true;
+  draft = null;
+  formValues = null;
+  showPanel(task.name, '<div class="task-editor"><div class="task-editor-context">' + (panel.board ? '' : '<button type="button" class="link" data-back-task>← Back to task</button>') + '<span class="sub">' +
+    esc(projects[task.p].name) + (task.key ? ' · ' + esc(task.key) : '') + '</span></div><h3 id="taskEditorTitle" tabindex="-1">' + esc(title) + '</h3>' +
+    html + '<section id="taskImpact" aria-labelledby="taskImpactTitle" hidden></section></div>');
+  // Keep the form's submit and validation behavior when its buttons move outside the scrollable body.
+  const form = $('body').querySelector('.task-editor form');
+  const actions = form.querySelector('.actions');
+  actions.id = 'taskEditActions';
+  for (const button of actions.querySelectorAll('button')) button.setAttribute('form', form.id);
+  $('dialogFooter').append(actions);
+  $('taskEditorTitle').focus();
+}
+const cancelTaskAction = id => id && activeTaskPanel()?.id === id ? 'data-back-task' : 'data-dismiss';
+const submitButton = form => form && Array.from(form.elements).find(control => control.type === 'submit');
+
+function finishAction(panel, message) {
+  render();
+  if (panel && activeTaskPanel() !== panel) return announce(message);
+  if (panel && !panel.board && taskDetail(panel.id, message)) return;
+  if ($('modal').open) $('modal').close();
+  announce(message);
+}
+const viewKey = () => 'delivery-hub:teams:' + (session.team ?? 'default') + ':' + role;
+function restoreView() {
+  tab = role === 'pm' ? 'outlook' : 'home';
+  queueLayout = 'board';
+  try {
+    const saved = JSON.parse(localStorage.getItem(viewKey()));
+    if (saved?.tab) tab = saved.tab;
+    if (saved?.queueLayout === 'list') queueLayout = 'list';
+    if (me.pmProjects.includes(saved?.project)) pmProject = saved.project;
+    if (saved?.person != null && people[saved.person] && !people[saved.person].archived) personFilter = saved.person;
+  } catch { /* use defaults */ }
+}
 
 function useWorkspace(ws) {
   settings = ws.settings; today = ws.today; me = ws.me; state = ws.state;
@@ -36,7 +92,7 @@ function useWorkspace(ws) {
   timeInJira = !!ws.timeInJira;
   logsWarning = ws.logsWarning ?? '';
   refreshFailed = ws.refreshFailed ?? null; // team manager only
-  if (!booted) { booted = true; setPeriod('week', anchorDay()); tab = role === 'pm' ? 'outlook' : 'home'; }
+  if (!booted) { booted = true; setPeriod('week', anchorDay()); restoreView(); }
 }
 const demoCtx = () => ({ role, member });
 // ---- Period shown by every calendar, timesheet and report: a day, week, month or custom range (ISO dates) ----
@@ -127,19 +183,26 @@ function gate(isAdmin) {
 function fatal(msg) { $('view').innerHTML = '<div class="error-panel"><b>The plan could not be loaded.</b><br>' + esc(msg) + '</div>'; }
 
 /** Send a change to the backend; it validates, applies and returns the new workspace. */
-async function send(op, message = 'Change applied. The schedule and milestone forecasts are updated.') {
+async function send(op, message = 'Change applied. The schedule and milestone forecasts are updated.', { error, opId } = {}) {
   if (busy) return;
+  const panel = activeTaskPanel();
   busy = true;
   try {
-    const ws = await call('apply', { op, demo: demoCtx(), opId: crypto.randomUUID(), range: periodRange() });
+    const ws = await call('apply', { op, demo: demoCtx(), opId: opId ?? crypto.randomUUID(), range: periodRange() });
     useWorkspace(ws);
-    if ($('modal').open) $('modal').close();
-    render();
-    announce(message + (ws.warning ? ' ' + ws.warning : ''));
+    finishAction(panel, message + (ws.warning ? ' ' + ws.warning : ''));
     return true;
   } catch (e) {
     if (e.code === 'stale') { await load(); }
-    modal('Change could not be applied', '<p>' + esc(e.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>');
+    if (error?.isConnected) {
+      error.textContent = e.message;
+      if (e.code === 'stale' && error.id === 'taskImpactError') {
+        const confirm = $('apply') ?? $('dialogFooter').querySelector('[data-confirm-start]');
+        if (confirm) confirm.disabled = true;
+        error.textContent += $('editTaskChange') ? ' Choose Edit change, then preview again.' : ' Close this preview and try the move again.';
+      }
+    } else if (panel && activeTaskPanel() === panel) taskDetail(panel.id, e.message, true);
+    else modal('Change could not be applied', '<p>' + esc(e.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>');
   } finally { busy = false; }
 }
 
@@ -167,6 +230,7 @@ function render() {
   const pm = role === 'pm', personal = role === 'member';
   const pages = personal ? ['home', 'queue', 'schedule', 'sheet', 'report'] : pm ? ['outlook', 'schedule', 'report', 'releases'] : ['home', 'queue', 'schedule', 'coverage', 'capacity', 'report', 'releases'];
   if (!pages.includes(tab)) tab = pages[0];
+  try { localStorage.setItem(viewKey(), JSON.stringify({ tab, project: pmProject, person: personFilter, queueLayout })); } catch { /* storage can be disabled */ }
   $('roleBox').hidden = !me.demo; $('role').value = role;
   $('teamPick').hidden = teams.length < 2; $('teamPick').innerHTML = options(teams.map(t => [t.id, t.name]), session.team);
   $('memberPreview').hidden = !me.demo || !personal;
@@ -286,46 +350,90 @@ function coverage() {
   return tableBox('Team and skills', ['Name', 'Job title', 'Works', 'Skills'], active(people).map(([p]) => [esc(p.name), esc(p.role || '—'), works(p), skills(p)]), 'No team members yet.') + '<section class="panel"><div class="section-head"><div><h2>Project contacts</h2><p>Select a project for system-level coverage and scheduled tasks.</p></div></div><div class="scroll"><table class="data"><thead><tr><th>Project</th><th>Primary</th><th>Backup</th><th>Systems</th></tr></thead><tbody>' + active(projects).map(([p, i]) => '<tr><td>' + projectLink(i) + '</td><td>' + esc(who(p.lead).name) + '</td><td>' + (p.back === null ? 'No backup' : esc(who(p.back).name)) + '</td><td>' + p.systems.length + '</td></tr>').join('') + '</tbody></table></div></section>';
 }
 
-/** Tasks a team member may drag between the boxes of the work queue: their own, not finished (the server allows start, pause and resume on those). */
 const ownTask = t => role === 'member' && t.actual == null && plan.get(t.id)?.who === member;
+const canMove = t => t.actual == null && (role === 'team' || ownTask(t));
+const laneOf = t => M.queueLane(state, plan, t);
+const canRank = t => role === 'team' && !t.started && t.actual == null;
+const queueLabels = { upcoming: 'Upcoming', ready: 'Ready to start', running: 'In progress', waiting: 'Waiting', done: 'Done' };
 function queueView() {
   const personal = role === 'member', forWhom = personal ? String(member) : personFilter;
   const items = state.tasks.filter(t => (forWhom === 'all' || String(plan.get(t.id).who) === forWhom) && (sourceFilter === 'all' || (t.src ?? '') === sourceFilter)).sort((a, b) => a.rank - b.rank);
-  const running = items.filter(t => t.started && t.actual == null);
-  const waiting = items.filter(t => t.wait);
-  const ready = items.filter(t => !t.started && !t.wait && !startBlocker(t));
+  const lanes = { upcoming: [], ready: [], running: [], waiting: [], done: [] };
+  for (const t of items) lanes[laneOf(t)].push(t);
+  lanes.ready.sort((a, b) => plan.get(a.id).start - plan.get(b.id).start || a.rank - b.rank);
+  lanes.done.sort((a, b) => (Number.isFinite(plan.get(b.id).end) ? plan.get(b.id).end : 0) - (Number.isFinite(plan.get(a.id).end) ? plan.get(a.id).end : 0));
   const keyTag = t => (t.key ? ' · ' + esc(t.key) : '') + srcTag(t);
-  function tile(t) {
+  function tile(t, lane) {
     const x = plan.get(t.id), p = who(x.who);
-    const drag = (role === 'team' && t.actual == null) || ownTask(t) ? ' draggable="true" data-drag="' + t.id + '" data-row="' + t.id + '"' : '';
-    return '<button class="task-tile" data-task="' + t.id + '"' + drag + '><span class="tile-project"><i class="dot" style="' + color(t.p) + '"></i>' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + keyTag(t) + '</span><strong>' + esc(t.name) + '</strong><span class="tile-detail">' + (t.wait ? esc(t.wait.reason) : span(x.start, x.end - 1)) + '</span><span class="tile-owner"><i>' + esc(p.initials) + '</i>' + esc(p.name) + '</span>' + (assigneeNote(t, x) ? '<span class="tile-warn">⚠ ' + esc(assigneeNote(t, x)) + '</span>' : '') + '</button>';
+    const movable = canMove(t), id = esc(t.id);
+    const name = esc(projects[t.p].name + ' / ' + t.name);
+    const drag = movable ? ' draggable="true" data-drag="' + id + '" data-row="' + id + '"' : '';
+    const reason = lane === 'upcoming' ? '<span class="tile-detail tile-blocker">' + esc(startBlocker(t)) + '</span>' : '';
+    const detail = lane === 'done' ? hrs(t.actual) + ' recorded' : t.wait ? esc(t.wait.reason) : span(x.start, x.end - 1);
+    const move = '<button class="queue-move" type="button" data-move-task="' + id + '" aria-label="Move ' + name + '">Move…</button>';
+    const finish = '<button class="primary queue-finish" type="button" data-move-task="' + id + '" data-move-destination="done" aria-label="Finish ' + name + '">Finish</button>';
+    return '<div class="queue-card"' + drag + '><button class="task-tile" data-task="' + id + '"><span class="tile-project"><i class="dot" style="' + color(t.p) + '"></i>' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + keyTag(t) + '</span><strong>' + esc(t.name) + '</strong>' + reason + '<span class="tile-detail">' + detail + '</span><span class="tile-owner"><i>' + esc(p.initials) + '</i>' + esc(p.name) + '</span>' + (assigneeNote(t, x) ? '<span class="tile-warn">⚠ ' + esc(assigneeNote(t, x)) + '</span>' : '') + '</button>' +
+      (movable ? '<div class="queue-card-actions">' + move + (lane === 'running' ? finish : '') + '</div>' : '') + '</div>';
   }
-  function lane(label, cls, list, empty) {
-    return '<section class="lane-panel ' + cls + '" data-lane="' + cls + '"><h2><i></i>' + label + ' <span>' + list.length + '</span></h2>' + list.slice(0, 2).map(tile).join('') + (list.length > 2 ? '<details><summary class="more-summary">Show ' + (list.length - 2) + ' more</summary>' + list.slice(2).map(tile).join('') + '</details>' : '') + (list.length ? '' : '<p class="lane-empty">' + empty + '</p>') + '</section>';
+  function lane(label, cls, empty) {
+    const list = lanes[cls], more = list.length - 3;
+    return '<section class="lane-panel ' + cls + '" data-lane="' + cls + '"><h2' + (cls === 'done' ? ' id="queueDone" tabindex="-1"' : '') + '><i aria-hidden="true"></i>' + label + ' <span>' + list.length + '</span></h2>' +
+      list.slice(0, 3).map(t => tile(t, cls)).join('') +
+      (more > 0 ? '<details><summary class="more-summary">Show ' + more + ' more</summary>' + list.slice(3).map(t => tile(t, cls)).join('') : '') +
+      (list.length ? '' : '<p class="lane-empty">' + empty + '</p>') + '</section>';
   }
   function row(t) {
-    const x = plan.get(t.id), drag = role === 'team' && !t.started && t.actual == null ? ' draggable="true" data-drag="' + t.id + '" title="Drag to change its priority (or Alt+↑/↓)"' : '';
-    return '<tr data-row="' + t.id + '"' + drag + '><td><button class="link" data-task="' + t.id + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + keyTag(t) + '</small></td><td>' + esc(who(x.who).name) + (assigneeNote(t, x) ? '<small class="meta-line">⚠ ' + esc(assigneeNote(t, x)) + '</small>' : '') + '</td><td>' + span(x.start, x.end - 1) + '</td><td>' + pill(statusOf(t)) + '</td></tr>';
+    const x = plan.get(t.id), drag = canRank(t) ? ' draggable="true" data-drag="' + esc(t.id) + '" title="Drag to change its priority (or Alt+↑/↓)"' : '';
+    const stage = laneOf(t);
+    return '<tr data-row="' + esc(t.id) + '"' + drag + '><td><button class="link" data-task="' + esc(t.id) + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + keyTag(t) + '</small></td><td>' + esc(who(x.who).name) + (assigneeNote(t, x) ? '<small class="meta-line">⚠ ' + esc(assigneeNote(t, x)) + '</small>' : '') + '</td><td>' + span(x.start, x.end - 1) + '</td><td>' +
+      (stage === 'upcoming' ? pill('Upcoming', 'queued') + '<small class="meta-line">' + esc(startBlocker(t)) + '</small>' : stage === 'ready' ? pill('Ready to start', 'queued') : pill(statusOf(t))) + '</td></tr>';
   }
   const table = group => '<div class="scroll"><table class="data"><thead><tr><th>Task and system</th><th>Owner</th><th>Work window</th><th>State</th></tr></thead><tbody>' + group.map(row).join('') + '</tbody></table></div>';
-  return '<div class="queue-tools">' + (personal ? '' : '<label>Team member <select id="personFilter">' + options([['all', 'Everyone'], ...active(people).map(([p, i]) => [i, p.name])], personFilter) + '</select></label>') + ((settings.sources ?? []).length ? '<label>From <select id="sourceFilter">' + options([['all', 'Everywhere'], ['', 'Created in Jira'], ...settings.sources.map(x => [x.name, x.name])], sourceFilter) + '</select></label>' : '') + (role === 'team' ? '<span class="sub">Drag a card to another box to start it, mark it waiting or resolve its blocker, or onto a card in its own box to change its priority.</span>' : personal ? '<span class="sub">Drag your card to another box to start it, mark it waiting or resolve its blocker. The team manager sets the order.</span>' : '') + '</div><div class="swimlanes">' + lane('In progress', 'running', running, 'No active work for this selection.') + lane('Next to start', 'ready', ready, 'Upcoming work is waiting for capacity or a prerequisite.') + lane('Waiting', 'waiting', waiting, 'No external blockers recorded.') + '</div><section class="panel"><div class="section-head"><div><h2>Portfolio queue</h2><p>Tasks in priority order, including dependent work.' + (role === 'team' ? ' Drag a task to change its priority.' : '') + '</p></div><span class="sub">' + items.length + ' tasks</span></div>' + (items.length ? table(items.slice(0, 5)) : '<p class="empty">No tasks yet. ' + (me.demo ? '' : 'Use Refresh from Jira, or add a task.') + '</p>') + (items.length > 5 ? '<details><summary class="more-summary">Show remaining ' + (items.length - 5) + ' tasks</summary>' + table(items.slice(5)) + '</details>' : '') + '</section>';
+  const toggle = '<div class="queue-layout" role="group" aria-label="Work queue view">' +
+    [['board', 'Board'], ['list', 'Priority list']].map(([id, label]) => '<button type="button" data-queue-layout="' + id + '" aria-pressed="' + (queueLayout === id) + '">' + label + '</button>').join('') + '</div>';
+  const tools = '<div class="queue-tools"><div class="row">' + (personal ? '' : '<label>Team member <select id="personFilter">' + options([['all', 'Everyone'], ...active(people).map(([p, i]) => [i, p.name])], personFilter) + '</select></label>') +
+    ((settings.sources ?? []).length ? '<label>From <select id="sourceFilter">' + options([['all', 'Everywhere'], ['', 'Created in Jira'], ...settings.sources.map(x => [x.name, x.name])], sourceFilter) + '</select></label>' : '') + '</div>' + toggle + '</div>';
+  if (queueLayout === 'list') {
+    const hint = personal ? 'Your assignments in priority order. The team manager can change the order.' : 'Assignments in priority order. Drag an unstarted task onto another row to preview a change.';
+    return tools + '<section class="panel"><div class="section-head"><div><h2>Priority list</h2><p>' + hint + '</p></div></div>' +
+      (items.length ? table(items) : '<p class="empty">No tasks match the current filters.</p>') + '</section>';
+  }
+  return tools + '<div class="queue-guide"><p class="sub queue-hint">Drag a card or choose <b>Move…</b> to review a change. Tasks in <b>Ready to start</b> can be worked on in parallel.</p>' +
+    '<button class="link queue-done-link" data-jump="queueDone">View Done (' + lanes.done.length + ')</button></div><div class="swimlanes">' +
+    lane(queueLabels.upcoming, 'upcoming', 'No tasks waiting on a prerequisite or a start date.') +
+    lane(queueLabels.ready, 'ready', lanes.upcoming.length ? 'Upcoming cards show what needs to happen first.' : 'No tasks ready to start.') +
+    lane(queueLabels.running, 'running', 'No tasks in progress.') + lane(queueLabels.waiting, 'waiting', 'No tasks waiting on a blocker.') +
+    lane(queueLabels.done, 'done', 'Finished tasks appear here.') + '</div>';
 }
 
-function taskDetail(id) {
-  if ((role === 'pm' && !me.pmProjects.includes(state.tasks.find(t => t.id === id)?.p)) || (role === 'member' && plan.get(id)?.who !== member)) return;
-  const t = state.tasks.find(t => t.id === id), x = plan.get(id), blocker = t.started ? '' : startBlocker(t);
+function taskDetail(id, message = '', error = false) {
+  const t = state.tasks.find(t => t.id === id), x = plan.get(id);
+  if (!t || !x || (role === 'pm' && !me.pmProjects.includes(t.p)) || (role === 'member' && x.who !== member)) return false;
+  const blocker = laneOf(t) === 'upcoming' ? startBlocker(t) : '';
   let actions = '';
-  if (!t.started && !t.wait) actions = (role === 'team' ? '<button ' + (t.firstStart != null ? 'disabled' : '') + ' data-timing="' + id + '">' + (state.fixed.some(f => f.taskId === id) ? 'Edit fixed start' : 'Set a fixed start') + '</button>' : '') + '<button data-estimate="' + id + '">Edit estimate</button><button class="primary" data-start="' + id + '" ' + (blocker ? 'disabled' : '') + '>Start on ' + slotLabel(x.start) + '</button>';
-  if (t.wait) actions = '<button class="primary" data-resume="' + id + '">Resolve blocker</button>';
+  if (t.actual == null && !t.started && !t.wait) actions = (role === 'team' ? '<button ' + (t.firstStart != null ? 'disabled' : '') + ' data-timing="' + id + '">' + (state.fixed.some(f => f.taskId === id) ? 'Edit fixed start' : 'Set a fixed start') + '</button>' : '') + '<button data-estimate="' + id + '">Edit estimate and buffer</button><button class="primary" data-start="' + id + '" ' + (blocker ? 'disabled>Start when ready' : '>Start task') + '</button>';
+  if (t.wait) actions = '<button data-pause="' + id + '">Edit blocker</button><button class="primary" data-resume="' + id + '">Resolve blocker</button>';
   if (t.started && t.actual == null) actions = '<button data-pause="' + id + '">Mark waiting</button><button data-revise="' + id + '">Update expected duration</button><button class="primary" data-finish="' + id + '">Record finish</button>';
   if (role === 'member' && (!timeInJira || t.key)) actions += '<button data-log-task="' + id + '">Log time</button>';
   if (role === 'team' && !me.demo && t.key && Number.isFinite(x.end)) actions += '<button data-push="assignee" data-push-task="' + id + '">Set Jira assignee to ' + esc(who(x.who).short) + '</button>';
   // The person doing the work, or the team manager, answers the date the project manager asked for.
-  if (t.actual == null && (role === 'team' || (role === 'member' && x.who === member)) && (me.demo || t.key))
-    actions += (t.asked && dateStatus(t) !== 'final' ? '<button class="primary" data-confirm-date="' + id + '">Confirm ' + M.fmtIso(t.asked) + '</button>' : '') + '<button data-propose-date="' + id + '">' + (dateStatus(t) === 'final' ? 'Change the agreed date' : 'Propose a date') + '</button>';
+  if (t.actual == null && (role === 'team' || (role === 'member' && x.who === member)) && (me.demo || (t.key && settings.general.teamDateField))) {
+    const atRisk = t.asked && x.end > (M.cal.dayIndex(t.asked) + 1) * spd;
+    const confirm = t.asked && dateStatus(t) !== 'final' ? '<button ' + (atRisk ? '' : 'class="primary" ') + 'data-confirm-date="' + id + '">Confirm ' + M.fmtIso(t.asked) + '</button>' : '';
+    const propose = '<button ' + (atRisk ? 'class="primary" ' : '') + 'data-propose-date="' + id + '">' + (dateStatus(t) === 'final' ? 'Change the agreed date' : 'Propose a date') + '</button>';
+    actions += atRisk ? propose + confirm : confirm + propose;
+  }
   if (role === 'pm') actions = ''; // read-only for project managers
   if (t.key) actions = '<button data-issue="' + esc(t.key) + '">Open ' + esc(t.key) + ' in Jira</button>' + actions;
-  modal(t.name, taskCard(t, x, actions, blocker));
+  const returning = activeTaskPanel()?.id === id;
+  if (!returning) taskPanel = { id, editing: false, opener: document.activeElement };
+  taskPanel.editing = false;
+  draft = null;
+  formValues = null;
+  const feedback = message ? '<p class="task-feedback' + (error ? ' late' : '') + '" role="' + (error ? 'alert' : 'status') + '">' + esc(message) + '</p>' : '';
+  showPanel(t.name, feedback + taskCard(t, x, actions, blocker));
+  if (returning) $('dialogTitle').focus();
+  return true;
 }
 /** Releases: the Jira versions of the connected projects. Coming up first, then what shipped, newest first and grouped by month. */
 const relWhen = r => (!r.date ? 'No date yet' : (d => (d === 0 ? 'today' : d > 0 ? 'in ' + d + ' day' + (d === 1 ? '' : 's') : -d + ' day' + (d === -1 ? '' : 's') + ' ago'))(Math.round((Date.parse(r.date) - Date.parse(today)) / 86400000)));
@@ -384,8 +492,13 @@ function dateBlock(t, x, label) {
 /** Open tasks whose date needs the team: asked and not answered, not agreed, or final but planned to finish later. */
 const datesToAgree = list => list.filter(t => t.actual == null && (['asked', 'open'].includes(dateStatus(t)) || M.missesFinal(t, plan.get(t.id))));
 function datesBox(list) {
-  const stand = t => (M.missesFinal(t, plan.get(t.id)) ? '⚠ Forecast misses the final date' : dateStatus(t) === 'asked' ? 'Waiting for the team' : 'Not agreed yet');
-  return list.length ? tableBox('Dates to agree', ['Task', 'Asked for', 'Team date', 'Forecast (likely – latest)', ''], list.map(t => ['<button class="link" data-task="' + t.id + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(projects[t.p].name) + (t.key ? ' · ' + esc(t.key) : '') + '</small>', t.asked ? M.fmtIso(t.asked) : '—', t.promised ? M.fmtIso(t.promised) : '—', span(likelyEnd(t.id) - 1, plan.get(t.id).end - 1), stand(t)]), '') : '';
+  const status = t => M.missesFinal(t, plan.get(t.id)) ? 'Agreed date at risk' : dateStatus(t) === 'asked' ? 'Waiting for the team' : 'Project review needed';
+  return list.length ? tableBox('Dates to agree', ['Task', 'Requested', 'Team date', 'Forecast (likely – latest)', 'Next step'], list.map(t => {
+    const review = t.key && role === 'pm' && dateStatus(t) !== 'asked'
+      ? '<br><button data-project-plan-task="' + esc(t.id) + '">Review in project plan</button>' : '';
+    return ['<button class="link" data-task="' + esc(t.id) + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(projects[t.p].name) + (t.key ? ' · ' + esc(t.key) : '') + '</small>',
+      t.asked ? M.fmtIso(t.asked) : '—', t.promised ? M.fmtIso(t.promised) : '—', span(likelyEnd(t.id) - 1, plan.get(t.id).end - 1), status(t) + review];
+  }), '') : '';
 }
 /** Visual task details: status, owner and dates, an effort bar, key numbers, people and prerequisites. */
 function taskCard(t, x, actions, blocker) {
@@ -402,7 +515,8 @@ function taskCard(t, x, actions, blocker) {
   return '<div class="td" style="' + color(t.p) + '">' +
     '<div class="td-head">' + pill(status) + '<span class="td-proj"><i class="dot"></i>' + esc(projects[t.p].name) + ' / ' + esc(systems[t.s]) + '</span>' + (t.key ? '<span class="tag">' + esc(t.key) + '</span>' : '') + (t.src ? '<span class="tag src-tag">from ' + esc(t.src) + '</span>' : '') + (types[t.type] ? '<span class="tag">' + esc(types[t.type].name) + '</span>' : '') + '</div>' +
     '<div class="td-when"><div class="td-owner">' + avatar(x.who) + '<div><b>' + esc(owner.name) + '</b><small>' + esc(owner.role || 'Planned owner') + '</small></div></div><div class="td-dates"><small>Forecast</small><b>' + span(x.start, x.end - 1) + '</b><small>' + (days ? days + ' workday' + (days === 1 ? '' : 's') : t.wait ? 'Paused' : 'After its prerequisites') + '</small></div></div>' +
-    (t.wait ? '<p class="wait-note"><b>Waiting for</b> ' + esc(t.wait.reason) + '</p>' : '') +
+    (t.wait ? '<p class="wait-note"><b>Blocker</b> ' + esc(t.wait.reason) + '</p>' : '') +
+    (blocker ? '<p class="note"><b>Before you can start</b> · ' + esc(blocker) + '</p>' : '') +
     dateBlock(t, x, label) +
     (t.gone ? '<p class="td-warn">No longer in the Jira filter.</p>' : '') +
     (assigneeNote(t, x) ? '<p class="td-warn">⚠ Jira assignee is ' + esc(t.assignee.name) + ', the plan says ' + esc(owner.name) + '.</p>' : '') +
@@ -414,8 +528,7 @@ function taskCard(t, x, actions, blocker) {
     label('Who can do it') + '<div class="chip-row">' + (eligible(t).map(w => '<span class="person-chip' + (w === x.who ? ' on' : '') + '">' + avatar(w) + esc(people[w].name) + '</span>').join('') || '<span class="sub">The project has no lead or backup.</span>') + '</div>' : '') +
     label('Depends on') + '<div class="chip-row">' + (deps.map(d => '<span class="dep-chip' + (d.actual != null ? ' ok' : '') + '">' + (d.actual != null ? '✓ ' : '○ ') + esc(d.name) + '</span>').join('') || '<span class="sub">Nothing — ready when its owner is free.</span>') + '</div>' +
     (t.assignee && !assigneeNote(t, x) ? '<p class="sub td-jira">Jira assignee: ' + esc(t.assignee.name) + '</p>' : '') +
-    '<div class="task-actions">' + (role === 'team' ? '<button data-project="' + t.p + '">View project</button>' : '') + actions + '</div>' +
-    (blocker ? '<p class="sub">' + esc(blocker) + '</p>' : '') + '</div>';
+    '<div class="task-actions">' + (role === 'team' ? '<button data-project="' + t.p + '">View project</button>' : '') + actions + '</div></div>';
 }
 function projectDetail(i) {
   if (role !== 'team') return;
@@ -426,30 +539,36 @@ function selectField(label, key, items, value, wide = false) { return '<label cl
 function values() { return Object.fromEntries(new FormData($('changeForm'))); }
 const hourInput = (label, key, hours, min) => '<label class="field">' + label + '<input type="number" required min="' + min + '" step="' + slotH + '" max="8760" name="' + key + '" value="' + Number(hours) + '"></label>';
 
-function changeForm(v = {}) {
+function changeForm(v = {}, movePanel = null) {
   const kind = v.kind || 'queued', isTask = kind === 'urgent' || kind === 'queued', p = Number(v.p ?? (role === 'pm' ? me.pmProjects[0] : active(projects)[0]?.[1]) ?? 0);
   const dates = Array.from({ length: (endWeek() + 2) * weekSlots }, (_, i) => i).filter(i => i >= M.now).map(i => [i, slotLabel(i)]);
   const dayDates = dates.filter(([i]) => i % spd === 0).map(([i]) => [i, fmt(i, { weekday: 'short', month: 'short', day: 'numeric' })]);
   const hourChoices = Array.from({ length: 20 }, (_, i) => [(i + 1) * slotH, (i + 1) * slotH + 'h']);
   const dayChoices = Array.from({ length: 60 }, (_, i) => [i + 1, (i + 1) + ' workday' + (i ? 's' : '')]);
-  const footer = '<div class="actions"><button type="button" data-dismiss>Cancel</button><button class="primary" type="submit">Preview impact →</button></div>';
+  const footer = '<div class="actions"><button type="button" ' + (movePanel ? 'data-dismiss' : cancelTaskAction(v.taskId)) + '>Cancel</button><button class="primary" type="submit">Preview impact</button></div>';
   if (['estimate', 'finish', 'revise'].includes(kind)) {
     const t = state.tasks.find(t => t.id === v.taskId);
-    const fields = kind === 'estimate' ? hourInput('Estimated hours', 'hours', v.hours ?? t.work * slotH, slotH) + hourInput('Buffer hours', 'buffer', v.buffer ?? t.buffer * slotH, 0) : hourInput(kind === 'finish' ? 'Actual hours from start' : 'Expected total hours from start', 'hours', v.hours ?? effectiveWork(t) * slotH, slotH);
-    modal(kind === 'estimate' ? 'Edit estimate' : kind === 'finish' ? 'Record finish' : 'Update expected duration', '<p>' + esc(projects[t.p].name) + ' · ' + esc(t.name) + '</p><form id="changeForm"><input type="hidden" name="kind" value="' + kind + '"><input type="hidden" name="taskId" value="' + t.id + '"><div class="formgrid">' + fields + '</div><p class="sub">' + (kind === 'finish' ? 'Recording completion releases any unused reserve and adds this task to the estimation history.' : 'Hours round up to ' + slotH + 'h slots. The forecast includes the work and any remaining reserve.') + '</p>' + footer + '</form>');
+    const fields = kind === 'estimate' ? hourInput('Estimated hours', 'hours', v.hours ?? t.work * slotH, slotH) + hourInput('Buffer hours', 'buffer', v.buffer ?? t.buffer * slotH, 0) : hourInput(kind === 'finish' ? 'Total hours worked' : 'Expected total hours from start', 'hours', v.hours ?? effectiveWork(t) * slotH, slotH);
+    taskAction(t.id, kind === 'estimate' ? 'Edit estimate and buffer' : kind === 'finish' ? 'Record finish' : 'Update expected duration', '<form id="changeForm"><input type="hidden" name="kind" value="' + kind + '"><input type="hidden" name="taskId" value="' + esc(t.id) + '"><div class="formgrid">' + fields + '</div><p class="sub">' + (kind === 'finish' ? 'Include any time you spent before pausing this task. Adjust the suggested hours to match the time you actually worked.' : 'Hours round up to ' + slotH + 'h slots. The forecast includes the work and any remaining reserve.') + '</p>' + footer + '</form>', movePanel ?? activeTaskPanel());
     return;
   }
   if (kind === 'pause' || kind === 'resume') {
     const t = state.tasks.find(t => t.id === v.taskId), x = plan.get(t.id);
-    const field = kind === 'pause' ? '<label class="field">What will unblock this task?<input name="reason" required maxlength="200" value="' + esc(v.reason || '') + '"></label><label class="field">Hours spent since this start<input type="number" min="0" step="' + slotH + '" max="' + x.at.length * slotH + '" required name="used" value="' + Number(v.used ?? 0) + '"></label><label class="full"><input name="shareReason" type="checkbox" ' + (v.shareReason ? 'checked' : '') + '> Share this blocker with the project manager</label>'
-      : selectField('Available to resume from', 'resumeDay', dates.filter(([d]) => d >= t.ready), v.resumeDay ?? Math.max(t.ready, M.now));
-    modal(kind === 'pause' ? 'Mark waiting' : 'Resolve blocker', '<p>' + esc(t.name) + '</p><form id="changeForm"><input type="hidden" name="kind" value="' + kind + '"><input type="hidden" name="taskId" value="' + t.id + '"><div class="formgrid">' + field + '</div>' + footer + '</form>');
+    const resume = v.resumeDay ?? Math.max(t.ready, M.now);
+    const field = kind === 'pause' ?
+      '<label class="field full">What are you waiting for? (optional)<input name="reason" placeholder="e.g. Customer approval or system access" maxlength="200" value="' + esc(v.reason ?? t.wait?.reason ?? '') + '"></label>' +
+      (t.started ? '<label class="field full">Hours spent since you last started<input type="number" min="0" step="any" max="' + x.at.length * slotH + '" required name="used" value="' + Number(v.used ?? 0) + '"><span class="hint">Leave this at 0 if you haven’t worked on this assignment since starting it.</span></label>' : '') +
+      '<label class="full"><input name="shareReason" type="checkbox" ' + ((v.shareReason ?? t.wait?.shared) ? 'checked' : '') + '> Share this blocker with the project manager</label>' :
+      '<p class="note">' + (movePanel?.destination === 'running' ? 'Return the task to the queue first. ' : '') +
+      'Available from ' + slotLabel(resume) + '. The preview shows which column it will move to.</p>' +
+      '<details><summary>Choose a later time</summary>' + selectField('Available from', 'resumeDay', dates.filter(([d]) => d >= t.ready), resume) + '</details>';
+    taskAction(t.id, kind === 'pause' ? (t.wait ? 'Edit blocker' : 'Move to Waiting') : 'Return to the queue', '<form id="changeForm"><input type="hidden" name="kind" value="' + kind + '"><input type="hidden" name="taskId" value="' + esc(t.id) + '">' + (kind === 'pause' ? '<div class="formgrid">' + field + '</div>' : field) + footer + '</form>', movePanel ?? activeTaskPanel());
     return;
   }
   if (kind === 'timing') {
     const task = state.tasks.find(t => t.id === v.taskId), fixed = state.fixed.find(f => f.taskId === task.id);
     const stamp = v.stamp ?? (fixed ? M.cal.isoOfDay(Math.floor(fixed.start / spd)) : '');
-    modal('Task timing', '<p><b>' + esc(projects[task.p].name) + ' · ' + esc(task.name) + '</b><br>Currently planned for ' + slotLabel(plan.get(task.id).start) + '.</p><form id="changeForm"><input type="hidden" name="kind" value="timing"><input type="hidden" name="taskId" value="' + task.id + '">' + (v.prefer != null && v.prefer !== '' ? '<input type="hidden" name="prefer" value="' + esc(v.prefer) + '"><p class="source">Preferred owner: ' + esc(who(Number(v.prefer)).name) + '</p>' : '') + '<label class="field">Fixed start date (optional)<input type="date" name="stamp" min="' + settings.general.planStart + '" value="' + esc(stamp) + '"></label><p class="sub">Use an agreed date to anchor the start and share this task and date with the PM. Leave blank for flexible scheduling.</p>' + footer + '</form>');
+    taskAction(task.id, 'Task timing', '<p>Currently planned for ' + slotLabel(plan.get(task.id).start) + '.</p><form id="changeForm"><input type="hidden" name="kind" value="timing"><input type="hidden" name="taskId" value="' + esc(task.id) + '">' + (v.prefer != null && v.prefer !== '' ? '<input type="hidden" name="prefer" value="' + esc(v.prefer) + '"><p class="source">Preferred owner: ' + esc(who(Number(v.prefer)).name) + '</p>' : '') + '<label class="field">Fixed start date (optional)<input type="date" name="stamp" min="' + settings.general.planStart + '" value="' + esc(stamp) + '"></label><p class="sub">Use an agreed date to anchor the start and share this task and date with the PM. Leave blank for flexible scheduling.</p>' + footer + '</form>', movePanel ?? activeTaskPanel());
     return;
   }
   // Rescheduling time off (`from` is the entry's current start) keeps the person and the kind of change fixed.
@@ -495,52 +614,112 @@ function preview(v) {
   formValues = v;
   // A team manager's planning change joins the open what-if scenario, so its preview builds on the scenario.
   const whatIf = role === 'team' && SCENARIO_KINDS.includes(v.kind), base = whatIf && scenario ? scenario : { next: state, slots: plan };
-  draft = M.makeDraft(base.next, base.slots, v);
+  draft = { ...M.makeDraft(base.next, base.slots, v), baseRev: state.rev };
   const { next, slots, summary } = draft, moved = movedIn(slots);
   const broken = next.tasks.filter(t => M.missesFinal(t, slots.get(t.id)) && !M.missesFinal(t, plan.get(t.id)));
   const brokenNote = broken.length ? '<p class="td-warn">⚠ Misses ' + (broken.length === 1 ? 'a final date' : broken.length + ' final dates') + ': ' + broken.map(t => esc(t.name) + ' (agreed ' + M.fmtIso(t.asked) + ', forecast ' + fmt(slots.get(t.id).end - 1) + ')').join('; ') + '</p>' : '';
+  const panel = activeTaskPanel();
+  const task = v.taskId === panel?.id ? next.tasks.find(t => t.id === v.taskId) : null;
+  const inline = task ? $('taskImpact') : null, board = task && panel.board;
+  const lane = board ? M.queueLane(next, slots, task) : null;
+  const before = board ? laneOf(state.tasks.find(t => t.id === task.id)) : null;
+  const after = board ? '<p class="note"><b>' + (lane === before ? 'Stays in ' : 'Moves to ') + queueLabels[lane] + '</b>' +
+    (lane === 'upcoming' ? '<br>' + esc(M.startBlocker(next, slots, task)) : '') +
+    (v.kind === 'resume' && panel.destination === 'running' && lane === 'ready' ? '<br>You can start this task from the board after saving.' : '') + '</p>' : '';
+  const showPreview = (title, body, buttons) => {
+    if (inline) {
+      inline.innerHTML = '<h3 id="taskImpactTitle" tabindex="-1">' + title + '</h3>' + after + body;
+      $('taskEditorTitle').hidden = true;
+      $('changeForm').hidden = true;
+      $('taskEditActions').hidden = true;
+      $('dialogFooter').insertAdjacentHTML('beforeend', '<div id="taskReviewActions"><p id="taskImpactError" class="late" role="alert"></p>' +
+        '<div class="actions">' + (board ? '<button data-dismiss>Cancel</button>' : '') + '<button id="editTaskChange" type="button">Edit change</button>' + buttons + '</div></div>');
+      inline.hidden = false;
+      $('body').scrollTop = 0;
+      $('taskImpactTitle').focus();
+    } else {
+      const edit = role === 'team' ? '<button id="editChange">Edit change</button>' : '';
+      modal(title, body);
+      $('dialogFooter').innerHTML = '<div class="actions">' + edit + '<button data-dismiss>Discard</button>' + buttons + '</div>';
+      $('dialogTitle').focus();
+    }
+  };
+  const boardSaveLabel = { pause: before === 'waiting' ? 'Save blocker' : 'Move to Waiting', resume: 'Return to queue', finish: 'Record finish', timing: 'Save date' };
+  const save = '<button class="primary" id="apply">' + (board ? boardSaveLabel[v.kind] ?? 'Save change' : inline ? 'Save change' : 'Apply change') + '</button>';
   if (role === 'member') {
     const own = moved.filter(t => plan.get(t.id).who === member || slots.get(t.id).who === member);
-    modal('Change preview', '<p>' + esc(summary) + '</p><div class="note">' + own.length + ' of your assignments change.</div>' + brokenNote + own.map(t => '<div class="detail">' + esc(projects[t.p].name) + ' · ' + esc(t.name) + '<small>' + span(plan.get(t.id).start, plan.get(t.id).end - 1) + ' → ' + span(slots.get(t.id).start, slots.get(t.id).end - 1) + '</small></div>').join('') + '<div class="actions"><button data-dismiss>Discard</button><button class="primary" id="apply">' + (requesting() && v.kind === 'leave' ? 'Send request' : 'Apply change') + '</button></div>');
+    const assignments = own.map(t => '<div class="detail">' + esc(projects[t.p].name) + ' · ' + esc(t.name) + '<small>' + span(plan.get(t.id).start, plan.get(t.id).end - 1) + ' → ' + span(slots.get(t.id).start, slots.get(t.id).end - 1) + '</small></div>').join('');
+    showPreview('Change preview', '<p>' + esc(summary) + '</p>' + brokenNote + (own.length ?
+      previewDetails(own.length + (own.length === 1 ? ' of your assignments changes' : ' of your assignments change'), assignments) : '<p class="note">None of your assignments move.</p>'),
+      requesting() && v.kind === 'leave' ? '<button class="primary" id="apply">Send request</button>' : save);
     return;
   }
   const changed = impact(next, slots);
   const newTask = next.tasks.length > base.next.tasks.length ? next.tasks[next.tasks.length - 1] : null;
   const more = whatIf && (scenario?.list.length ?? 0) < 20;
-  const buttons = whatIf && scenario ? (more ? '<button class="primary" id="addScenario">Add to what-if</button>' : '<span class="sub">A scenario holds up to 20 changes.</span>') : (more ? '<button id="addScenario">Start a what-if with this</button>' : '') + '<button class="primary" id="apply">Apply change</button>';
+  const buttons = whatIf && scenario ? (more ? '<button class="primary" id="addScenario">Add to what-if</button>' : '<span class="sub">A scenario holds up to 20 changes.</span>') : (more ? '<button id="addScenario">Start what-if</button>' : '') + save;
   const desc = x => who(x.who).short + ' · ' + span(x.start, x.end - 1);
   const newRow = newTask ? '<div class="detail"><b>New assignment</b>' + esc(desc(slots.get(newTask.id))) + '</div>' : '';
-  modal(base === scenario ? 'Scenario preview' : 'Change preview', '<p>' + esc(summary) + '</p>' + (base === scenario ? '<p class="sub">Compared with the current plan, with the ' + scenario.list.length + ' change' + (scenario.list.length === 1 ? '' : 's') + ' already in the scenario.</p>' : '') + '<div class="note"><b>' + moved.length + ' existing assignment' + (moved.length === 1 ? '' : 's') + ' changed · ' + changed.count + ' milestone' + (changed.count === 1 ? '' : 's') + ' moved</b></div>' + brokenNote + newRow + '<h3>Milestone impact</h3>' + changed.html + (moved.length ? '<details><summary>Inspect ' + moved.length + ' changed assignment' + (moved.length === 1 ? '' : 's') + '</summary>' + moved.map(t => '<div class="detail"><b>' + esc(projects[t.p].name) + ' · ' + esc(t.name) + '</b><small>' + esc(desc(plan.get(t.id))) + ' → ' + esc(desc(slots.get(t.id))) + '</small></div>').join('') + '</details>' : '') + '<div class="actions"><button id="editChange">Edit change</button><button data-dismiss>Discard</button>' + buttons + '</div>');
+  const milestones = changed.count ? previewDetails(changed.count + (changed.count === 1 ? ' milestone moves' : ' milestones move'), changed.html) : '<p class="note">No milestones move.</p>';
+  const assignments = moved.length ? previewDetails(moved.length + (moved.length === 1 ? ' existing assignment changes' : ' existing assignments change'),
+    moved.map(t => '<div class="detail"><b>' + esc(projects[t.p].name) + ' · ' + esc(t.name) + '</b><small>' + esc(desc(plan.get(t.id))) + ' → ' + esc(desc(slots.get(t.id))) + '</small></div>').join('')) : '<p class="note">No existing assignments change.</p>';
+  const scenarioContext = base === scenario ? '<p class="sub">Includes the ' + scenario.list.length + ' change' + (scenario.list.length === 1 ? '' : 's') + ' already in this scenario.</p>' : '';
+  showPreview(base === scenario ? 'Scenario preview' : 'Change preview', '<p>' + esc(summary) + '</p>' + scenarioContext +
+    brokenNote + newRow + milestones + assignments, buttons);
 }
+const previewDetails = (label, html) => '<details class="note preview-details"><summary>' + esc(label) + '</summary>' + html + '</details>';
+
+function editTaskChange() {
+  draft = null;
+  formValues = null;
+  $('taskImpact').hidden = true;
+  $('taskImpact').replaceChildren();
+  $('taskReviewActions').remove();
+  $('taskEditActions').hidden = false;
+  $('changeForm').hidden = false;
+  $('taskEditorTitle').hidden = false;
+  $('body').scrollTop = 0;
+  $('taskEditorTitle').focus();
+}
+
 /** Confirm the asked date, or propose another one (written to the Jira Team date in live mode). */
-async function answerDate(taskId, date, note = '') {
+async function answerDate(taskId, date, note = '', form) {
   if (busy) return;
+  const panel = activeTaskPanel();
   busy = true;
+  const submit = submitButton(form);
+  if (submit) submit.disabled = true;
   try {
     const ws = await call('answerDate', { taskId, date, note, demo: demoCtx(), range: periodRange() });
-    useWorkspace(ws); if ($('modal').open) $('modal').close(); render();
-    announce('Team date saved.' + (ws.warning ? ' ' + ws.warning : ''));
+    useWorkspace(ws);
+    finishAction(panel, 'Team date saved.' + (ws.warning ? ' ' + ws.warning : ''));
   } catch (e) {
     if (e.code === 'stale') await load();
-    modal('Date not saved', '<p>' + esc(e.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>');
-  } finally { busy = false; }
+    if (form?.isConnected) form.querySelector('[role="alert"]').textContent = e.message;
+    else if (panel && activeTaskPanel() === panel) taskDetail(panel.id, e.message, true);
+    else modal('Date not saved', '<p>' + esc(e.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>');
+  } finally { busy = false; if (submit) submit.disabled = false; }
 }
 function proposeDate(id) {
   const t = state.tasks.find(t => t.id === id), x = plan.get(id);
   const suggest = Number.isFinite(x.end) ? M.cal.isoOfDay(Math.floor((x.end - 1) / spd)) : t.asked || today;
-  modal('Propose a date', '<p><b>' + esc(t.name) + '</b><br>' + (t.asked ? 'Asked for ' + M.fmtIso(t.asked) + '. ' : 'No date asked yet. ') + (Number.isFinite(x.end) ? 'Forecast: likely ' + fmt(likelyEnd(id) - 1) + ', latest ' + fmt(x.end - 1) + '.' : '') + '</p><form id="dateForm" data-date-task="' + id + '"><label class="field">Date you can commit to<input type="date" name="date" required value="' + esc(suggest) + '"></label><label class="field">Why (optional, shown to the project manager)<input name="note" maxlength="300"></label><p class="sub">The date is final when the project manager sets the Jira due date to it.</p><div class="actions"><button type="button" data-dismiss>Cancel</button><button class="primary">Propose</button></div></form>');
+  taskAction(id, 'Propose a date', '<p>' + (t.asked ? 'Asked for ' + M.fmtIso(t.asked) + '. ' : 'No date asked yet. ') + (Number.isFinite(x.end) ? 'Forecast: likely ' + fmt(likelyEnd(id) - 1) + ', latest ' + fmt(x.end - 1) + '.' : '') + '</p><form id="dateForm" data-date-task="' + esc(id) + '"><label class="field">Date you can commit to<input type="date" name="date" required value="' + esc(suggest) + '"></label><label class="field">Why (optional, shown to the project manager)<input name="note" maxlength="300"></label><p class="sub">The date is agreed when the project manager publishes the same finish in Jira.</p><p class="late" role="alert"></p><div class="actions"><button type="button" ' + cancelTaskAction(id) + '>Cancel</button><button type="submit" class="primary">Propose date</button></div></form>');
 }
 document.addEventListener('submit', e => {
   if (e.target.id !== 'dateForm') return;
   e.preventDefault();
   const f = new FormData(e.target);
-  answerDate(e.target.dataset.dateTask, f.get('date'), f.get('note'));
+  answerDate(e.target.dataset.dateTask, f.get('date'), f.get('note'), e.target);
 });
 async function pushToJira(taskId, field) {
   if (busy) return;
+  const panel = activeTaskPanel();
   busy = true;
-  try { useWorkspace(await call('pushToJira', { taskId, field, range: periodRange() })); $('modal').close(); render(); announce('Jira assignee updated.'); }
-  catch (e) { modal('Jira was not updated', '<p>' + esc(e.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>'); }
+  try { useWorkspace(await call('pushToJira', { taskId, field, range: periodRange() })); finishAction(panel, 'Jira assignee updated.'); }
+  catch (e) {
+    if (panel && activeTaskPanel() === panel) taskDetail(panel.id, e.message, true);
+    else modal('Jira was not updated', '<p>' + esc(e.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>');
+  }
   finally { busy = false; }
 }
 let noticeTimer;
@@ -552,8 +731,29 @@ function announce(text) {
   if (text) noticeTimer = setTimeout(() => { $('notice').textContent = ''; }, 6000);
 }
 
-$('modal').addEventListener('close', () => { draft = null; formValues = null; });
-$('close').onclick = () => $('modal').close();
+$('modal').addEventListener('close', () => {
+  if ($('modal').open) return;
+  draft = null;
+  formValues = null;
+  if (!taskPanel) return;
+  const { id, opener } = taskPanel;
+  taskPanel = null;
+  const trigger = opener?.isConnected ? opener : [...$('view').querySelectorAll('[data-task]')].find(button => button.dataset.task === id);
+  const collapsed = trigger?.closest('details:not([open])');
+  if (collapsed) collapsed.open = true;
+  trigger?.focus();
+});
+$('modal').addEventListener('cancel', e => {
+  if (busy) e.preventDefault();
+  else if (activeTaskPanel()?.editing && !taskPanel.board) {
+    e.preventDefault();
+    taskDetail(taskPanel.id);
+  }
+});
+$('modal').addEventListener('click', e => {
+  if (busy) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+$('close').onclick = () => { if (!busy) $('modal').close(); };
 $('simulate').onclick = () => (role === 'member' ? (tab === 'schedule' ? changeForm({ kind: 'private', who: member }) : logForm()) : changeForm());
 $('whatIf').onclick = () => { scenario = replay([]); render(); announce('What-if started. Nothing is saved until you apply it.'); };
 $('otherChanges').onclick = () => changeForm({ kind: 'leave', ...(role === 'member' ? { who: member } : {}) });
@@ -606,20 +806,50 @@ document.addEventListener('click', e => {
 document.addEventListener('submit', e => {
   if (e.target.id !== 'changeForm') return;
   e.preventDefault();
+  if (busy) return;
+  if ($('formError')) $('formError').textContent = '';
   try { preview(values()); } catch (err) {
     let msg = $('formError');
     if (!msg) { msg = document.createElement('p'); msg.id = 'formError'; msg.className = 'late'; msg.setAttribute('role', 'alert'); e.target.prepend(msg); }
     msg.textContent = err.message;
   }
 });
-document.addEventListener('click', e => {
+document.addEventListener('click', async e => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.hasAttribute('data-back-task') && activeTaskPanel()) {
+    taskDetail(taskPanel.id);
+    return;
+  }
+  if (b.dataset.projectPlanTask && role === 'pm') {
+    b.disabled = true;
+    try {
+      const { path } = await call('projectPlanLink', { taskId: b.dataset.projectPlanTask });
+      await openLink(path);
+    } catch (e) { announce(e.message); }
+    finally { b.disabled = false; }
+    return;
+  }
   if (b.hasAttribute('data-dismiss')) $('modal').close();
+  if (b.dataset.moveTask) {
+    const task = state.tasks.find(t => t.id === b.dataset.moveTask);
+    if (task && canMove(task)) openBoardMove(task, b.dataset.moveDestination ?? null, b);
+  }
+  if (b.dataset.moveTo && activeTaskPanel()?.board) {
+    const task = state.tasks.find(t => t.id === taskPanel.id);
+    if (task && canMove(task)) openBoardMove(task, b.dataset.moveTo, taskPanel.opener);
+  }
+  if (b.hasAttribute('data-confirm-start') && activeTaskPanel()?.board) {
+    const task = state.tasks.find(t => t.id === taskPanel.id);
+    const error = $('taskImpactError');
+    if (task && canMove(task)) send({ kind: 'start', taskId: task.id, baseRev: taskPanel.baseRev }, 'Started ' + task.name + '. Moved to In progress.', { error });
+  }
   if (b.dataset.task) taskDetail(b.dataset.task);
+  if (role === 'team' && b.dataset.previewPriority) rankTo(b.dataset.previewPriority, b.dataset.beforeTask);
   if (b.dataset.issue) openIssue(b.dataset.issue);
   if (b.dataset.openLink) openLink(b.dataset.openLink);
   if (b.dataset.project !== undefined) projectDetail(+b.dataset.project);
   if (b.id === 'editChange') changeForm({ ...formValues, keepHours: true });
+  if (b.id === 'editTaskChange') editTaskChange();
   if (b.dataset.shift) { shiftPeriod(Number(b.dataset.shift)); load(); }
   if (b.id === 'periodToday') { setPeriod(period.mode === 'custom' ? 'week' : period.mode, anchorDay()); load(); }
   if (b.id === 'periodApply') {
@@ -646,8 +876,9 @@ document.addEventListener('click', e => {
   if (b.id === 'confirmUndo') runUndo();
   if (b.id === 'rulesLink') modal('How planning works', rulesHtml(settings, timeInJira));
   if (b.id === 'addScenario' && draft) {
+    const panel = activeTaskPanel();
     scenario = replay([...(scenario?.list ?? []), formValues]);
-    $('modal').close(); render(); announce('Added to the what-if scenario. Nothing is saved until you apply it.');
+    finishAction(panel, 'Added to the what-if scenario. Apply the scenario to update the plan.');
   }
   if (b.id === 'discardScenario') { scenario = null; render(); announce('What-if closed. The plan is unchanged.'); }
   if (b.id === 'applyScenario' && scenario) {
@@ -656,7 +887,15 @@ document.addEventListener('click', e => {
     scenario = null;
     send({ kind: 'scenario', list, baseRev: state.rev }, 'Scenario applied. The schedule and milestone forecasts are updated.').then(ok => { if (!ok && !scenario) { scenario = replay(list); render(); } });
   }
-  if (b.id === 'apply' && draft) requesting() && formValues.kind === 'leave' ? send({ kind: 'requestLeave', v: formValues }, 'Request sent. The team manager will approve or decline it.') : send({ kind: 'draft', v: formValues, baseRev: state.rev });
+  if (b.id === 'apply' && draft) {
+    if (requesting() && formValues.kind === 'leave') return send({ kind: 'requestLeave', v: formValues }, 'Request sent. The team manager will approve or decline it.');
+    const error = $('taskImpactError'), label = b.textContent;
+    b.textContent = 'Saving…';
+    const message = activeTaskPanel()?.board && formValues.kind === 'finish' ? 'Task finished and moved to Done.' :
+      error ? 'Task updated. The forecast reflects your change.' : undefined;
+    try { await send({ kind: 'draft', v: formValues, baseRev: draft.baseRev }, message, { error }); }
+    finally { b.textContent = label; }
+  }
   if (b.id === 'confirmReset') { tab = 'home'; personFilter = 'all'; filter = 'all'; showAll = false; booted = false; send({ kind: 'reset' }, 'Sample plan restored.'); }
 });
 
@@ -691,11 +930,11 @@ function pmView() {
   const header = pmHeader();
   const outlook = '<section class="focus-card' + tone + '"><div class="focus-label">' + risk + '</div><div class="focus-content"><small>' + esc(p.name) + ' milestone</small><h2>' + span(low, high) + '</h2><p>Requested by ' + dueText(p) + (Number.isFinite(low) && low > p.due ? ' · ' + daysLate(low, p.due) + ' workdays beyond target' : Number.isFinite(high) && high > p.due ? ' · on time only if the buffers are not needed' : '') + (low !== high && Number.isFinite(high) ? ' · Likely ' + fmt(low) + ', latest ' + fmt(high) : '') + '</p></div></section>';
   const effort = '<section class="panel summary-card"><div class="section-head"><h2>Project time</h2><small>' + periodLabel() + '</small></div><div class="time-large">' + hours(sumTime(logged)) + '</div><div class="sub">Recorded on ' + esc(p.name) + '</div><button class="link" data-page="report">Open project report →</button></section>';
-  return header + releaseStrip(pmProject) + '<div class="dash-pair">' + outlook + effort + '</div><section class="panel"><div class="section-head"><h2>Delivery details</h2><span class="sub">' + tasks.filter(t => t.actual != null).length + ' of ' + tasks.length + ' tasks completed</span></div><div class="content"><div class="effort-bar" aria-hidden="true"><span class="seg-work" style="width:' + (tasks.length ? 100 * tasks.filter(t => t.actual != null).length / tasks.length : 0) + '%"></span></div><h3>Fixed starts</h3>' + dates + (blockers ? '<h3>Help needed</h3>' + blockers : '') + noteView(pmProject) + '</div></section>' +
+  return header + '<div class="dash-pair">' + outlook + effort + '</div>' + datesBox(datesToAgree(tasks.filter(t => me.demo || t.key))) + releaseStrip(pmProject) + '<section class="panel"><div class="section-head"><h2>Delivery details</h2><span class="sub">' + tasks.filter(t => t.actual != null).length + ' of ' + tasks.length + ' tasks completed</span></div><div class="content"><div class="effort-bar" aria-hidden="true"><span class="seg-work" style="width:' + (tasks.length ? 100 * tasks.filter(t => t.actual != null).length / tasks.length : 0) + '%"></span></div><h3>Fixed starts</h3>' + dates + (blockers ? '<h3>Help needed</h3>' + blockers : '') + noteView(pmProject) + '</div></section>' +
     tableBox('Tasks', ['Task', 'Owner', 'Forecast', 'State'], tasks.map(t => { const x = plan.get(t.id); return ['<button class="link" data-task="' + t.id + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(systems[t.s]) + '</small>', esc(who(x.who).name), span(x.start, x.end - 1), pill(statusOf(t))]; }), 'No tasks planned for this project yet.');
 }
 $('role').onchange = () => {
-  role = $('role').value; tab = role === 'pm' ? 'outlook' : 'home';
+  role = $('role').value; restoreView();
   try { sessionStorage.setItem('relay.preview.role', role); } catch {}
   announce(''); $('body').replaceChildren(); render();
 };
@@ -760,17 +999,70 @@ function projectTotals(entries) {
 function memberHome() {
   const mine = state.tasks.filter(t => plan.get(t.id).who === member).sort((a, b) => a.rank - b.rank);
   const open = mine.filter(t => t.actual == null);
-  const focus = open.find(t => t.started) || open.find(t => !startBlocker(t)) || open.find(t => t.wait);
+  const { next, decision, gap } = recommendWork(M, state, plan, member);
+  const focus = next?.task ?? open.find(t => t.wait);
   const entries = logsInPeriod().filter(e => e.who === member);
   let focusCard = '<p class="empty">No active or ready assignment. Review your upcoming work below.</p>';
+  let title = 'What to do next';
   if (focus) {
     const x = plan.get(focus.id);
-    focusCard = '<div class="focus-content"><small>' + esc(projects[focus.p].name) + ' / ' + esc(systems[focus.s]) + '</small><h2>' + esc(focus.name) + '</h2><p>' + (focus.wait ? esc(focus.wait.reason) : span(x.start, x.end - 1) + ' · about ' + hrs(effectiveWork(focus)) + ' of work') + '</p><button data-task="' + focus.id + '">Open task →</button></div>';
+    title = focus.started ? 'Continue in progress' : focus.wait ? 'Waiting' : next.decision === 'incident' ? 'Critical ticket' : x.start >= M.now + spd ? 'Scheduled next' : 'Recommended next';
+    const why = focus.wait ? focus.wait.reason : nextWorkReason(next);
+    focusCard = '<div class="focus-content"><small>' + esc(projects[focus.p].name) + ' / ' + esc(systems[focus.s]) + '</small><h2>' + esc(focus.name) + '</h2><p>' + esc(why) + '</p>' +
+      (focus.wait ? '' : '<p>' + span(x.start, x.end - 1) + ' · about ' + hrs(effectiveWork(focus)) + ' of work</p>') +
+      '<div class="row"><button data-task="' + esc(focus.id) + '">Open task →</button>' +
+      (focus.started && (!timeInJira || focus.key) ? '<button data-log-task="' + esc(focus.id) + '">Log time</button>' : '') + '</div></div>';
   }
   const rows = open.filter(t => t !== focus).map(t => [esc(projects[t.p].name), '<button class="link" data-task="' + t.id + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(systems[t.s]) + '</small>', span(plan.get(t.id).start, plan.get(t.id).end - 1), pill(statusOf(t))]);
   // Members keep working in Jira; this page only shows them their plan.
   const hint = timeInJira ? '<p class="sub">Keep working in Jira as usual: time you log on an issue there shows up here, and each issue’s Team plan panel shows when it is planned' + (settings.general.teamDateField ? ' and lets you confirm its date' : '') + '.</p>' : '';
-  return hint + datesBox(datesToAgree(open)) + '<div class="dash-pair"><section class="focus-card' + (focus?.wait ? ' tone-waiting' : '') + '"><div class="focus-label">' + (focus?.started ? 'In progress' : focus?.wait ? 'Waiting' : 'Next assignment') + '</div>' + focusCard + '</section><section class="panel summary-card"><div class="section-head"><h2>My timesheet</h2><small>' + periodLabel() + '</small></div><div class="time-large">' + hours(sumTime(entries)) + '</div><div class="sub">Recorded in this period</div><button class="link" data-page="sheet">Open timesheet →</button></section></div>' + tableBox('My other assignments', ['Project', 'Task and system', 'Forecast', 'State'], rows, 'Your queue is clear.');
+  const review = decision ? tableBox('Needs a scheduling decision', ['Task', 'Reason', ''], [[
+    esc(decision.task.name), esc(reviewReason(decision)),
+    '<button data-task="' + esc(decision.task.id) + '">Open task</button>'
+  ]], '') : '';
+  const shortFix = gap ? tableBox('Possible use of open time', ['Task', 'Open time', ''], [[
+    esc(gap.task.name), esc(hrs(gap.length) + ' with buffer from ' + slotLabel(gap.start) + '. Ask the team manager to review moving it.'),
+    '<button data-task="' + esc(gap.task.id) + '">Open task</button>'
+  ]], '') : '';
+  return hint + review + '<div class="dash-pair"><section class="focus-card' + (focus?.wait ? ' tone-waiting' : '') + '"><div class="focus-label">' + title + '</div>' + focusCard + '</section><section class="panel summary-card"><div class="section-head"><h2>My timesheet</h2><small>' + periodLabel() + '</small></div><div class="time-large">' + hours(sumTime(entries)) + '</div><div class="sub">Recorded in this period</div><button class="link" data-page="sheet">Open timesheet →</button></section></div>' +
+    shortFix + datesBox(datesToAgree(open)) + tableBox('My other assignments', ['Project', 'Task and system', 'Forecast', 'State'], rows, 'Your queue is clear.');
+}
+
+function nextWorkReason({ task, assignment, decision, fixedStart, stream }) {
+  if (decision === 'incident') return 'This troubleshooting ticket has a critical priority and is next in the plan.';
+  if (task.started) return 'Keep the current assignment moving.';
+  if (fixedStart != null) return 'This work has a confirmed start on ' + slotLabel(assignment.start) + '.';
+  if (dateStatus(task) === 'final') {
+    const tight = (M.cal.dayIndex(task.asked) + 1) * spd - assignment.end <= spd;
+    return 'The agreed finish is ' + M.fmtIso(task.asked) + (tight ? ' and the forecast leaves little room to delay.' : '.');
+  }
+  if (stream === 'support') return 'Customer support is next in your plan. Check the customer window before starting.';
+  if (stream === 'troubleshooting') return 'This ticket has the next available work block, including its estimate and buffer.';
+  if (state.tasks.some(other => other.actual == null && other.deps.includes(task.id))) return 'Finishing this assignment unblocks other planned work.';
+  return 'This is your next planned project block.';
+}
+
+function reviewReason({ task, decision, blocked, fixedStart }) {
+  if (decision === 'incident') return blocked ? 'Critical ticket with an unresolved blocker. Review how to unblock or cover it.'
+    : 'Critical ticket. Check who can respond and which commitments would move.';
+  if (decision === 'fixed') return 'The confirmed start on ' + slotLabel(fixedStart) + ' is at risk. Review coverage and prerequisites.';
+  return 'The forecast misses the agreed finish on ' + M.fmtIso(task.asked) + '.';
+}
+
+function schedulingDecisions() {
+  const reviews = reviewWork(M, state, plan);
+  if (!reviews.length) return '';
+  const rows = items => items.map(entry => {
+    const { task, assignment, before } = entry;
+    const open = '<button class="link" data-task="' + esc(task.id) + '">' + esc(task.name) + '</button>';
+    const action = before
+      ? '<button data-preview-priority="' + esc(task.id) + '" data-before-task="' + esc(before) + '">Preview priority change</button>'
+      : '<button data-task="' + esc(task.id) + '">Review task</button>';
+    return [open + '<small class="meta-line">' + esc(projects[task.p].name) + '</small>', esc(who(assignment.who).name), esc(reviewReason(entry)), action];
+  });
+  const headings = ['Task', 'Planned for', 'Reason', ''];
+  const additional = reviews.length > 5 ? '<details class="panel"><summary>Show ' + (reviews.length - 5) + ' more scheduling decisions</summary>' + tableBox('More scheduling decisions', headings, rows(reviews.slice(5)), '') + '</details>' : '';
+  return tableBox('Scheduling decisions', headings, rows(reviews.slice(0, 5)), '') + additional;
 }
 /** One entry per slot from `start`: 'work:<project>', 'buffer:<project>', protected, away, off or free. */
 const loadSlots = (start, count, person) => slotKinds(M, state, plan, person, start, count);
@@ -792,7 +1084,7 @@ function managerHome() {
   const capacity = '<section class="panel" id="capacity"><div class="section-head"><div><h2>Team capacity</h2><p>One cell per person per workday, split into ' + slotH + 'h slots when they differ.</p></div>' + periodPicker() + '</div><div class="scroll"><table class="data load-table"><thead><tr><th>Team member</th>' + Array.from({ length: nd }, (_, i) => '<th' + (d0 + i === todayDay() ? ' class="today"' : '') + '>' + fmt((d0 + i) * spd, { weekday: 'short', day: 'numeric' }) + '</th>').join('') + '</tr></thead><tbody>' + loads.map((slots, r) => '<tr><td>' + esc(team[r][0].name) + '</td>' + Array.from({ length: nd }, (_, d) => '<td>' + cell(slots.slice(d * spd, d * spd + spd)) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div></section>';
   const requests = state.leaveRequests ?? [];
   const flat = loads.flat(), free = flat.filter(k => k === 'free').length, working = flat.filter(k => k !== 'away' && k !== 'off').length, openTasks = state.tasks.filter(t => t.actual == null).length;
-  return datesBox(datesToAgree(state.tasks)) + (requests.length ? tableBox('Time-off requests', ['Who', 'Asks to', 'When', 'Reason', ''], requests.map(r => [esc(who(r.who).name), r.remove ? 'Remove time off' : r.from != null ? 'Move time off' : 'Take time off', leaveText(r), esc(r.reason || '—'), '<button data-review-request="' + r.id + '">Review</button>']), '', 'requests') : '') + metrics([['Open capacity', free * slotH + 'h', '', 'capacity', meter(free, working, 'of ' + working * slotH + 'h working time')], ['Tasks waiting now', waiting.length, waiting.length ? 'warn' : '', 'blockers', meter(waiting.length, openTasks, 'of ' + openTasks + ' open tasks')], ['Milestones at risk or late', late.length, late.length ? 'bad' : '', 'milestones', meter(late.length, active(projects).length, 'of ' + active(projects).length + ' projects')]]) + capacity + '<div class="pair">' + tableBox('Blockers to review', ['Task', 'Owner', 'Waiting for'], waiting.map(t => ['<button class="link" data-task="' + t.id + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(projects[t.p].name) + '</small>', esc(who(t.wait.who).name), esc(t.wait.reason)]), 'No waiting tasks.', 'blockers') + (differs.length ? tableBox('Jira assignee differs from the plan', ['Task', 'Planned for', 'Jira assignee'], differs.map(([t, x]) => ['<button class="link" data-task="' + t.id + '">' + esc((t.key ? t.key + ' ' : '') + t.name) + '</button>', esc(who(x.who).name), esc(t.assignee.name)]), '') : '') + '</div>' + milestones() +
+  return schedulingDecisions() + datesBox(datesToAgree(state.tasks)) + (requests.length ? tableBox('Time-off requests', ['Who', 'Asks to', 'When', 'Reason', ''], requests.map(r => [esc(who(r.who).name), r.remove ? 'Remove time off' : r.from != null ? 'Move time off' : 'Take time off', leaveText(r), esc(r.reason || '—'), '<button data-review-request="' + r.id + '">Review</button>']), '', 'requests') : '') + metrics([['Open capacity', free * slotH + 'h', '', 'capacity', meter(free, working, 'of ' + working * slotH + 'h working time')], ['Tasks waiting now', waiting.length, waiting.length ? 'warn' : '', 'blockers', meter(waiting.length, openTasks, 'of ' + openTasks + ' open tasks')], ['Milestones at risk or late', late.length, late.length ? 'bad' : '', 'milestones', meter(late.length, active(projects).length, 'of ' + active(projects).length + ' projects')]]) + capacity + '<div class="pair">' + tableBox('Blockers to review', ['Task', 'Owner', 'Waiting for'], waiting.map(t => ['<button class="link" data-task="' + t.id + '">' + esc(t.name) + '</button><small class="meta-line">' + esc(projects[t.p].name) + '</small>', esc(who(t.wait.who).name), esc(t.wait.reason)]), 'No waiting tasks.', 'blockers') + (differs.length ? tableBox('Jira assignee differs from the plan', ['Task', 'Planned for', 'Jira assignee'], differs.map(([t, x]) => ['<button class="link" data-task="' + t.id + '">' + esc((t.key ? t.key + ' ' : '') + t.name) + '</button>', esc(who(x.who).name), esc(t.assignee.name)]), '') : '') + '</div>' + milestones() +
     tableBox('Recent changes', ['When', 'Who', 'What'], (state.changes ?? []).slice(0, 8).map(c => [new Date(c.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }), esc(c.by), esc(c.what)]), 'No changes yet.', 'changes', undo ? '<button id="undoLast" title="' + esc(undo) + '">↶ Undo last change</button>' : '') + syncBox();
 }
 /** Timesheet entries this role sees in the period. */
@@ -966,28 +1258,45 @@ function logForm(existing, taskId) {
     ...state.tasks.filter(t => (!timeInJira || t.key) && (t.actual == null || t.id === e.task)).map(t => [t.id, projects[t.p].name + ' / ' + (t.key ? t.key + ' ' : '') + t.name])
   ];
   if (!choices.length) return modal('Log time', '<p>Time is logged on Jira issues, and none are planned for you yet. Ask the team manager to refresh from Jira.</p><div class="actions"><button data-dismiss>Close</button></div>');
-  modal(existing ? 'Edit time entry' : 'Log time', '<form id="logForm" data-id="' + esc(existing?.id || '') + '"><div class="formgrid">' + selectField('Work', 'entryTask', choices, e.task || '', true) + '<label class="field full">Date<input type="date" name="when" required value="' + esc(e.date) + '"></label><label class="field">Hours<input type="number" name="hours" min="0" max="24" step="1" value="' + Math.floor(e.minutes / 60) + '" required></label><label class="field">Minutes<input type="number" name="minutes" min="0" max="59" step="1" value="' + e.minutes % 60 + '" required></label><label class="field full">' + (timeInJira ? 'Comment (visible in Jira)' : 'Personal note (optional)') + '<textarea name="note" rows="2" maxlength="400">' + esc(e.note) + '</textarea></label></div><p role="alert" id="logError" class="late"></p><div class="actions">' + (existing ? '<button type="button" data-remove-log="' + esc(existing.id) + '">Delete entry</button>' : '') + '<button type="button" data-dismiss>Cancel</button><button class="primary">Save time</button></div></form>');
+  taskAction(taskId, existing ? 'Edit time entry' : 'Log time', '<form id="logForm" data-id="' + esc(existing?.id || '') + '"><div class="formgrid">' + selectField('Work', 'entryTask', choices, e.task || '', true) + '<label class="field full">Date<input type="date" name="when" required value="' + esc(e.date) + '"></label><label class="field">Hours<input type="number" name="hours" min="0" max="24" step="1" value="' + Math.floor(e.minutes / 60) + '" required></label><label class="field">Minutes<input type="number" name="minutes" min="0" max="59" step="1" value="' + e.minutes % 60 + '" required></label><label class="field full">' + (timeInJira ? 'Comment (visible in Jira)' : 'Personal note (optional)') + '<textarea name="note" rows="2" maxlength="400">' + esc(e.note) + '</textarea></label></div><p role="alert" id="logError" class="late"></p><div class="actions">' + (existing ? '<button type="button" data-remove-log="' + esc(existing.id) + '">Delete entry</button>' : '') + '<button type="button" ' + cancelTaskAction(taskId) + '>Cancel</button><button class="primary">Save time</button></div></form>');
 }
 $('memberPreview').onchange = () => {
   member = Number($('memberPreview').value);
   try { sessionStorage.setItem('relay.preview.member', String(member)); } catch {}
   announce(''); $('body').replaceChildren(); render();
 };
+const logAttempts = new WeakMap();
 document.addEventListener('submit', async event => {
   if (event.target.id !== 'logForm' || role !== 'member') return;
   event.preventDefault();
-  const data = new FormData(event.target), minutes = Number(data.get('hours')) * 60 + Number(data.get('minutes')), dateValue = data.get('when');
-  if (minutes <= 0) { $('logError').textContent = 'Enter a positive duration.'; return; }
-  const old = state.logs.find(x => x.id === event.target.dataset.id);
-  // Demo entries get their id here so a retry overwrites; Jira assigns work log ids itself.
-  const entry = { id: old?.id ?? (timeInJira ? undefined : crypto.randomUUID()), issue: old?.issue, prevTask: old ? (isOff(old) ? 'absence:' + old.absence : old.task ?? '') : undefined, prevDate: old?.date, task: data.get('entryTask') || '', date: dateValue, minutes, note: data.get('note') };
-  const ok = await send({ kind: 'log', entry }, (timeInJira ? 'Logged in Jira · ' : 'Time saved · ') + hours(minutes) + ' on ' + weekdayName(dateValue) + '.');
+  if (busy) return;
+  const form = event.target, error = $('logError'), submit = submitButton(form);
+  const data = new FormData(form), minutes = Number(data.get('hours')) * 60 + Number(data.get('minutes')), dateValue = data.get('when');
+  if (minutes <= 0) { error.textContent = 'Enter a positive duration.'; return; }
+  const signature = JSON.stringify([...data]), prev = logAttempts.get(form);
+  const id = signature === prev?.signature ? prev.id : crypto.randomUUID();
+  logAttempts.set(form, { signature, id });
+  const old = state.logs.find(x => x.id === form.dataset.id);
+  const entry = { id: old?.id ?? (timeInJira ? undefined : id), issue: old?.issue, prevTask: old ? (isOff(old) ? 'absence:' + old.absence : old.task ?? '') : undefined, prevDate: old?.date, task: data.get('entryTask') || '', date: dateValue, minutes, note: data.get('note') };
+  submit.disabled = true;
+  error.textContent = '';
+  const ok = await send({ kind: 'log', entry }, (timeInJira ? 'Logged in Jira · ' : 'Time saved · ') + hours(minutes) + ' on ' + weekdayName(dateValue) + '.', { error, opId: id });
+  submit.disabled = false;
   if (ok) { if (!inPeriod(dateValue)) setPeriod(period.mode === 'custom' ? 'week' : period.mode, dateValue); load(); }
 });
 document.addEventListener('click', event => {
   const b = event.target.closest('button'); if (!b) return;
   if (b.dataset.page) { tab = b.dataset.page; render(); }
-  if (b.dataset.jump) document.getElementById(b.dataset.jump)?.scrollIntoView();
+  if (['board', 'list'].includes(b.dataset.queueLayout)) {
+    queueLayout = b.dataset.queueLayout;
+    render();
+    document.querySelector('[data-queue-layout="' + queueLayout + '"]').focus();
+  }
+  if (b.dataset.jump) {
+    const target = document.getElementById(b.dataset.jump);
+    target?.scrollIntoView();
+    if (target?.tabIndex === -1 && target.hasAttribute('tabindex')) target.focus({ preventScroll: true });
+  }
   if (b.hasAttribute('data-export')) exportCsv();
   if (b.hasAttribute('data-export-capacity')) exportCapacity();
   if (b.dataset.capMonth !== undefined) { capMonth = Number(b.dataset.capMonth); render(); document.getElementById('details')?.scrollIntoView(); }
@@ -1071,27 +1380,70 @@ document.addEventListener('dragstart', e => {
 const clearDrop = () => document.querySelectorAll('.drop-here, .drop-after').forEach(x => x.classList.remove('drop-here', 'drop-after'));
 /** A task dropped on the lower half of another goes after it, else before it. */
 const below = (el, e) => { const r = el.getBoundingClientRect(); return e.clientY > r.top + r.height / 2; };
-const rankTo = (id, el, after) => {
-  try { preview({ kind: 'rank', taskId: id, to: el.dataset.row, after }); }
+const rankTo = (id, to, after = false) => {
+  try { preview({ kind: 'rank', taskId: id, to, after }); }
   catch (err) { modal('Priority not changed', '<p>' + esc(err.message) + '</p><div class="actions"><button data-dismiss>Close</button></div>'); }
 };
-const laneOf = t => (t.started && t.actual == null ? 'running' : t.wait ? 'waiting' : 'ready');
 /** Where the dragged task would land in the work queue: { t, el, after } to change priority, { t, el, lane } to change state, or null. */
 function queueDrop(e) {
-  const t = state.tasks.find(x => x.id === dragging && (role === 'team' || ownTask(x))), el = e.target.closest?.('[data-row]'), box = e.target.closest?.('[data-lane]');
+  const t = state.tasks.find(x => x.id === dragging && canMove(x)), el = e.target.closest?.('[data-row]'), box = e.target.closest?.('[data-lane]');
   if (!t || (!el && !box)) return null;
   // Within its own box a drop changes the priority: the team manager's call only.
-  if (el && (!box || box.dataset.lane === laneOf(t))) return el.dataset.row === t.id || role !== 'team' ? null : { t, el, after: below(el, e) };
+  if (el && (!box || box.dataset.lane === laneOf(t))) return el.dataset.row === t.id || !canRank(t) ? null : { t, el, after: below(el, e) };
   return box.dataset.lane === laneOf(t) ? null : { t, el: box, lane: box.dataset.lane };
 }
-/** The same actions as the task's buttons: start it, mark it waiting, or resolve its blocker. */
-function moveTo(t, lane) {
+
+const moveButton = (lane, label, primary = false) => '<button data-move-to="' + lane + '"' + (primary ? ' class="primary"' : '') + '>' + label + '</button>';
+function showBoardMove(panel, title, body, buttons = '', primaryPreview = false) {
+  taskPanel = panel;
+  panel.editing = false;
+  const t = state.tasks.find(t => t.id === panel.id);
+  showPanel(t.name, '<p class="sub">' + esc(projects[t.p].name + (t.key ? ' · ' + t.key : '')) + '</p><h3 id="boardMoveTitle" tabindex="-1">' + title + '</h3>' + body);
+  $('dialogFooter').innerHTML = (primaryPreview ? '<p class="late" id="taskImpactError" role="alert"></p>' : '') +
+    '<div class="actions"><button data-dismiss>Cancel</button>' + buttons + '</div>';
+  $('boardMoveTitle').focus();
+}
+
+function openBoardMove(t, lane, opener) {
+  const panel = { id: t.id, board: true, destination: lane, opener };
   const from = laneOf(t);
-  if (from === 'ready' && lane === 'running') return send({ kind: 'start', taskId: t.id }, 'Started ' + t.name + '.');
-  if (from === 'running' && lane === 'waiting') return changeForm({ kind: 'pause', taskId: t.id });
-  if (from === 'waiting' && lane === 'ready') return changeForm({ kind: 'resume', taskId: t.id });
-  const why = { 'ready>waiting': 'Start the task first; then you can mark it waiting.', 'running>ready': 'A started task stays in progress. Mark it waiting, or open it to record its finish.', 'waiting>running': 'Resolve the blocker first: drop the task on Next to start.' }[from + '>' + lane];
-  modal('Task not moved', '<p>' + esc(why) + '</p><div class="actions"><button data-dismiss>Close</button></div>');
+  const waiting = moveButton('waiting', 'Move to Waiting');
+  const finish = moveButton('done', 'Record finish');
+  const resume = moveButton('ready', 'Return to queue', true);
+  const options = { upcoming: waiting + moveButton('running', 'Check if it can start', true), ready: waiting + moveButton('running', 'Start task', true),
+    running: waiting + finish, waiting: moveButton('waiting', 'Edit blocker') + resume };
+  draft = null;
+  formValues = null;
+  if (!lane) return showBoardMove(panel, 'Move task', '<p>Currently in <b>' + queueLabels[from] + '</b>.</p>' +
+    (from === 'upcoming' ? '<p class="note">' + esc(startBlocker(t)) + '</p>' : ''), options[from]);
+  if (lane === 'waiting') return changeForm({ kind: 'pause', taskId: t.id }, panel);
+  if (lane === 'done' && from === 'running') return changeForm({ kind: 'finish', taskId: t.id }, panel);
+  if (lane === 'done') return showBoardMove(panel, 'Before you finish', '<p class="note">' +
+    (from === 'waiting' ? 'Return this task to the queue and start it before recording a finish.' : 'Start this task, then use Finish on its card to record the hours you worked.') +
+    '</p>', from === 'waiting' ? resume : moveButton('running', from === 'ready' ? 'Start task' : 'Check if it can start', true));
+  if (lane === 'timing' && role === 'team') return changeForm({ kind: 'timing', taskId: t.id }, panel);
+  if (from === 'waiting') return changeForm({ kind: 'resume', taskId: t.id }, panel);
+  if (from === 'ready' && lane === 'running') {
+    const op = { kind: 'start', taskId: t.id };
+    let booked;
+    try { booked = M.applyOp(state, op, me).slots.get(t.id); }
+    catch (err) { return showBoardMove(panel, 'Review start', '<p class="note">' + esc(err.message) + '</p>'); }
+    panel.baseRev = state.rev;
+    const parallel = state.tasks.some(a => a.started && a.actual == null && a.started.who === booked.who);
+    return showBoardMove(panel, 'Start task', '<p class="note"><b>Moves to In progress</b><br>' + esc(who(booked.who).name + ' · Calendar time ' + span(booked.start, booked.end - 1)) + '</p>' +
+      (parallel ? '<p>Other work can stay in progress, with separate times on the calendar.</p>' : ''),
+      '<button class="primary" data-confirm-start>Start task</button>', true);
+  }
+  if (from === 'upcoming' && (lane === 'ready' || lane === 'running')) {
+    const constraint = M.startConstraint(state, plan, t);
+    const other = constraint.task, canOpen = other && (role === 'team' || plan.get(other.id).who === member);
+    const buttons = canOpen ? '<button data-task="' + esc(other.id) + '">Open prerequisite</button>' :
+      constraint.kind === 'fixed' && role === 'team' ? moveButton('timing', 'Edit fixed start', true) : '';
+    return showBoardMove(panel, 'Before you can start', '<p class="note">' + esc(constraint.text) + '</p>', buttons);
+  }
+  const hint = lane === 'upcoming' ? 'The planner uses Upcoming for work that still has something ahead of it. To put a task on hold, move it to Waiting.' :
+    'This task has already started. You can mark it Waiting if it’s blocked, or record its finish when the work is done.';
+  showBoardMove(panel, 'Choose how to move this task', '<p>' + hint + '</p>', options[from]);
 }
 document.addEventListener('dragover', e => {
   const d = queueDrop(e);
@@ -1111,7 +1463,9 @@ document.addEventListener('drop', e => {
   clearDrop();
   if (d) {
     e.preventDefault();
-    return d.lane ? moveTo(d.t, d.lane) : rankTo(d.t.id, d.el, d.after);
+    if (!d.lane) return rankTo(d.t.id, d.el.dataset.row, d.after);
+    const card = [...$('view').querySelectorAll('[data-move-task]')].find(button => button.dataset.moveTask === d.t.id);
+    return openBoardMove(d.t, d.lane, card);
   }
   if (role !== 'team' || !lane || !state.tasks.some(t => t.id === id)) return;
   e.preventDefault();
@@ -1126,7 +1480,7 @@ document.addEventListener('keydown', e => {
   if (!row) return;
   const rows = [...document.querySelectorAll('tr[data-row]')], i = rows.indexOf(row), to = rows[e.key === 'ArrowUp' ? i - 1 : i + 1];
   e.preventDefault();
-  if (to) rankTo(row.dataset.drag, to, e.key === 'ArrowDown');
+  if (to) rankTo(row.dataset.drag, to.dataset.row, e.key === 'ArrowDown');
 });
 
 load();

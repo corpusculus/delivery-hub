@@ -1,5 +1,6 @@
 // Validates and rebuilds settings from untrusted input. Unknown fields are dropped.
 import { UserError, leaveMode, LEAVE_REASONS } from './model.js';
+import { DEFAULT_CRITICAL_PRIORITIES, WORK_STREAMS } from './recommend.js';
 
 const fail = msg => { throw new UserError(msg); };
 const str = (v, max, label, required = true) => {
@@ -62,6 +63,7 @@ export function validateSettings(input, prev) {
     absenceToJira: !!gi.absenceToJira,
     absenceIssues: Object.fromEntries(['none', ...LEAVE_REASONS].map(r => [r, issueKey(gi.absenceIssues?.[r], 'Time off issue for ' + (r === 'none' ? 'no reason' : r))]).filter(([, k]) => k)),
     ignoredWorkTypes: str(gi.ignoredWorkTypes, 500, 'Ignored work types', false), // Jira work types that hold records, not work
+    criticalPriorities: str(gi.criticalPriorities ?? DEFAULT_CRITICAL_PRIORITIES, 200, 'Critical Jira priorities', false),
     // Monthly capacity: healthy up to the target; a project's monthly load without logged hours uses the default.
     targetUtilization: num(gi.targetUtilization ?? 85, 50, 100, 'Target utilization', true),
     // Meetings and other time nobody plans, per week; the planner keeps it free as reserved time.
@@ -91,6 +93,7 @@ export function validateSettings(input, prev) {
       name: str(t.name, 60, label + ' name'), system: idx(t.system, systems, label + ' system'),
       baseHours: num(t.baseHours, 0.5, 2000, label + ' base hours'), bufferHours: num(t.bufferHours, 0, 2000, label + ' buffer hours'),
       source, hoursPerPoint: num(t.hoursPerPoint ?? 4, 0.25, 200, label + ' hours per point'),
+      workStream: WORK_STREAMS.some(([value]) => value === (t.workStream ?? '')) ? t.workStream ?? '' : fail(label + ': choose a kind of work.'),
       issueTypes: str(t.issueTypes, 200, label + ' issue types', false), components: str(t.components, 200, label + ' components', false),
       labels: str(t.labels, 200, label + ' labels', false),
       field: /^(customfield_\d{1,10})?$/.test(t.field ?? '') ? t.field ?? '' : fail(label + ': choose a Jira field.'), fieldValues: str(t.fieldValues, 200, label + ' field values', false),

@@ -38,6 +38,14 @@ function makeJira(as) {
     },
     projects: (query = '') => request(route`/rest/api/3/project/search?maxResults=50&orderBy=name&query=${query}`),
     fields: () => request(route`/rest/api/3/field`),
+    issueEditFields: async key => (await request(route`/rest/api/3/issue/${key}/editmeta`)).fields,
+    projectPlanPage: async key => {
+      const [page, link] = await Promise.all([
+        request(route`/rest/api/3/project/${key}/properties/pmplanner-page`),
+        request(route`/rest/api/3/project/${key}/properties/pmplanner-route`)
+      ]);
+      return { enabled: page.value?.enabled === true, path: link.value?.path };
+    },
     project: key => request(route`/rest/api/3/project/${key}`),
     /** The project's versions (Jira releases), newest release date first. */
     versions: async key => (await request(route`/rest/api/3/project/${key}/version?orderBy=-releaseDate&maxResults=50`)).values ?? [],
@@ -80,7 +88,7 @@ const service = createService({ store, jira: userJira });
 const appService = createService({ store, jira: makeJira(() => api.asApp()) });
 
 const resolver = new Resolver();
-for (const name of ['getWorkspace', 'apply', 'undo', 'pushToJira', 'answerDate', 'getSettings', 'saveSettings', 'forgetPerson', 'refresh', 'measureLoads', 'importHistory', 'jiraProjects', 'jiraFields', 'jiraIssues', 'jiraWorkTypes', 'jiraAssignees', 'searchUsers', 'listTeams', 'addTeam', 'saveManagers', 'renameTeam', 'issuePlan', 'getSap', 'saveSap', 'exportSap', 'sapProjects'])
+for (const name of ['getWorkspace', 'apply', 'undo', 'pushToJira', 'answerDate', 'getSettings', 'saveSettings', 'forgetPerson', 'refresh', 'measureLoads', 'importHistory', 'jiraProjects', 'jiraFields', 'jiraIssues', 'jiraWorkTypes', 'jiraAssignees', 'searchUsers', 'listTeams', 'addTeam', 'saveManagers', 'renameTeam', 'issuePlan', 'getSap', 'saveSap', 'exportSap', 'sapProjects', 'projectPlanLink', 'checkTeamDateField'])
   // The issue panel's issue comes from Forge's context, never from the browser.
   resolver.define(name, ({ payload, context }) => service.handle(name, { accountId: context.accountId, isAdmin: userJira.isAdmin, issueId: context.extension?.issue?.id }, payload));
 

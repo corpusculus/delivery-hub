@@ -1,12 +1,13 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createService, SYNC_QUIET } from '../src/service.js';
-import { createFakeJira, START_FIELD } from '../src/fake-jira.js';
+import { createFakeJira, START_FIELD, TEAM_DATE_FIELD } from '../src/fake-jira.js';
 import { demoJira, demoSettings, demoSettings2, DEMO_PROJECT } from '../src/demo.js';
 import { changes, changeCount, renameTasks, markSaved, toPlan, toRaid, propertyOf } from '../src/jira-map.js';
 import { schedule } from '../src/scheduler/schedule.js';
 import { apply, history } from '../src/scheduler/commands.js';
 import { saveAll } from '../src/save.js';
 import { isoAdd } from '../src/scheduler/calendar.js';
+import { previewTeamDate, dateImpact, proposalsIn } from '../src/plan-review.js';
 
 const memStore = (init = {}) => { const m = new Map(Object.entries(init)); return { get: async k => structuredClone(m.get(k)), set: async (k, v) => void m.set(k, structuredClone(v)), delete: async k => void m.delete(k), claim: async k => !m.has(k) && !!m.set(k, 1), m }; };
 const setup = ({ admin = true, fail } = {}) => {
@@ -26,6 +27,38 @@ const save = async (call, rev, loaded, plan) => {
 };
 
 describe('demo plan', () => {
+  it('previews a Team date, keeps its linked impacts visible, and publishes only a current proposal', async () => {
+    const { data, call, jira } = setup();
+    const issue = data.issues.find(i => i.key === 'ADMS-7');
+    const proposed = isoAdd(issue.fields.duedate, 2);
+    issue.fields[TEAM_DATE_FIELD] = proposed;
+    const { plan, rev } = await call('getPlan');
+    expect(proposalsIn(plan).map(t => t.id)).toEqual([issue.id]);
+    const preview = previewTeamDate(plan, issue.id, {});
+    expect(preview.result.byId.get(issue.id).finishDate).toBe(proposed);
+    const next = apply(plan, preview.command).plan;
+    expect(dateImpact(next, preview.result, changes(plan, next, preview.result).update).length).toBeGreaterThan(1);
+    expect(await call('checkTeamDates', { proposals: [{ id: issue.id, date: proposed }] })).toEqual({ changed: [] });
+    const before = issue.fields.duedate;
+    await jira.editIssue(issue.id, { fields: { [TEAM_DATE_FIELD]: isoAdd(proposed, 1) } });
+    expect(await call('checkTeamDates', { proposals: [{ id: issue.id, date: proposed }] })).toEqual({ changed: [issue.id] });
+    const begun = await call('beginSave', { rev });
+    const rejected = await call('updateIssues', { rev: begun.rev, items: [{ id: issue.id, due: proposed, proposedDate: proposed }] });
+    expect(rejected.failed[0].error).toMatch(/Team date changed/);
+    expect(issue.fields.duedate).toBe(before);
+  });
+
+  it('enables a Project plan from the portfolio and only shares the installed app route', async () => {
+    const { data, call, service, ctx } = setup();
+    await expect(call('enableProjectPlan', { projectId: DEMO_PROJECT })).resolves.toEqual({ enabled: true });
+    const context = { ...ctx, projectKey: 'ADMS', appId: 'projects-app', environmentId: 'test-env' };
+    await service.handle('sharePlanRoute', context, { path: '/jira/software/projects/ADMS/apps/other-app/test-env' });
+    expect(data.projectProperties[DEMO_PROJECT]['pmplanner-route']).toBeUndefined();
+    const path = '/jira/software/projects/ADMS/apps/projects-app/test-env';
+    await service.handle('sharePlanRoute', context, { path });
+    expect(data.projectProperties[DEMO_PROJECT]['pmplanner-route']).toEqual({ path });
+    expect(data.projectProperties[DEMO_PROJECT]['pmplanner-page']).toEqual({ enabled: true });
+  });
   it('loads with no pending changes', async () => {
     const { call } = setup(), res = await call('getPlan');
     expect(res.plan.tasks).toHaveLength(23);

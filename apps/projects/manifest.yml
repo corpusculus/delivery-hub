@@ -20,19 +20,6 @@ modules:
       resource: settings
       resolver:
         function: resolver
-      # Only in projects of the portfolio's programs (pmplanner-available, set when the portfolio is saved) or whose plan tab is on.
-      displayConditions:
-        or:
-          - entityPropertyEqualTo:
-              entity: project
-              propertyKey: pmplanner-available
-              objectName: enabled
-              value: 'true'
-          - entityPropertyEqualTo:
-              entity: project
-              propertyKey: pmplanner-page
-              objectName: enabled
-              value: 'true'
   jira:globalPage:
     - key: pm-planner-portfolio
       title: Delivery Hub Projects

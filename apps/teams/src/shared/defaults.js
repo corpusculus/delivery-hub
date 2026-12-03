@@ -103,6 +103,7 @@ export function sampleState(settings) {
   Object.assign(tasks.find(t => t.id === 'b0'), { asked: iso(9), promised: iso(9) });
   Object.assign(tasks.find(t => t.id === 'a4'), { asked: iso(4) });
   Object.assign(tasks.find(t => t.id === 'a6'), { asked: iso(6), promised: iso(9) });
+  Object.assign(tasks.find(t => t.id === 'a7'), { name: 'Investigate intermittent data loss', troubleshooting: true, priority: 'Critical', created: iso(1) });
   // Tasks the sync script copied from other tools.
   for (const id of ['b1', 'a7', 'b10']) tasks.find(t => t.id === id).src = 'Bugzilla';
   for (const id of ['a5', 'b12']) tasks.find(t => t.id === id).src = 'Jira Server';

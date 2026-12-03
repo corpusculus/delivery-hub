@@ -13,10 +13,26 @@ export async function openIssue(key) {
 }
 
 /** Open another page of this app: the portfolio, or a project's plan (moduleKey 'pm-planner' with its key). */
-export async function openPage(moduleKey, projectKey) {
-  // shortcut: the local preview has one plan page (ADMS), so every project opens that one.
-  if (import.meta.env.DEV) return location.assign(moduleKey === 'pm-planner-portfolio' ? '../portfolio/' : '../planner/');
-  (await import('@forge/bridge')).router.navigate({ target: 'module', moduleKey, ...(projectKey ? { projectKey } : {}) });
+export async function openPage(moduleKey, projectKey, query = {}) {
+  const params = new URLSearchParams(query), suffix = params.size ? '?' + params : '';
+  if (import.meta.env.DEV) {
+    if (projectKey) params.set('project', projectKey);
+    const pages = { 'pm-planner-portfolio': 'portfolio', 'pm-planner-settings': 'settings' };
+    return location.assign('../' + (pages[moduleKey] ?? 'planner') + '/' + (params.size ? '?' + params : ''));
+  }
+  return (await import('@forge/bridge')).router.navigate({ target: 'module', moduleKey, ...(projectKey ? { projectKey } : {}), ...(suffix ? { path: '/' + suffix } : {}) });
+}
+
+export async function plannerLocation() {
+  if (import.meta.env.DEV) return location;
+  try { return (await (await import('@forge/bridge')).view.createHistory()).location; }
+  catch { return location; }
+}
+
+export async function sharePlanRoute(projectKey) {
+  if (import.meta.env.DEV || !projectKey) return;
+  const url = await (await import('@forge/bridge')).router.getUrl({ target: 'module', moduleKey: 'pm-planner', projectKey });
+  if (url?.pathname) await call('sharePlanRoute', { path: url.pathname });
 }
 
 export const isLocal = import.meta.env.DEV;

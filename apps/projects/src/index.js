@@ -1,7 +1,7 @@
 // Forge entry point: wires the planner service to Forge storage and the Jira REST API. Resolvers act as the signed-in user;
 // only the opt-in background sync (and the app's own custom fields) act as the app.
 import resolverModule from '@forge/resolver';
-import api, { route } from '@forge/api';
+import api, { route, getAppContext } from '@forge/api';
 import { kvs } from '@forge/kvs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createService, UserError } from './service.js';
@@ -152,7 +152,10 @@ for (const name of service.names)
   resolver.define(name, ({ payload, context }) => {
     // The project comes from Forge's context, never from the browser (the portfolio and gadget read projects through getProjectsData).
     const projectId = context.extension?.project?.id;
-    return service.handle(name, { accountId: context.accountId, projectId, issueId: context.extension?.issue?.id, canAdmin: () => jira.canAdmin(projectId), isSiteAdmin: () => jira.isSiteAdmin(), groups: () => jira.groups() }, payload);
+    const app = name === 'sharePlanRoute' ? getAppContext() : null;
+    return service.handle(name, { accountId: context.accountId, projectId, projectKey: context.extension?.project?.key, issueId: context.extension?.issue?.id,
+      appId: app?.appAri.toString().split('/').at(-1), environmentId: app?.environmentAri.environmentId,
+      canAdmin: () => jira.canAdmin(projectId), isSiteAdmin: () => jira.isSiteAdmin(), groups: () => jira.groups() }, payload);
   });
 
 export const handler = resolver.getDefinitions();

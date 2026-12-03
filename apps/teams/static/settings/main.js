@@ -6,6 +6,7 @@ import { rulesHtml } from '../common/rules.js';
 import { leaveMode, LEAVE_REASONS } from '../../src/shared/model.js';
 import { workTypeOf, assignWorkType, ignored, fallbackType } from '../../src/shared/jira-map.js';
 import { LOAD_MONTHS } from '../../src/shared/capacity.js';
+import { DEFAULT_CRITICAL_PRIORITIES, WORK_STREAMS } from '../../src/shared/recommend.js';
 import './settings.css';
 
 // Inside the planner page (#settings, for team managers) the header and dialog are the planner's and stay put; on its own (Jira admin page) it draws the whole frame.
@@ -104,6 +105,19 @@ function render() {
     step(!s.demo && !!(g.internalIssue || g.absenceToJira), 'Time off and internal work (optional)', 'Where vacation, sick leave, training and internal work are logged in Jira, apart from customer work.', go('time', 'Time off')) +
     step(!s.demo && !!meta.refreshedAt, 'Refresh from Jira', meta.refreshedAt ? 'Last refreshed ' + new Date(meta.refreshedAt).toLocaleString('en-GB') + '. Then every 5 minutes automatically.' : s.demo ? 'Available after you switch to live Jira data.' : 'Reads the connected projects into the plan.', s.demo ? '' : '<button class="primary" id="refreshNow">↻ Refresh now</button>'));
 
+  const dateFields = jiraFields.filter(f => f.type === 'date');
+  const chosenDate = g.teamDateField ?? '';
+  const dateChoices = [['', 'Choose a Jira date field…'], ...dateFields.map(f => [f.id, f.name + (f.name === 'Team date' ? ' (suggested)' : '')])];
+  if (chosenDate && !dateFields.some(f => f.id === chosenDate)) dateChoices.push([chosenDate, chosenDate + ' (saved)']);
+  const savedProjects = [...new Set(saved.projects.filter(p => !p.archived && p.jiraKey).map(p => p.jiraKey))];
+  const dateSetup = panel('Agree dates with projects', 'Map the Jira Date picker field your teams use to confirm or propose a finish.', s.demo || !meta.jira
+    ? '<p class="hint">The Jira field picker is available in live mode.</p>'
+    : '<div class="grid-form">' + field('Team date field', sel('general.teamDateField', dateChoices, chosenDate, 'id="teamDatePick" data-rerender'),
+      dateFields.length ? 'Choose the same field in Projects if your Jira site uses a custom name.' : 'If there is no Date picker field, ask a Jira administrator to add one to your issue screens.') +
+      group('Check on one Jira issue', '<div class="link-row"><select id="teamDateProject" aria-label="Project to check">' + options(savedProjects.map(key => [key, key])) +
+        '</select><button type="button" id="teamDateCheck"' + (!chosenDate || !savedProjects.length ? ' disabled' : '') + '>Check field</button></div><p id="teamDateResult" role="status"></p>',
+      savedProjects.length ? 'Checks a recent open issue without changing it.' : 'Save a connected Jira project to run this check.') + '</div>');
+
   const general = panel('Calendar and time', 'Working hours and planning slots. The defaults suit most teams. Time off, public holidays and internal work are under Time off & internal.',
     '<div class="grid-form">' +
     field('Hours per workday', num('general.workdayHours', g.workdayHours, 'min="1" max="24" step="1"')) +
@@ -127,7 +141,6 @@ function render() {
     field('Minimum finished tasks', num('general.minSamples', g.minSamples, 'min="1" max="50"'), 'Needed before history is used.') +
     field('History window (months)', num('general.historyMonths', g.historyMonths, 'min="1" max="60"')) +
     field('Story points field', text('general.storyPointsField', g.storyPointsField, 'placeholder="customfield_10016"'), 'Jira field id, for types that use story points.') +
-    field('Team date field', text('general.teamDateField', g.teamDateField ?? '', 'placeholder="customfield_10050"'), 'Jira date field where the person doing the work (or the team manager) confirms or proposes the date asked in Due date. Create a Date picker field named Team date and add it to the issue screens.') +
     field('Dependency link type', text('general.blockLinkType', g.blockLinkType ?? 'Blocks'), 'Jira link that makes one issue wait for another.') +
     group('History from Jira', s.demo ? '<p class="hint">Available in live mode.</p>' : '<div class="checks"><button id="importHistory" type="button">Import finished issues</button></div>', s.demo ? '' : meta.completed.filter(c => c.source === 'jira').length + ' records from Jira time logs') +
     '</div><h3>System size levels</h3>' +
@@ -146,6 +159,7 @@ function render() {
     s.types.map((t, i) => card('types:' + i, t.name, [s.systems[t.system], t.baseHours + 'h + ' + t.bufferHours + 'h buffer', Object.fromEntries(sources)[t.source], [t.issueTypes, t.components, t.labels, t.field && t.fieldValues && fieldName(t.field) + ': ' + t.fieldValues].filter(Boolean).join(' / ') || 'no Jira rules', t.archived && 'archived'].filter(Boolean).join(' · '),
       text('types.' + i + '.name', t.name, 'aria-label="Task type name"') + bool('types.' + i + '.archived', t.archived, 'Archived'), '<div class="grid-form">' +
       field('System', sel('types.' + i + '.system', systemsList(), t.system, 'data-num')) +
+      field('Kind of work', sel('types.' + i + '.workStream', WORK_STREAMS, t.workStream ?? ''), 'Used for recommendations. By default, Jira Bug and Incident issues are troubleshooting and other tasks are project work.') +
       field('Base hours', num('types.' + i + '.baseHours', t.baseHours, 'min="0.5" step="0.5"')) +
       field('Buffer hours', num('types.' + i + '.bufferHours', t.bufferHours, 'min="0" step="0.5"')) +
       field('Duration from', sel('types.' + i + '.source', sources, t.source, 'data-rerender')) +
@@ -156,7 +170,9 @@ function render() {
       field('Jira field', sel('types.' + i + '.field', [['', 'None'], ...jiraFields.map(f => [f.id, f.name]), ...(t.field && !jiraFields.some(f => f.id === t.field) ? [[t.field, t.field]] : [])], t.field ?? '', 'data-rerender'), 'Tells apart tasks of one work type, e.g. a Task type field.') +
       (t.field ? field(fieldName(t.field) + ' values', text('types.' + i + '.fieldValues', t.fieldValues ?? '', 'placeholder="e.g. Installation"'), 'Comma-separated. Empty = any.') : '') +
       '</div>', t.archived)).join('') +
-    '<button data-add="type">＋ Add task type</button>' + tryIt());
+    '<button data-add="type">＋ Add task type</button>' +
+    '<div class="grid-form">' + field('Critical Jira priorities', text('general.criticalPriorities', g.criticalPriorities ?? DEFAULT_CRITICAL_PRIORITIES, 'maxlength="200"'),
+      'Comma-separated priority names that flag a troubleshooting task for immediate review. Leave blank to turn off critical ticket recommendations.') + '</div>' + tryIt());
 
   // The fallback type is offered only as the default: giving it a work type would give it a rule, and it would stop being the fallback.
   const fallback = fallbackType(s.types);
@@ -228,7 +244,7 @@ function render() {
   const unmapped = s.demo ? '' : panel('Needs mapping', 'Jira issues from the last refresh that Delivery Hub Teams could not plan. Fix a task type rule, a component, or a project contact, then refresh.',
     meta.unmapped.length ? (meta.unmappedTotal > meta.unmapped.length ? '<p class="hint">Showing ' + meta.unmapped.length + ' of ' + meta.unmappedTotal + '.</p>' : '') + table(['Issue', 'Project', 'Reason'], meta.unmapped.map(u => ['<b>' + esc(u.key) + '</b> ' + esc(u.summary), esc(u.project), esc(u.reason)])) : '<p class="empty">Nothing to map.</p>');
 
-  const sections = { start: start + unmapped + jiraUpdates + (meta.admin ? teamPanel + managersPanel : ''), people, projects, types: workTypes + types + systems, estimation, calendar: general + capacityPanel, time: timePanel(lock, locked), tools: toolsPanel(lock, locked), rules: rulesHtml(s, !s.demo && meta.jira) };
+  const sections = { start: start + dateSetup + unmapped + jiraUpdates + (meta.admin ? teamPanel + managersPanel : ''), people, projects, types: workTypes + types + systems, estimation, calendar: general + capacityPanel, time: timePanel(lock, locked), tools: toolsPanel(lock, locked), rules: rulesHtml(s, !s.demo && meta.jira) };
   $('settingsView').innerHTML = '<nav class="section-tabs" aria-label="Settings sections">' + TABS.filter(([k], i) => i < 3 || more || k === tab).map(([k, l]) => '<button type="button" class="tab' + (k === tab ? ' active' : '') + '" data-tab="' + k + '" aria-current="' + (k === tab ? 'page' : 'false') + '">' + l + '</button>').join('') + '<button type="button" class="tab" id="moreTabs" aria-expanded="' + more + '">' + (more ? 'Fewer settings' : 'More settings…') + '</button></nav>' + sections[tab];
 }
 
@@ -438,6 +454,17 @@ document.addEventListener('click', async e => {
   if (b.dataset.add) { const list = listOf[b.dataset.add]; s[list].push(blank[b.dataset.add]()); openCards.add(list + ':' + (s[list].length - 1)); markDirty(); render(); }
   if (b.id === 'switchMode') modal(s.demo ? 'Switch to live Jira data?' : 'Switch back to demo data?', '<p>' + (s.demo ? 'The demo team, projects and plan are removed. Your systems, task types, sizes and factors are kept. Then add your Jira users and connect Jira projects.' : 'The live plan and Delivery Hub Teams-only records (timesheets, private time, blockers) are removed and replaced with the demo. Jira itself is not changed.') + '</p><div class="actions"><button data-dismiss>Cancel</button><button class="primary" id="confirmSwitch">Switch</button></div>');
   if (b.id === 'confirmSwitch') { $('modal').close(); await run(() => call('saveSettings', { switchMode: true }), 'Mode switched.'); if (!s.demo && meta.jira) { await loadJira(); render(); } }
+  if (b.id === 'teamDateCheck') {
+    const result = $('teamDateResult');
+    result.textContent = 'Checking Jira…';
+    result.className = 'hint';
+    b.disabled = true;
+    try {
+      const { issue } = await call('checkTeamDateField', { project: $('teamDateProject').value, field: $('teamDatePick').value });
+      result.textContent = 'Team date is editable on ' + issue + '.';
+    } catch (e) { result.textContent = e.message; result.className = 'late'; }
+    finally { b.disabled = false; }
+  }
   if (b.id === 'refreshNow') {
     if (dirty) return status('Save settings before refreshing.', true);
     status('Reading Jira…');
